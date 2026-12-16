@@ -42,6 +42,9 @@ always @* begin
 	case(clock_rate)
 		28'd15000000:  opl_extra_clks = 8'd23  - 8'd3;
 		28'd30000000:  opl_extra_clks = 8'd45  - 8'd3;
+		28'd37500000:  opl_extra_clks = 8'd57  - 8'd3;   // Tetrium: fixed clk_sys (75 MHz CPU)
+		28'd40909090:  opl_extra_clks = 8'd62  - 8'd3;   // Tetrium OC (82 MHz CPU)
+		28'd45000000:  opl_extra_clks = 8'd68  - 8'd3;   // Tetrium OC (90 MHz CPU)
 		28'd56250000:  opl_extra_clks = 8'd85  - 8'd3;
 		28'd90000000:  opl_extra_clks = 8'd135 - 8'd3;
 		28'd100000000: opl_extra_clks = 8'd150 - 8'd3;

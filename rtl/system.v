@@ -4,7 +4,9 @@ module system
 	input         reset,
 
 	input         clk_sys,
+	input         clk_cpu,       // 2 x clk_sys, edges aligned (Tetrium core)
 	input  [27:0] clock_rate,
+	input   [1:0] cpu_clk_div,
 
 	input         l1_disable,
 	input         l2_disable,
@@ -207,7 +209,6 @@ wire [15:0] irq;
 // 14 - IDE 0
 // 15 - IDE 1
 assign irq[11] = 0;
-assign irq[13] = 0;
 
 
 wire        sb_irq;
@@ -276,11 +277,12 @@ wire  [7:0] dma_io_readdata;
 wire  [7:0] pic_readdata;
 wire  [7:0] vga_io_readdata;
 
-wire [29:0] mem_address;
-wire [31:0] mem_writedata;
-wire [31:0] mem_readdata;
-wire  [3:0] mem_byteenable;
-wire  [3:0] mem_burstcount;
+wire [28:0] mem_address;
+wire [63:0] mem_writedata;
+wire [63:0] mem_readdata;
+wire  [7:0] mem_byteenable;
+wire        mem_idle;
+wire  [4:0] mem_burstcount;
 wire        mem_write;
 wire        mem_read;
 wire        mem_waitrequest;
@@ -295,11 +297,14 @@ wire  [2:0] vga_memmode;
 wire  [5:0] video_wr_seg;
 wire  [5:0] video_rd_seg;
 
-assign      DDRAM_CLK = clk_sys;
+assign      DDRAM_CLK = clk_cpu;   // memory path on the CPU clock (ram_direct, Tetrium bridge)
 
-l2_cache cache
+wire        sys_ph;
+
+ram_direct cache
 (
-	.CLK               (clk_sys),
+	.CLK               (clk_cpu),
+	.SYS_CE            (sys_ph),
 	.RESET             (reset),
 
 	.DISABLE           (l2_disable),
@@ -311,6 +316,7 @@ l2_cache cache
 	.CPU_BE            (mem_byteenable),
 	.CPU_BURSTCNT      (mem_burstcount),
 	.CPU_BUSY          (mem_waitrequest),
+	.CPU_IDLE          (mem_idle),
 	.CPU_RD            (mem_read),
 	.CPU_WE            (mem_write),
 
@@ -338,10 +344,13 @@ l2_cache cache
 	.uma_ram           (uma_ram)
 );
 
-ao486 ao486
+tetrium_ao486 ao486
 (
 	.clk               (clk_sys),
+	.clk_cpu           (clk_cpu),
+	.sys_ph            (sys_ph),
 	.rst_n             (~reset),
+	.clk_div           (cpu_clk_div),
 
 	.cache_disable     (l1_disable),
 
@@ -352,12 +361,14 @@ ao486 ao486
 	.avm_write         (mem_write),
 	.avm_read          (mem_read),
 	.avm_waitrequest   (mem_waitrequest),
+	.avm_idle          (mem_idle),
 	.avm_readdatavalid (mem_readdatavalid),
 	.avm_readdata      (mem_readdata),
 
 	.interrupt_do      (interrupt_do),
 	.interrupt_vector  (interrupt_vector),
 	.interrupt_done    (interrupt_done),
+	.irq13             (irq[13]),
 
 	.io_read_do        (cpu_io_read_do),
 	.io_read_address   (cpu_io_read_address),
@@ -412,7 +423,7 @@ reg [7:0] ctlport = 0;
 always @(posedge clk_sys) begin
 	reg in_reset = 1;
 	if(reset) begin
-		ctlport <= 8'hA2;
+		ctlport <= 8'h00;   // ao486: A2 (CPU index 2 = 30 MHz, L2 off until the first disk access)
 		in_reset <= 1;
 	end
 	else if((ide0_cs|ide1_cs|floppy0_cs) && in_reset) begin
