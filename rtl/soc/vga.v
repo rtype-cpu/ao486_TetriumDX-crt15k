@@ -82,7 +82,8 @@ module vga
 	// 15 kHz TV output (crt15k): see rtl/soc/vga_tv15.sv
 	input               vga_tvmode,   // TV output on: rows from the retrace start to the frame end are blanked
 	input               vga_vstretch, // pad frames shorter than 524 rows to 524 rows (60 Hz at 31.47 kHz)
-	input               vga_vodd      // the TV stage interlaces this picture: keep the padded row count odd
+	input               vga_vodd,     // the TV stage interlaces this picture: keep the padded row count odd
+	input               vga_tvtext8   // TV output: draw 16-row text with an 8x8 font, each font row on two scanlines
 );
 
 //------------------------------------------------------------------------------ io
@@ -1218,17 +1219,40 @@ wire blink_cursor_value;
 
 wire txt_blink_enabled = attrib_blinking && plane_ram[1][7] && blink_txt_value;
 
-wire txt_underline_enable = plane_ram[1][2:0] == 3'b001 && crtc_row_underline == memory_row_scan_reg;
+//------------------------------------------------------------------------------ crt15k: 8x8 TV text font
+// A 15 kHz display shows one of each pair of scanlines, so 9x16 text (400 lines) loses
+// half of every glyph. In TV mode 16-row text is drawn from an 8x8 font instead, each
+// font row on two consecutive scanlines: whichever line of a pair the TV stage keeps
+// (or both, interlaced), it shows the complete 8x8 glyph, like CGA text at 15 kHz.
+// The VGA timing, memory and registers are untouched. Font: vgafont8 from
+// sw/vgabios/vgafonts.h (fntcol16, public domain), the BIOS's own 8x8 font.
+wire tv_text8 = vga_tvtext8 && vga_tvmode && ~attrib_graphic_mode && (crtc_row_max == 5'd15) && ~vertical_doublescan;
+
+reg  [7:0] font8_rom [0:2047];
+initial $readmemh("rtl/soc/font8x8.hex", font8_rom);
+
+reg [10:0] font8_addr;
+always @(posedge clk_vga) if (ce_video) if(memory_load_step_a) font8_addr <= { plane_ram_q[0][7:0], memory_row_scan_reg[3:1] };
+wire [7:0] font8_q = font8_rom[font8_addr];
+
+// row compares in font-row units in 8x8 mode, so underline and cursor cover both scanlines of a row
+wire [4:0] txt_row       = tv_text8 ? { 1'b0, memory_row_scan_reg[4:1] } : memory_row_scan_reg;
+wire [4:0] txt_ul_row    = tv_text8 ? { 1'b0, crtc_row_underline[4:1] }  : crtc_row_underline;
+wire [4:0] txt_cur_start = tv_text8 ? { 1'b0, crtc_cursor_row_start[4:1] } : crtc_cursor_row_start;
+wire [4:0] txt_cur_end   = tv_text8 ? { 1'b0, crtc_cursor_row_end[4:1] }   : crtc_cursor_row_end;
+
+wire txt_underline_enable = plane_ram[1][2:0] == 3'b001 && txt_ul_row == txt_row;
 
 wire txt_cursor_enable =
 	~(crtc_cursor_off) &&
 	blink_cursor_value &&
 	memory_address_reg_final == crtc_address_cursor + { 14'd0, crtc_cursor_skew } &&
-	crtc_cursor_row_start <= memory_row_scan_reg && memory_row_scan_reg <= crtc_cursor_row_end;
+	txt_cur_start <= txt_row && txt_row <= txt_cur_end;
 
 wire [7:0] plane_txt_shift_value =
 	(txt_blink_enabled)                         ? 8'd0 : 
 	(txt_underline_enable || txt_cursor_enable) ? 8'hFF : 
+	(tv_text8)                                  ? font8_q :
 	                                              plane_ram_q[2];
 
 always @(posedge clk_vga) if (ce_video) begin

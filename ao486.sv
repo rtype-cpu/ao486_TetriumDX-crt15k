@@ -78,6 +78,7 @@ localparam CONF_STR =
 	"H6P1O[66],TV hi-res modes,Line drop,Interlace;",
 	"H6P1O[69:67],TV H position,0,+0.5us,-0.5us,-1us,-1.5us,-2us,-2.5us,-3us;",
 	"H6P1O[72:70],TV V position,0,+4,+8,+12,+16,-4,-8,-12;",
+	"H6P1O[73],TV text font,8x8 (sharp),VGA 9x16;",
 	"P1-;",
 	"P1O3,FM mode,OPL2,OPL3;",
 	"P1OH,C/MS,Disable,Enable;",
@@ -678,6 +679,7 @@ system system
 	.video_tvmode         (tv15_en),
 	.video_vstretch       (tv15_en & ~status[65]),  // TV frame rate 60Hz: pad 70 Hz frames to 524 rows
 	.video_vodd           (tv_ilace),
+	.video_tvtext8        (~status[73]),             // TV text font 8x8: zero (default) = on
 
 	.sample_cms_l         (cms_out_l),
 	.sample_cms_r         (cms_out_r),

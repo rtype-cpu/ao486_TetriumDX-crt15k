@@ -11,7 +11,9 @@ at 31.5 kHz. The new stage (`rtl/soc/vga_tv15.sv`, from
 in two and plays it over two line times, so the analog port gets 15.73 kHz:
 
 - 320x200 / 320x240 games: true 240p, nothing lost.
-- Text mode and 640x350/400/480 modes: every other row (Line drop) or two
+- Text mode (80x25, 9x16 font): drawn with an 8x8 font in TV mode, like CGA text,
+  so it is complete and sharp at 240p.
+- 640x350/400/480 graphics modes: every other row (Line drop) or two
   interlaced fields (Interlace).
 - SVGA hi-colour framebuffer modes, and anything else that can't become 15 kHz:
   a steady dark-green 15.73 kHz / 60 Hz screen, so the monitor never gets an
@@ -28,6 +30,7 @@ The emulated VGA chip itself is unchanged, apart from the optional 60 Hz padding
 | TV hi-res modes | **Line drop**, Interlace | Only affects 350/400/480-line modes |
 | TV H position | 0 ... -3us | Picture left edge |
 | TV V position | 0, +4 ... -12 | Picture vertical position |
+| TV text font | **8x8 (sharp)**, VGA 9x16 | 8x8 draws 16-row text (DOS prompt, BIOS, setup screens, text-mode games) with the BIOS's 8x8 font, each font row on two scanlines, so text is complete and sharp at 15 kHz with Line drop. Custom text fonts loaded by a program are not used in this mode |
 
 In TV mode the HDMI output shows the 15 kHz picture through the scaler.
 
