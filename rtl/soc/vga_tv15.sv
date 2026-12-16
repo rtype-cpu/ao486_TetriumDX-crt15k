@@ -27,8 +27,13 @@
 // 15 kHz TV output stage for the analog port.
 //
 // Taken from janisc/z486_MiSTer (src/soc/vga_tv15.sv, commit e264c28) for the ao486
-// crt15k build. Change: a force_safe input that shows the self-timed raster (used
-// while ao486 is in a framebuffer/SVGA mode, which has no raster of its own).
+// crt15k build. Changes: a force_safe input that shows the self-timed raster (used
+// while ao486 is in a framebuffer/SVGA mode, which has no raster of its own), and
+// output line and pixel timing from a steady counter instead of the input's pixel
+// enable. The VGA dot clock is a fractional enable of the 90 MHz clock (one enable
+// every 3 or 4 clocks); timing the output from it made every line's hsync and pixel
+// edges move by a clock in a pattern that drifted slowly down the frame, seen on a
+// CRT as bands crawling up through sharp text edges.
 //
 // The VGA raster stays exactly as the software programmed it (the CRTC, the
 // status bits and the HDMI scaler all see the 31.5 kHz picture). This stage
@@ -50,8 +55,8 @@
 //    retrace), so the picture is centred in the TV's visible area from the
 //    measured frame length, picture height and picture position;
 //  * the horizontal sync and porches are generated here with TV widths
-//    (4.7 us sync, picture from 11.3 us), placed on the input's pixel enable so
-//    the active picture is exactly twice the input's;
+//    (4.7 us sync, picture from 11.3 us), and the pixels are replayed at half the
+//    input's pixel rate, so the active picture is exactly twice the input's;
 //  * anything that cannot become a 15 kHz raster (line period outside 31.8 us
 //    +/- 5 %, frame outside 400..560 lines, no sync at all) switches the output
 //    to a self-timed 15.73 kHz / 60 Hz raster in a fixed colour, so the display
@@ -129,6 +134,10 @@ reg [10:0] frame_lines;
 reg [23:0] frame_cyc;
 reg  [1:0] ok_cnt;
 reg        convert;
+reg [10:0] ce_cnt, ce_line;    // pixel enables per input line
+reg [23:0] frame_cyc_l;        // clocks in the last frame
+reg [10:0] frame_lines_l;      // lines in the last frame
+reg        div_go;
 
 wire frame_ok = (line_min >= LINE_LO[15:0]) && (line_max <= LINE_HI[15:0]) &&
                 (frame_lines >= LINES_LO[10:0]) && (frame_lines <= LINES_HI[10:0]);
@@ -146,7 +155,11 @@ always @(posedge clk) begin
 	else begin
 		cyc_cnt   <= cyc_cnt + 1'd1;
 		frame_cyc <= frame_cyc + 1'd1;
+		div_go    <= 0;
+		if (ce) ce_cnt <= ce_cnt + 1'd1;
 		if (hs_rise) begin
+			ce_cnt  <= ce ? 11'd1 : 11'd0;
+			ce_line <= ce_cnt;
 			cyc_cnt <= 0;
 			if (cyc_cnt < line_min) line_min <= cyc_cnt;
 			if (cyc_cnt > line_max) line_max <= cyc_cnt;
@@ -159,6 +172,9 @@ always @(posedge clk) begin
 			end
 		end
 		if (vs_rise) begin
+			frame_cyc_l   <= frame_cyc + 1'd1;
+			frame_lines_l <= frame_lines + (hs_rise ? 1'd1 : 1'd0);
+			div_go        <= 1;
 			frame_cyc   <= 0;
 			frame_lines <= 0;
 			line_min    <= 16'hFFFF;
@@ -178,6 +194,46 @@ always @(posedge clk) begin
 			convert <= 0;
 		end
 	end
+end
+
+// Output line period (two input lines) in 1/16 clock, from the last frame:
+// p16 = frame clocks * 32 / frame lines. Restoring division, one bit a clock.
+reg [17:0] p16;
+reg [28:0] dv_num;
+reg [10:0] dv_den;
+reg [11:0] dv_rem;
+reg [17:0] dv_q;
+reg  [4:0] dv_n;
+reg        dv_run;
+always @(posedge clk) begin
+	if (reset) begin
+		p16    <= {LINE_NOM[13:0], 4'd0} << 1;
+		dv_run <= 0;
+	end
+	else if (div_go) begin
+		if (frame_lines_l != 0) begin
+			dv_num <= {frame_cyc_l, 5'd0};
+			dv_den <= frame_lines_l;
+			dv_rem <= 0;
+			dv_q   <= 0;
+			dv_n   <= 5'd28;
+			dv_run <= 1;
+		end
+	end
+	else if (dv_run) begin
+		// remainder < den < 2^11, so {rem, next bit} fits 12 bits
+		if ({dv_rem[10:0], dv_num[dv_n]} >= {1'b0, dv_den}) begin
+			dv_rem <= {dv_rem[10:0], dv_num[dv_n]} - {1'b0, dv_den};
+			dv_q   <= {dv_q[16:0], 1'b1};
+		end
+		else begin
+			dv_rem <= {dv_rem[10:0], dv_num[dv_n]};
+			dv_q   <= {dv_q[16:0], 1'b0};
+		end
+		if (dv_n == 0) dv_run <= 0;
+		else dv_n <= dv_n - 1'd1;
+	end
+	else if (dv_q[17:4] > LINE_LO[13:0] * 2 && dv_q[17:4] < LINE_HI[13:0] * 2) p16 <= dv_q;
 end
 
 // ---------------------------------------------------------------- user offsets
@@ -291,6 +347,7 @@ reg  [9:0] cap_idx;
 reg        rep_buf;        // half handed over to the replay
 reg [10:0] cap_len;        // pixels captured in that line
 reg        out_start;      // an output line begins now
+reg        swap_ilace_mid; // at fire (interlaced): the next buffer hand-over is one input line away
 reg  [2:0] vs_lines;       // output vsync countdown, in input lines
 reg        hs_rise_d;      // hs_rise delayed to line up with fire
 reg        vs_pend;        // vsync requested, starts with the next output line
@@ -303,7 +360,6 @@ wire       ilace = ilace_en && ~doublescan && (de_lines_l >= 11'd350);
 assign     ilace_active = ilace;
 
 always @(posedge clk) begin
-	out_start <= 0;
 	hs_rise_d <= hs_rise;
 	if (reset) begin
 		cap_phase <= 0;
@@ -319,7 +375,6 @@ always @(posedge clk) begin
 				cap_len   <= {1'b0, cap_idx};
 				rep_buf   <= cap_buf;
 				cap_buf   <= ~cap_buf;
-				out_start <= 1;
 			end
 			cap_idx <= 0;
 			// progressive: restart the line phase at the output vsync (the line starting now
@@ -344,15 +399,51 @@ always @(posedge clk) begin
 	end
 end
 
+// ---------------------------------------------------------------- output line timer
+// Free-running at the measured period (fraction kept), so every output line has
+// the same length to within one clock in a fixed pattern. It is re-phased once
+// per frame, at the output vsync, to start OUT_LAG clocks after the line store
+// hands over a line (interlaced odd fields: half a line later), so the drift
+// across a frame stays well inside the store's slack.
+localparam OUT_LAG = 64;
+reg [13:0] oc, oc_len;
+reg  [3:0] oc_frac;
+reg        oc_run;
+wire [4:0] oc_fsum = oc_frac + p16[3:0];
+always @(posedge clk) begin
+	out_start <= 0;
+	if (reset) oc_run <= 0;
+	else if (hs_rise_d && fire) begin
+		oc      <= 0;
+		oc_frac <= 0;
+		oc_run  <= 1;
+		// progressive: the phase is restarted and this edge ends a captured line;
+		// interlaced: the phase runs on, the hand-over is now or one input line away
+		oc_len  <= (ilace && ~cap_phase) ? OUT_LAG[13:0] + p16[17:5] : OUT_LAG[13:0];
+	end
+	else if (oc_run) begin
+		if (oc >= oc_len - 1'd1) begin
+			oc        <= 0;
+			out_start <= 1;
+			oc_frac   <= oc_fsum[3:0];
+			oc_len    <= p16[17:4] + oc_fsum[4];
+		end
+		else oc <= oc + 1'd1;
+	end
+end
+
 // ---------------------------------------------------------------- replay
 // Horizontal sync and picture start are counted in clocks (TV widths whatever
-// the mode's dot rate), the pixels advance every second pixel enable.
+// the mode's dot rate); the pixels advance at half the input's pixel rate, timed
+// from the clock.
 reg [12:0] out_cyc;
 reg        out_run;
 reg [10:0] rep_len;
 reg        rep_bank;
 reg  [9:0] rep_idx;
-reg        rep_half;
+reg [13:0] pix_acc;        // pixel step: ce_line per clock against one output line period
+reg [10:0] rep_step;
+reg [13:0] rep_per;
 reg        rep_on;         // pixels are being replayed
 reg        rep_done;       // this output line's picture has started (or had nothing to show)
 reg        conv_hs_a, conv_de_a;
@@ -366,7 +457,7 @@ always @(posedge clk) begin
 		rep_on   <= 0;
 		rep_done <= 1;
 		rep_idx  <= 0;
-		rep_half <= 0;
+		pix_acc  <= 0;
 	end
 	else begin
 		if (out_start) begin
@@ -375,27 +466,30 @@ always @(posedge clk) begin
 			rep_len  <= cap_len;
 			rep_bank <= rep_buf;
 			rep_idx  <= 0;
-			rep_half <= 0;
 			rep_on   <= 0;
 			rep_done <= 0;
+			rep_step <= ce_line;
+			rep_per  <= p16[17:4];
 		end
 		else if (out_run) begin
 			if (out_cyc != 13'h1FFF) out_cyc <= out_cyc + 1'd1;
-			if (ce) begin
-				// the picture starts on the first pixel enable after the porch, so
-				// every pixel, the first included, lasts exactly two enables
-				if (~rep_done && out_cyc >= act_cyc) begin
-					rep_done <= 1;
-					rep_on   <= (rep_len != 0);
+			// two input pixel enables per output pixel, timed from the clock: the input
+			// has ce_line enables per input line, an output line lasts two input lines,
+			// so one pixel every rep_per / ce_line clocks, the grid restarting at the
+			// same point of every line
+			if (~rep_done && out_cyc >= act_cyc) begin
+				rep_done <= 1;
+				rep_on   <= (rep_len != 0);
+				pix_acc  <= 0;
+			end
+			else if (rep_on) begin
+				if (pix_acc + rep_step >= rep_per) begin
+					pix_acc <= pix_acc + rep_step - rep_per;
+					// hold the last pixel's address: the store beyond the line is stale
+					if (rep_idx + 1'd1 == rep_len[9:0]) rep_on <= 0;
+					else rep_idx <= rep_idx + 1'd1;
 				end
-				else if (rep_on) begin
-					rep_half <= ~rep_half;
-					if (rep_half) begin
-						// hold the last pixel's address: the store beyond the line is stale
-						if (rep_idx + 1'd1 == rep_len[9:0]) rep_on <= 0;
-						else rep_idx <= rep_idx + 1'd1;
-					end
-				end
+				else pix_acc <= pix_acc + rep_step;
 			end
 		end
 	end
