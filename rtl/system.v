@@ -116,6 +116,9 @@ module system
 	input         video_fb_en,
 	input         video_lores,
 	input         video_border,
+	input         video_tvmode,
+	input         video_vstretch,
+	input         video_vodd,
 
 	output        DDRAM_CLK,
 	input         DDRAM_BUSY,
@@ -917,6 +920,9 @@ vga vga
 	.vga_off           (video_off),
 	.vga_lores         (video_lores),
 	.vga_border        (video_border),
+	.vga_tvmode        (video_tvmode),
+	.vga_vstretch      (video_vstretch),
+	.vga_vodd          (video_vodd),
 
 	.irq               (irq[2])
 );

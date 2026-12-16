@@ -77,7 +77,12 @@ module vga
 	output reg  [3:0]   vga_flags,
 
 	input               vga_lores,
-	input               vga_border
+	input               vga_border,
+
+	// 15 kHz TV output (crt15k): see rtl/soc/vga_tv15.sv
+	input               vga_tvmode,   // TV output on: rows from the retrace start to the frame end are blanked
+	input               vga_vstretch, // pad frames shorter than 524 rows to 524 rows (60 Hz at 31.47 kHz)
+	input               vga_vodd      // the TV stage interlaces this picture: keep the padded row count odd
 );
 
 //------------------------------------------------------------------------------ io
@@ -1432,7 +1437,21 @@ reg  [8:0] horiz_cnt;
 reg [10:0] vert_cnt;
 
 wire  [8:0] horiz_total    = crtc_horizontal_total + VGA_H_TOTAL_EXTRA;
-wire [10:0] vert_total     = crtc_vertical_total   + VGA_V_TOTAL_EXTRA;
+wire [10:0] vert_total_crtc = crtc_vertical_total  + VGA_V_TOTAL_EXTRA;
+// TV output (crt15k): a 449-row (70 Hz) frame is padded with blank rows to 524 rows,
+// 60.05 Hz at the unchanged 31.47 kHz line rate, so the 15 kHz raster made from it has
+// 262 lines. Every programmed event (display end, blanking, retrace) stays on its own
+// row; only the wrap to row 0 comes later. Frames of 524 rows or more are left alone.
+// Parity: one output line is made of two rows, so an even row count gives whole output
+// lines (progressive) and an odd one the half-line field offset interlace needs.
+// Adapted from janisc/z486_MiSTer (BSD).
+wire [10:0] vert_total_pad = (vga_vstretch && vert_total_crtc < 11'd523) ? 11'd523 : vert_total_crtc;
+wire        vert_par_even  = vert_total_pad[0];   // 1: the physical row count (vert_total + 1) is even
+wire [10:0] vert_total     = (vga_vstretch && (vert_par_even == vga_vodd)) ? vert_total_pad + 1'd1 : vert_total_pad;
+// In TV mode everything from the vertical retrace start to the end of the (padded) frame
+// is blanked: the TV stage centres the picture from the run of lines with DE, and the
+// 8-bit blanking-end compare could otherwise end the blanking inside the padding rows.
+wire        vert_stretch   = vga_tvmode && (vert_cnt >= crtc_vertical_retrace_start) && (vert_cnt > crtc_vertical_display_size);
 
 wire hde = horiz_cnt < crtc_horizontal_display_size;
 wire vde = vert_cnt <= crtc_vertical_display_size;
@@ -1681,12 +1700,12 @@ assign dot_memory_load_vertical_retrace_end   = ~(host_io_vertical_retrace) && h
 
 //------------------------------------------------------------------------------ vga output
 
-wire hide_overscan = ~vga_border;
+wire hide_overscan = ~vga_border | vga_tvmode;
 
-always @(posedge clk_vga) if (ce_video) vgareg_blank <= vgaprep_blank; // blanking gates DAC
+always @(posedge clk_vga) if (ce_video) vgareg_blank <= vgaprep_blank || vert_stretch; // blanking gates DAC
 
 reg vgareg_blank_n;
-always @(posedge clk_vga) if (ce_video) vgareg_blank_n <= ~(vgaprep_blank_no_wraparound || (hide_overscan && vgaprep_not_displaying)); // omit blanking wraparound to show top blanking as active display
+always @(posedge clk_vga) if (ce_video) vgareg_blank_n <= ~(vgaprep_blank_no_wraparound || vert_stretch || (hide_overscan && vgaprep_not_displaying)); // omit blanking wraparound to show top blanking as active display
 always @(posedge clk_vga) if (ce_video) vga_blank_n <= vgareg_blank_n;
 
 reg vgareg_horiz_sync;

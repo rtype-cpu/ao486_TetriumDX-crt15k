@@ -73,6 +73,12 @@ localparam CONF_STR =
 	"P1oDE,Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
 	"P1oN,Border,No,Yes;",
 	"P1-;",
+	"P1O[64],Analog output,TV 15kHz,VGA (scaler);",
+	"H6P1O[65],TV frame rate,60Hz,Native;",
+	"H6P1O[66],TV hi-res modes,Line drop,Interlace;",
+	"H6P1O[69:67],TV H position,0,+0.5us,-0.5us,-1us,-1.5us,-2us,-2.5us,-3us;",
+	"H6P1O[72:70],TV V position,0,+4,+8,+12,+16,-4,-8,-12;",
+	"P1-;",
 	"P1O3,FM mode,OPL2,OPL3;",
 	"P1OH,C/MS,Disable,Enable;",
 	"P1OIJ,PC Speaker Volume,1,2,3,4;",
@@ -152,7 +158,13 @@ wire        ps2_mouse_clk_in;
 wire        ps2_mouse_data_in;
 
 wire  [1:0] buttons;
-wire [63:0] status;
+wire [127:0] status;
+
+// crt15k: OSD "Analog output". Status bits 64+ are zero in an AO486.CFG written by the
+// stock core (or shipped by the 0MHz collection), so zero means TV 15kHz in this build.
+wire tv15_en = ~status[64];
+wire tv_ilace;
+
 
 wire [13:0] joystick_0;
 wire [13:0] joystick_1;
@@ -183,7 +195,7 @@ hps_io #(.CONF_STR(CONF_STR), .CONF_STR_BRAM(0), .PS2DIV(2000), .PS2WE(1), .WIDE
 
 	.buttons(buttons),
 	.status(status),
-	.status_menumask({|status[54:51],mt32_newmode,mt32_available,syscfg[7],status[7],dbg_menu}),
+	.status_menumask({~tv15_en,|status[54:51],mt32_newmode,mt32_available,syscfg[7],status[7],dbg_menu}),
 	.info_req(mt32_info_req),
 	.info(mt32_info_disp),
 
@@ -436,7 +448,7 @@ wire uart2_dcd = ~user_io_mode | USER_IN[6];
 
 assign VGA_F1 = 0;
 assign VGA_SL = 0;
-assign VGA_SCALER = 1;
+assign VGA_SCALER = ~tv15_en;
 assign CLK_VIDEO = clk_vga;
 assign CE_PIXEL = vga_ce;
 
@@ -480,11 +492,62 @@ gamma_fast gamma
 	.DE(de1),
 	.RGB_in(mt32_lcd ? {{2{mt32_lcd_pix}},R[7:2], {2{mt32_lcd_pix}},G[7:2], {2{mt32_lcd_pix}},B[7:2]} : {R,G,B}),
 
-	.HSync_out(VGA_HS),
-	.VSync_out(VGA_VS),
-	.DE_out(VGA_DE),
-	.RGB_out({VGA_R,VGA_G,VGA_B})
+	.HSync_out(g_hs),
+	.VSync_out(g_vs),
+	.DE_out(g_de),
+	.RGB_out({g_r,g_g,g_b})
 );
+
+wire       g_hs, g_vs, g_de;
+wire [7:0] g_r, g_g, g_b;
+
+// crt15k: 15 kHz TV raster for the analog port, made from the 31 kHz VGA raster by
+// keeping one line in two and playing it at half the dot rate (rtl/soc/vga_tv15.sv).
+// In TV mode the scaler is not forced, so the analog port carries this raster and
+// HDMI shows it scaled.
+wire       tv_hs, tv_vs, tv_de;
+wire [7:0] tv_r, tv_g, tv_b;
+
+// reset and fb_en come from clk_sys
+reg [1:0] tv_rst_s, tv_fb_s;
+always @(posedge CLK_VIDEO) begin
+	tv_rst_s <= {tv_rst_s[0], reset};
+	tv_fb_s  <= {tv_fb_s[0],  fb_en};
+end
+
+vga_tv15 #(.CLK_RATE(90000000)) vga_tv15
+(
+	.clk(CLK_VIDEO),
+	.reset(tv_rst_s[1]),
+	.enable(tv15_en),
+	.hpos(status[69:67]),
+	.vpos(status[72:70]),
+	.ilace_en(status[66]),
+	.doublescan(vga_flags[3]),
+	.force_safe(tv_fb_s[1]),
+	.ilace_active(tv_ilace),
+
+	.ce(CE_PIXEL),
+	.r(g_r),
+	.g(g_g),
+	.b(g_b),
+	.hs(g_hs),
+	.vs(g_vs),
+	.de(g_de),
+
+	.alt_en(),
+	.alt_r(tv_r),
+	.alt_g(tv_g),
+	.alt_b(tv_b),
+	.alt_hs(tv_hs),
+	.alt_vs(tv_vs),
+	.alt_de(tv_de)
+);
+
+assign VGA_HS = tv15_en ? tv_hs : g_hs;
+assign VGA_VS = tv15_en ? tv_vs : g_vs;
+assign VGA_DE = tv15_en ? tv_de : g_de;
+assign {VGA_R,VGA_G,VGA_B} = tv15_en ? {tv_r,tv_g,tv_b} : {g_r,g_g,g_b};
 
 wire  [7:0] vga_pal_a;
 wire [17:0] vga_pal_d;
@@ -591,7 +654,7 @@ system system
 	.l2_disable           (l2),
 
 	.video_ce             (vga_ce),
-	.video_f60            (~status[4] | f60),
+	.video_f60            (~tv15_en & (~status[4] | f60)), // TV mode needs the real 31.47 kHz line rate
 	.video_blank_n        (vga_de),
 	.video_hsync          (HSync),
 	.video_vsync          (VSync),
@@ -610,8 +673,11 @@ system system
 	.video_flags          (vga_flags),
 	.video_off            (vga_off),
 	.video_fb_en          (fb_en),
-	.video_lores          (~status[60]),
+	.video_lores          (~status[60] & ~tv15_en), // the TV stage needs every pixel enable
 	.video_border         (status[55] && ~fb_en), // hide border for high resolution and 16/24/32 bpp color modes (when fb_en)
+	.video_tvmode         (tv15_en),
+	.video_vstretch       (tv15_en & ~status[65]),  // TV frame rate 60Hz: pad 70 Hz frames to 524 rows
+	.video_vodd           (tv_ilace),
 
 	.sample_cms_l         (cms_out_l),
 	.sample_cms_r         (cms_out_r),
