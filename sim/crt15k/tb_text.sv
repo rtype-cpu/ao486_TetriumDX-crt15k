@@ -77,7 +77,15 @@ always @(posedge clk) begin
 	// replay reading the bank being captured into
 	if (tv.rep_on && tv.cap_phase && (tv.rep_bank == tv.cap_buf) && tv.convert) bad_rd = bad_rd + 1;
 end
-task stats; begin $display("   hs period min/max=%0d/%0d  DE start min/max=%0d/%0d  rd-collisions=%0d", hmin,hmax,dsmin,dsmax,bad_rd); hmin=99999;hmax=0;dsmin=99999;dsmax=0;bad_rd=0; end endtask
+// pixel grid: clocks from the output hsync to each pixel step, summed per line; every
+// line of a frame must give the same value (steady grid), and hsync periods must not wander
+integer gsig=0, gmin=2147483647, gmax=0; reg [9:0] ridx_q=0;
+always @(posedge clk) begin
+	ridx_q <= tv.rep_idx;
+	if (t_hs & ~t_hs_r) begin if (gsig>0 && tv.convert) begin if (gsig<gmin) gmin=gsig; if (gsig>gmax) gmax=gsig; end gsig=0; end
+	else if (tv.rep_idx != ridx_q && tv.rep_on) gsig = gsig + line_cyc;
+end
+task stats; begin $display("   pixel grid signature min/max=%0d/%0d (equal = identical grid on every line)", gmin, gmax); gmin=2147483647; gmax=0; $display("   hs period min/max=%0d/%0d  DE start min/max=%0d/%0d  rd-collisions=%0d", hmin,hmax,dsmin,dsmax,bad_rd); hmin=99999;hmax=0;dsmin=99999;dsmax=0;bad_rd=0; end endtask
 task report(input [255:0] name);
 begin
 	$display("ce=%0d hs_t=%0d vs_t=%0d vcnt=%0d vtot=%0d htot=%0d", n_ce,n_hs,n_vs,vga.vert_cnt,vga.vert_total,vga.horiz_total); $display("%0s: VGA rows/frame=%0d | TV line=%0d clk (%0.2f kHz) lines/frame=%0d picture lines=%0d frame=%0.2f Hz convert=%0d ilace=%0d",
