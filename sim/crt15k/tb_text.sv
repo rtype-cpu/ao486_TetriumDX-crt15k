@@ -113,8 +113,8 @@ initial begin
 	crtc(8'h10,8'h9C); crtc(8'h11,8'h8E); crtc(8'h12,8'h8F); crtc(8'h13,8'h28); crtc(8'h14,8'h1F); crtc(8'h15,8'h96); crtc(8'h16,8'hB9); crtc(8'h17,8'hA3); crtc(8'h18,8'hFF);
 	iow(1,4'hE,8'h05); iow(1,4'hF,8'h10); iow(1,4'hE,8'h06); iow(1,4'hF,8'h0E);
 	iow(1,0,8'h10); iow(1,0,8'h0C); iow(1,0,8'h12); iow(1,0,8'h0F); iow(1,0,8'h27); iow(1,0,8'h07);
-	vstretch = 1;
-	wait_frames(6); report("mode03h 8x8 linedrop");
+	vstretch = 1; ilace_en = 1;   // Interlace selected: 8x8 text must still come out progressive
+	wait_frames(6); report("mode03h 8x8, Interlace selected");
 	$display("dbg graph=%0d rowmax=%0d tv_text8=%0d seq_disable=%0d pas=%0d pal7=%0h dac7=%0h vga_r_nonzero_seen=%0d", vga.attrib_graphic_mode, vga.crtc_row_max, vga.tv_text8, vga.seq_screen_disable, vga.attrib_pas, vga.internal_palette_ram.mem[7], vga.dac_ram.mem[7], nzr); cap=1; wait_frames(2); cap=0; dump("output, top-left (8x8 font):");
 	text8 = 0; wait_frames(4); cap=1; wait_frames(2); cap=0; dump("output, top-left (VGA font path, plane 2 empty in this sim):");
 	$finish;

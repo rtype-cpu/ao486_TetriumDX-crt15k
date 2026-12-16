@@ -1,7 +1,7 @@
 #!/bin/sh
 # Verilator checks of the 15 kHz TV stage. Needs verilator 5. Run from the repository root:
 #   sh sim/crt15k/run.sh        mode 13h / 400-line rasters: line rate, lines, frame rate
-#   sh sim/crt15k/run.sh text   mode 03h with the 8x8 TV text font: ASCII dump of the output
+#   sh sim/crt15k/run.sh text   mode 03h, 8x8 TV text font, Interlace selected: stays progressive; ASCII dump of the output
 set -e
 D=sim/crt15k
 TB=$D/tb.sv; [ "$1" = "text" ] && TB=$D/tb_text.sv

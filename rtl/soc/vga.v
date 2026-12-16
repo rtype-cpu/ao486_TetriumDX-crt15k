@@ -1788,7 +1788,7 @@ always @(posedge clk_sys) begin
 	vga_stride     <= crtc_address_offset;
 	vga_height     <= hide_overscan ? ((crtc_vertical_display_size <= crtc_vertical_blanking_start) ? crtc_vertical_display_size + 1'd1 : crtc_vertical_blanking_start + 1'd1)
 	                                : crtc_vertical_blanking_start + 1'd1 + vert_overscan_top;
-	vga_flags      <= { vertical_doublescan,                        // vga_flags[3]   = vertical doublescan
+	vga_flags      <= { vertical_doublescan | tv_text8,             // vga_flags[3]   = vertical doublescan (8x8 TV text repeats every row too)
 	                    attrib_pelclock_div2,                       // vga_flags[2]   = 256-color
 	                                                                // vga_flags[1:0] = color bit depth
 	                    ~attrib_reg16[7] ?                 2'b00 :  // NOT Bypass internal palette (disables fb_en)
