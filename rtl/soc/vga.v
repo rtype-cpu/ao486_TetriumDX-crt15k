@@ -83,7 +83,9 @@ module vga
 	input               vga_tvmode,   // TV output on: rows from the retrace start to the frame end are blanked
 	input               vga_vstretch, // pad frames shorter than 524 rows to 524 rows (60 Hz at 31.47 kHz)
 	input               vga_vodd,     // the TV stage interlaces this picture: keep the padded row count odd
-	input               vga_tvtext8   // TV output: draw 16-row text with an 8x8 font, each font row on two scanlines
+	input               vga_tvtext8,  // TV output: draw 16-row text with an 8x8 font, each font row on two scanlines
+	input               vga_tvsqueeze,// TV output: draw 16-row text with the loaded font folded to 8 rows (row pairs OR-ed)
+	input               vga_vzoom     // TV output "Fill": show every 5th display scanline twice (200 rows into 240 TV lines)
 );
 
 //------------------------------------------------------------------------------ io
@@ -1006,7 +1008,7 @@ always @(posedge clk_vga) if (ce_video) if(memory_load_step_pre_first) memory_ro
 reg memory_row_scan_double;
 always @(posedge clk_vga) if (ce_video) begin
 	if(crtc_vertical_doublescan && (dot_memory_load_first_in_frame || dot_memory_load_first_in_line_matched))  memory_row_scan_double <= 1'b1;
-	else if(crtc_vertical_doublescan && dot_memory_load_first_in_line)                                         memory_row_scan_double <= ~memory_row_scan_double;
+	else if(crtc_vertical_doublescan && dot_memory_load_first_in_line && ~vz_rep)                              memory_row_scan_double <= ~memory_row_scan_double;
 	else if(~(crtc_vertical_doublescan) || dot_memory_load_vertical_retrace_start)                             memory_row_scan_double <= 1'b0;
 end
 
@@ -1038,7 +1040,7 @@ reg [15:0] memory_address;
 always @(posedge clk_vga) if (ce_video) begin
 	if(dot_memory_load_first_in_line_matched)  memory_address <= 16'd0;
 	else if(dot_memory_load_first_in_frame)    memory_address <= memory_address_start_reg;
-	else if(dot_memory_load_first_in_line)     memory_address <= (memory_row_scan_double || memory_row_scan_reg < crtc_row_max) ? memory_start_line :
+	else if(dot_memory_load_first_in_line)     memory_address <= (vz_rep || memory_row_scan_double || memory_row_scan_reg < crtc_row_max) ? memory_start_line :
 	                                                                                                                              memory_start_line + { 6'd0, crtc_address_offset[8:0], 1'b0 };
 	else if(dot_memory_load)                   memory_address <= memory_address + 16'd1;
 end
@@ -1048,7 +1050,7 @@ always @(posedge clk_vga) if (ce_video) begin
 	if(dot_memory_load_first_in_line_matched)  memory_row_scan <= 5'd0;
 	else if(dot_memory_load_first_in_frame)    memory_row_scan <= (crtc_row_preset <= crtc_row_max) ?     crtc_row_preset : 
 	                                                                                                      5'd0;
-	else if(dot_memory_load_first_in_line)     memory_row_scan <= (memory_row_scan_double) ?              memory_row_scan_reg : 
+	else if(dot_memory_load_first_in_line)     memory_row_scan <= (vz_rep || memory_row_scan_double) ?    memory_row_scan_reg : 
 	                                                              (memory_row_scan_reg == crtc_row_max) ? 5'd0 : 
 	                                                                                                      memory_row_scan_reg + 5'd1;
 end
@@ -1089,7 +1091,14 @@ wire [2:0] memory_txt_map_number = plane_ram_q[1][3] ? memory_char_map_b : memor
 wire [2:0] memory_txt_font_sel = seq_access_256kb ? memory_txt_map_number : { memory_txt_map_number[2], 2'b00 };
 
 // Font character bitmap address
-wire [15:0] memory_txt_address = { memory_txt_font_sel[1:0], memory_txt_font_sel[2], plane_ram_q[0][7:0], memory_row_scan_reg[4:0] };
+wire [15:0] memory_txt_address = { memory_txt_font_sel[1:0], memory_txt_font_sel[2], plane_ram_q[0][7:0], tv_squeeze ? { memory_row_scan_reg[4:1], 1'b0 } : memory_row_scan_reg[4:0] };
+
+// crt15k "Squeezed" TV text: a second font read one pixel enable later (step b) for the odd
+// row of the pair, from the character and attribute latched at step a.
+wire [2:0]  memory_txt_map_number_l = plane_ram[1][3] ? memory_char_map_b : memory_char_map_a;
+wire [2:0]  memory_txt_font_sel_l   = seq_access_256kb ? memory_txt_map_number_l : { memory_txt_map_number_l[2], 2'b00 };
+wire [15:0] memory_txt_address_odd  = { memory_txt_font_sel_l[1:0], memory_txt_font_sel_l[2], plane_ram[0][7:0], memory_row_scan_reg[4:1], 1'b1 };
+wire        txt_odd_read            = tv_squeeze && memory_load_step_b;
 
 //------------------------------------------------------------------------------ plane ram (4 * 64kb)
 
@@ -1130,8 +1139,8 @@ dpram_difclk #(16,8,16,8) plane_ram_2
 	.q_a            (host_ram_q[2]),
 
 	.clk_b          (clk_vga),
-	.enable_b       (ce_video && dot_memory_load_active && ~seq_screen_disable),
-	.address_b      (memory_load_step_a ? memory_txt_address : memory_address_step_2),
+	.enable_b       (ce_video && ((dot_memory_load_active && ~seq_screen_disable) || txt_odd_read)),
+	.address_b      (memory_load_step_a ? memory_txt_address : txt_odd_read ? memory_txt_address_odd : memory_address_step_2),
 	.q_b            (plane_ram_q[2])
 );
 
@@ -1226,7 +1235,10 @@ wire txt_blink_enabled = attrib_blinking && plane_ram[1][7] && blink_txt_value;
 // (or both, interlaced), it shows the complete 8x8 glyph, like CGA text at 15 kHz.
 // The VGA timing, memory and registers are untouched. Font: vgafont8 from
 // sw/vgabios/vgafonts.h (fntcol16, public domain), the BIOS's own 8x8 font.
-wire tv_text8 = vga_tvtext8 && vga_tvmode && ~attrib_graphic_mode && (crtc_row_max == 5'd15) && ~vertical_doublescan;
+wire tv_text16   = vga_tvmode && ~attrib_graphic_mode && (crtc_row_max == 5'd15) && ~vertical_doublescan;
+wire tv_text8    = vga_tvtext8 && tv_text16;
+wire tv_squeeze  = vga_tvsqueeze && ~vga_tvtext8 && tv_text16;  // loaded font, row pairs OR-ed
+wire tv_txt_pair = tv_text8 || tv_squeeze;                       // each 8-row glyph row on two scanlines
 
 reg  [7:0] font8_rom [0:2047];
 initial $readmemh("rtl/soc/font8x8.hex", font8_rom);
@@ -1236,10 +1248,10 @@ always @(posedge clk_vga) if (ce_video) if(memory_load_step_a) font8_addr <= { p
 wire [7:0] font8_q = font8_rom[font8_addr];
 
 // row compares in font-row units in 8x8 mode, so underline and cursor cover both scanlines of a row
-wire [4:0] txt_row       = tv_text8 ? { 1'b0, memory_row_scan_reg[4:1] } : memory_row_scan_reg;
-wire [4:0] txt_ul_row    = tv_text8 ? { 1'b0, crtc_row_underline[4:1] }  : crtc_row_underline;
-wire [4:0] txt_cur_start = tv_text8 ? { 1'b0, crtc_cursor_row_start[4:1] } : crtc_cursor_row_start;
-wire [4:0] txt_cur_end   = tv_text8 ? { 1'b0, crtc_cursor_row_end[4:1] }   : crtc_cursor_row_end;
+wire [4:0] txt_row       = tv_txt_pair ? { 1'b0, memory_row_scan_reg[4:1] } : memory_row_scan_reg;
+wire [4:0] txt_ul_row    = tv_txt_pair ? { 1'b0, crtc_row_underline[4:1] }  : crtc_row_underline;
+wire [4:0] txt_cur_start = tv_txt_pair ? { 1'b0, crtc_cursor_row_start[4:1] } : crtc_cursor_row_start;
+wire [4:0] txt_cur_end   = tv_txt_pair ? { 1'b0, crtc_cursor_row_end[4:1] }   : crtc_cursor_row_end;
 
 wire txt_underline_enable = plane_ram[1][2:0] == 3'b001 && txt_ul_row == txt_row;
 
@@ -1255,9 +1267,18 @@ wire [7:0] plane_txt_shift_value =
 	(tv_text8)                                  ? font8_q :
 	                                              plane_ram_q[2];
 
+// Squeezed: the odd row's byte is valid in the cycle after step b; it is OR-ed in for the
+// first pixel (txt_shift_eff feeds pel_input) and folded into the shift register at that
+// pixel enable, so every column of the glyph gets both rows.
+reg txt_odd_pending;
+always @(posedge clk_vga) if (ce_video) txt_odd_pending <= txt_odd_read;
+wire [7:0] txt_odd_value = (~txt_odd_pending || txt_blink_enabled) ? 8'd0 : plane_ram_q[2];
+wire [7:0] txt_shift_eff = plane_txt_shift | txt_odd_value;
+
 always @(posedge clk_vga) if (ce_video) begin
 	if(memory_load_step_b) plane_txt_shift <= plane_txt_shift_value;
-	else if(plane_shift_enable) plane_txt_shift <= { plane_txt_shift[6:0], 1'b0 };
+	else if(plane_shift_enable) plane_txt_shift <= { txt_shift_eff[6:0], 1'b0 };
+	else if(txt_odd_pending) plane_txt_shift <= txt_shift_eff;
 end
 
 // Monochrome Emulation (e.g. MDA/Hercules): Mode 7 Palette (ET4000)
@@ -1324,7 +1345,7 @@ assign pel_input =
 	(plane_shift_9dot)?                                                                                    pel_background :
 
 	(attrib_graphic_mode)?  { plane_shift[3][7], plane_shift[2][7], plane_shift[1][7], plane_shift[0][7] } :
-	(plane_txt_shift[7])?   txt_foreground :
+	(txt_shift_eff[7])?     txt_foreground :
 	                        txt_background;
 
 //------------------------------------------------------------------------------
@@ -1469,8 +1490,20 @@ wire [10:0] vert_total_crtc = crtc_vertical_total  + VGA_V_TOTAL_EXTRA;
 // Parity: one output line is made of two rows, so an even row count gives whole output
 // lines (progressive) and an odd one the half-line field offset interlace needs.
 // Adapted from janisc/z486_MiSTer (BSD).
-wire [10:0] vert_total_pad = (vga_vstretch && vert_total_crtc < 11'd523) ? 11'd523 : vert_total_crtc;
-wire        vert_par_even  = vert_total_pad[0];   // 1: the physical row count (vert_total + 1) is even
+// TV "Fill" (crt15k, after janisc/z486_MiSTer): every 5th display scanline is shown twice
+// (a 6/5 vertical zoom, 200 rows into 240 TV lines) by holding the scanline counter and the
+// memory fetch for one more physical line. Only pictures under 460 lines; the padding
+// counts the inserted lines so the frame still ends at 524 rows where there is room.
+wire        vz_active      = vga_vzoom && vga_tvmode && (crtc_vertical_display_size < 11'd460);
+reg         vz_rep;        // the physical line in progress repeats the previous scanline
+reg   [2:0] vz_cnt;        // display scanlines mod 5
+reg   [7:0] vz_ins;        // lines inserted this frame
+// With Fill, a 449-row frame grows by 80 rows; at 60 Hz it is then cut back to 524 rows by
+// ending the frame a few rows earlier in its vertical blanking (never before the retrace).
+wire [10:0] vert_total_60  = 11'd523 - { 3'd0, vz_ins };
+wire        vert_fill_trim = vga_vstretch && vz_active && (vert_total_60 > crtc_vertical_retrace_start + 11'd4);
+wire [10:0] vert_total_pad = ((vga_vstretch && (vert_total_crtc + vz_ins) < 11'd523) || vert_fill_trim) ? vert_total_60 : vert_total_crtc;
+wire        vert_par_even  = vert_total_pad[0] ^ vz_ins[0];   // 1: the physical row count is even
 wire [10:0] vert_total     = (vga_vstretch && (vert_par_even == vga_vodd)) ? vert_total_pad + 1'd1 : vert_total_pad;
 // In TV mode everything from the vertical retrace start to the end of the (padded) frame
 // is blanked: the TV stage centres the picture from the run of lines with DE, and the
@@ -1521,8 +1554,22 @@ end
 // vert_cnt (the scanline counter) is clocked by HSYNC
 always @(posedge clk_vga) if (ce_video) begin
 	if (character_last_dot && hss) begin
-		if (vert_last_cnt)        vert_cnt <= 11'd0;
-		else                      vert_cnt <= vert_cnt + 1'd1;
+		if (vert_last_cnt) begin
+			vert_cnt <= 11'd0;
+			vz_rep   <= 1'b0;
+			vz_cnt   <= 3'd0;
+			vz_ins   <= 8'd0;
+		end
+		else if (vz_active && vde && ~vz_rep && vz_cnt == 3'd4) begin
+			// TV Fill: hold, the next physical line shows this scanline again
+			vz_rep <= 1'b1;
+			vz_ins <= vz_ins + 1'd1;
+		end
+		else begin
+			vert_cnt <= vert_cnt + 1'd1;
+			vz_rep   <= 1'b0;
+			vz_cnt   <= (vz_cnt == 3'd4 || ~vde) ? 3'd0 : vz_cnt + 1'd1;
+		end
 	end
 end
 
@@ -1788,7 +1835,7 @@ always @(posedge clk_sys) begin
 	vga_stride     <= crtc_address_offset;
 	vga_height     <= hide_overscan ? ((crtc_vertical_display_size <= crtc_vertical_blanking_start) ? crtc_vertical_display_size + 1'd1 : crtc_vertical_blanking_start + 1'd1)
 	                                : crtc_vertical_blanking_start + 1'd1 + vert_overscan_top;
-	vga_flags      <= { vertical_doublescan | tv_text8,             // vga_flags[3]   = vertical doublescan (8x8 TV text repeats every row too)
+	vga_flags      <= { vertical_doublescan | tv_txt_pair,          // vga_flags[3]   = vertical doublescan (8-row TV text repeats every row too)
 	                    attrib_pelclock_div2,                       // vga_flags[2]   = 256-color
 	                                                                // vga_flags[1:0] = color bit depth
 	                    ~attrib_reg16[7] ?                 2'b00 :  // NOT Bypass internal palette (disables fb_en)

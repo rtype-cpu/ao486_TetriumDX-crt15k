@@ -4,7 +4,8 @@ reg clk = 0; always #5.5556 clk = ~clk;   // ~90 MHz
 reg rst_n = 0;
 reg [3:0] io_address = 0; reg io_write = 0; reg [7:0] io_writedata = 0;
 reg io_b_cs = 0, io_c_cs = 0, io_d_cs = 0;
-reg vstretch = 0, ilace_en = 0, text8 = 1;
+reg vstretch = 0, ilace_en = 0, text8 = 1, squeeze = 0;
+reg [7:0] font16 [0:4095];
 wire tv_ilace;
 wire ce, blank_n, hs, vs; wire [7:0] r,g,b; wire [3:0] flags;
 
@@ -19,7 +20,7 @@ vga vga(
 	.vga_pal_d(), .vga_pal_a(), .vga_pal_we(), .vga_start_addr(), .vga_wr_seg(), .vga_rd_seg(),
 	.vga_width(), .vga_stride(), .vga_height(), .vga_flags(flags),
 	.vga_lores(1'b0), .vga_border(1'b0),
-	.vga_tvmode(1'b1), .vga_vstretch(vstretch), .vga_vodd(tv_ilace), .vga_tvtext8(text8)
+	.vga_tvmode(1'b1), .vga_vstretch(vstretch), .vga_vodd(tv_ilace), .vga_tvtext8(text8), .vga_tvsqueeze(squeeze), .vga_vzoom(1'b0)
 );
 
 wire c_hs, c_vs, c_de; wire [7:0] cr,cg,cb;
@@ -87,21 +88,23 @@ endtask
 task wait_frames(input integer n); integer k; begin for (k=0;k<n;k=k+1) @(posedge t_vs); end endtask
 
 integer nzr=0; always @(posedge clk) if (r!=0) nzr<=nzr+1;
-integer k, line_no, px; reg [0:47] bmp [0:19]; reg cap=0; reg t_de_q=0; reg t_vs_q2=0;
+integer k, line_no, px; reg [0:63] bmp [0:47]; reg cap=0; reg t_de_q=0; reg t_vs_q2=0;
 always @(posedge clk) begin
 	t_de_q <= t_de; t_vs_q2 <= t_vs;
 	if (cap) begin
 		if (t_vs & ~t_vs_q2) begin line_no = -1; end
 		if (t_de & ~t_de_q) begin line_no = line_no + 1; px = 0; end
-		if (t_de && ce) begin if (line_no>=0 && line_no<20 && px/2 < 48) bmp[line_no][px/2] = (tr != 0); px = px + 1; end
+		if (t_de && ce) begin if (line_no>=0 && line_no<48 && px/2 < 64) bmp[line_no][px/2] = (tr != 0); px = px + 1; end
 	end
 end
 task dump(input [255:0] name); integer a,b; begin
-	$display("%0s", name);
-	for (a=0;a<18;a=a+1) begin for (b=0;b<27;b=b+1) $write("%s", bmp[a][b] ? "#" : "."); $write("\n"); end
+	$display("TAG %0s", name);
+	for (a=0;a<40;a=a+1) begin for (b=0;b<60;b=b+1) $write("%s", bmp[a][b] ? "#" : "."); $write("\n"); end
 end endtask
 initial begin
 	for (k=0;k<65536;k=k+1) begin vga.plane_ram_0.mem[k]=8'h41 + (k%3); vga.plane_ram_1.mem[k]=8'h07; end
+	$readmemh("sim/crt15k/font16.hex", font16);
+	for (k=0;k<4096;k=k+1) vga.plane_ram_2.mem[(k/16)*32 + (k%16)] = font16[k];   // font map 0: 32 bytes per character
 	for (k=0;k<16;k=k+1) vga.internal_palette_ram.mem[k]=k;
 	vga.dac_ram.mem[7]=18'h3FFFF;
 	repeat(20) @(posedge clk); rst_n = 1;
@@ -115,8 +118,9 @@ initial begin
 	iow(1,0,8'h10); iow(1,0,8'h0C); iow(1,0,8'h12); iow(1,0,8'h0F); iow(1,0,8'h27); iow(1,0,8'h07);
 	vstretch = 1; ilace_en = 1;   // Interlace selected: 8x8 text must still come out progressive
 	wait_frames(6); report("mode03h 8x8, Interlace selected");
-	$display("dbg graph=%0d rowmax=%0d tv_text8=%0d seq_disable=%0d pas=%0d pal7=%0h dac7=%0h vga_r_nonzero_seen=%0d", vga.attrib_graphic_mode, vga.crtc_row_max, vga.tv_text8, vga.seq_screen_disable, vga.attrib_pas, vga.internal_palette_ram.mem[7], vga.dac_ram.mem[7], nzr); cap=1; wait_frames(2); cap=0; dump("output, top-left (8x8 font):");
-	text8 = 0; wait_frames(4); cap=1; wait_frames(2); cap=0; dump("output, top-left (VGA font path, plane 2 empty in this sim):");
+	 cap=1; wait_frames(2); cap=0; dump("output, top-left (8x8 font):");
+	text8 = 0; squeeze = 1; wait_frames(4); cap=1; wait_frames(2); cap=0; dump("output, top-left (Squeezed: loaded 8x16 font, row pairs OR-ed):");
+	squeeze = 0; ilace_en = 0; wait_frames(4); cap=1; wait_frames(2); cap=0; dump("output, top-left (VGA 9x16, line drop):");
 	$finish;
 end
 initial begin #2000000000; $display("TIMEOUT"); $finish; end

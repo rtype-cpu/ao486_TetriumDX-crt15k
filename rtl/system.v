@@ -120,6 +120,8 @@ module system
 	input         video_vstretch,
 	input         video_vodd,
 	input         video_tvtext8,
+	input         video_tvsqueeze,
+	input         video_vzoom,
 
 	output        DDRAM_CLK,
 	input         DDRAM_BUSY,
@@ -925,6 +927,8 @@ vga vga
 	.vga_vstretch      (video_vstretch),
 	.vga_vodd          (video_vodd),
 	.vga_tvtext8       (video_tvtext8),
+	.vga_tvsqueeze     (video_tvsqueeze),
+	.vga_vzoom         (video_vzoom),
 
 	.irq               (irq[2])
 );

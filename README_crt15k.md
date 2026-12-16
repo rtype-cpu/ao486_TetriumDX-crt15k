@@ -30,7 +30,8 @@ The emulated VGA chip itself is unchanged, apart from the optional 60 Hz padding
 | TV hi-res modes | **Line drop**, Interlace | Only affects 350/400/480-line modes |
 | TV H position | 0 ... -3us | Picture left edge |
 | TV V position | 0, +4 ... -12 | Picture vertical position |
-| TV text font | **8x8 (sharp)**, VGA 9x16 | 8x8 draws 16-row text (DOS prompt, BIOS, setup screens, text-mode games) with the BIOS's 8x8 font, each font row on two scanlines, so text is complete and sharp at 15 kHz with Line drop. Custom text fonts loaded by a program are not used in this mode |
+| TV text font | **8x8 (sharp)**, Squeezed, VGA 9x16 | For 16-row text (DOS prompt, BIOS, setup screens, text-mode games). 8x8 draws it with the BIOS's 8x8 font, each font row on two scanlines: complete and sharp at 15 kHz, but custom fonts loaded by a program are not shown. Squeezed uses the loaded 9x16 font and merges each pair of font rows into one scanline, so custom fonts stay and no strokes are lost (letters look a little bold). VGA 9x16 is the plain font, cut by Line drop or shown whole with Interlace |
+| TV picture | **Normal**, Fill | Fill stretches 200-line modes to 240 lines (every 5th line twice) to fill the screen height like the scaler does |
 
 In TV mode the HDMI output shows the 15 kHz picture through the scaler.
 
@@ -47,7 +48,7 @@ composite_sync=1   ; if your monitor wants sync on one line (most arcade/SCART s
 
 The core keeps the name `AO486`, the same disk slots (VHD slot 2, CHD slot 4)
 and every existing setting bit, so 0MHz MGLs and its `AO486.CFG` work as is.
-New options live in status bits 64-72, where zero means 15 kHz on.
+New options live in status bits 64-75, where zero means 15 kHz on.
 
 MiSTer loads the `_Computer/ao486*` file whose name sorts last, so install the
 build as `_Computer/ao486_crt15k_YYYYMMDD.rbf`: it sorts after the official
@@ -57,4 +58,6 @@ dated releases and every 0MHz game launches it. Delete it to go back.
 
 `sh sim/crt15k/run.sh` (Verilator 5) programs mode 13h and a 400-line mode into
 the VGA model and measures the 15 kHz output: line rate, lines per frame,
-picture lines and frame rate in each mode.
+picture lines and frame rate in each mode (including Fill).
+`sh sim/crt15k/run.sh text` sets up 80x25 text and prints ASCII dumps of the
+15 kHz output with each text font option.

@@ -4,7 +4,7 @@ reg clk = 0; always #5.5556 clk = ~clk;   // ~90 MHz
 reg rst_n = 0;
 reg [3:0] io_address = 0; reg io_write = 0; reg [7:0] io_writedata = 0;
 reg io_b_cs = 0, io_c_cs = 0, io_d_cs = 0;
-reg vstretch = 0, ilace_en = 0;
+reg vstretch = 0, ilace_en = 0, vzoom = 0;
 wire tv_ilace;
 wire ce, blank_n, hs, vs; wire [7:0] r,g,b; wire [3:0] flags;
 
@@ -19,7 +19,7 @@ vga vga(
 	.vga_pal_d(), .vga_pal_a(), .vga_pal_we(), .vga_start_addr(), .vga_wr_seg(), .vga_rd_seg(),
 	.vga_width(), .vga_stride(), .vga_height(), .vga_flags(flags),
 	.vga_lores(1'b0), .vga_border(1'b0),
-	.vga_tvmode(1'b1), .vga_vstretch(vstretch), .vga_vodd(tv_ilace)
+	.vga_tvmode(1'b1), .vga_vstretch(vstretch), .vga_vodd(tv_ilace), .vga_tvtext8(1'b0), .vga_tvsqueeze(1'b0), .vga_vzoom(vzoom)
 );
 
 wire c_hs, c_vs, c_de; wire [7:0] cr,cg,cb;
@@ -85,6 +85,7 @@ initial begin
 	crtc(8'h12,8'h8F); crtc(8'h13,8'h28); crtc(8'h14,8'h40); crtc(8'h15,8'h96); crtc(8'h16,8'hB9); crtc(8'h17,8'hA3); crtc(8'h18,8'hFF);
 	wait_frames(6); report("mode13h native 70Hz  ");
 	vstretch = 1; wait_frames(6); report("mode13h padded 60Hz  ");
+	vzoom = 1; wait_frames(6); report("mode13h Fill 60Hz    "); vzoom = 0;
 	// 400-line mode (no doublescan, like text mode 03h's line structure), interlace requested
 	crtc(9,8'h40); ilace_en = 1; wait_frames(8); report("400-line ilace 60Hz  ");
 	ilace_en = 0; wait_frames(6); report("400-line linedrop 60Hz");
