@@ -79,7 +79,7 @@ localparam CONF_STR =
 	"H6P1O[69:67],TV H position,0,+0.5us,-0.5us,-1us,-1.5us,-2us,-2.5us,-3us;",
 	"H6P1O[72:70],TV V position,0,+4,+8,+12,+16,-4,-8,-12;",
 	"H6P1O[74:73],TV text font,8x8 (sharp),Squeezed,VGA 9x16;",
-	"H6P1O[75],TV picture,Fill,Normal;",
+	"H6P1O[75],TV picture,Normal,Fill;",
 	"P1-;",
 	"P1O3,FM mode,OPL2,OPL3;",
 	"P1OH,C/MS,Disable,Enable;",
@@ -670,7 +670,7 @@ system system
 	.video_vodd           (tv_ilace),
 	.video_tvtext8        (status[74:73] == 2'd0),   // TV text font 8x8 (default)
 	.video_tvsqueeze      (status[74:73] == 2'd1),   // TV text font Squeezed: loaded font, row pairs OR-ed
-	.video_vzoom          (~status[75]),             // TV picture Fill (default, bit 0): 200 rows into 240 TV lines
+	.video_vzoom          (status[75]),              // TV picture Fill: 200 rows into 240 TV lines
 
 	.sample_cms_l         (cms_out_l),
 	.sample_cms_r         (cms_out_r),
