@@ -1,7 +1,7 @@
-# ao486 crt15k: native 15 kHz output for arcade CRTs
+# ao486 TetriumDX crt15k: native 15 kHz output for arcade CRTs
 
-This branch adds a 15 kHz TV/arcade output to the MiSTer ao486 core, instead of
-squeezing the 31 kHz VGA picture through the scaler.
+This repository is the ao486 TetriumDX core (see `README.md`) with a 15 kHz
+TV/arcade output added, instead of squeezing the 31 kHz VGA picture through the scaler.
 
 ## How it works
 
@@ -51,8 +51,21 @@ and every existing setting bit, so 0MHz MGLs and its `AO486.CFG` work as is.
 New options live in status bits 64-75, where zero means 15 kHz on.
 
 MiSTer loads the `_Computer/ao486*` file whose name sorts last, so install the
-build as `_Computer/ao486_crt15k_YYYYMMDD.rbf`: it sorts after the official
+build as `_Computer/ao486_tdx15k_YYYYMMDD.rbf`: it sorts after the official
 dated releases and every 0MHz game launches it. Delete it to go back.
+
+## Building
+
+Quartus 17.0 (`theypsilon/quartus-lite-c5:17.0.2` in Docker):
+`quartus_sh --flow compile ao486`.
+
+`ao486.qsf` holds the settings of the 2026-12-19 build
+(`ao486_tdx15k_20261219.rbf`, md5 `c0e8f5af7d3599f57189e104f9ca22e4`): seed 11,
+which passes all timing (CPU at 75 MHz and HDMI included), and the HDMI pixel
+clock PLL counter pinned to X0_Y5, which custom `video_mode` clocks need. The
+chip is about 94% full and only about 1 seed in 12 passes, so expect to sweep
+seeds again after any change to the design. The seed 1 mentioned in `README.md`
+is for the original TetriumDX release, without the 15 kHz output.
 
 ## Simulation
 
