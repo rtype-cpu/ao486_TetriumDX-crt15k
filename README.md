@@ -11,6 +11,9 @@ VGA port. The 0MHz games work as they are.
 - [ao486 TetriumDX](https://github.com/ZbuntowanyKamulec/ao486_TetriumDX_MiSTer): ZbuntowanyKamulec
 - [z486 for MiSTer](https://github.com/janisc/z486_MiSTer), the source of the 15 kHz output: janisc
 
+Thanks also to the [0MHz DOS](https://github.com/0mhz-net/0mhz-collection) team and contributors, who
+made the ready-to-play DOS collection this core is meant for. This fork is not affiliated with 0MHz.
+
 ## Install
 
 Only install this if your screen accepts 15 kHz. A normal VGA monitor can't show the picture.
