@@ -25,8 +25,38 @@ Only install this if your screen accepts 15 kHz. A normal VGA monitor can't show
 
 2. Run **install_ao486_crt15k** from **Scripts** in the MiSTer menu, then start any 0MHz game.
 
-Run the script again to update or remove the core. For screen settings, SVGA games, known limits and
-what the script changes, see [README_crt15k.md](README_crt15k.md). Please report problems with this
+Run the script again to update or remove the core.
+
+## DOS text is readable
+
+The DOS prompt, setup screens and text-mode games are now sharp and easy to read at 15 kHz. The core
+draws standard 80x25 text with a font made for this resolution, so no lines are missing from the
+letters. If a program uses its own special characters and they look wrong, open the OSD (**Win+F12**)
+and change **Audio & Video > TV text font** to **Squeezed**.
+
+## Some games need an OSD setting
+
+SVGA games, such as Heroes of Might and Magic II, show only a plain dark green or grey screen at
+first. To play them:
+
+1. Once only, add this to the end of `MiSTer.ini`, so the MiSTer's scaler also outputs 15 kHz:
+
+   ```ini
+   [ao486]
+   video_mode=640,30,60,70,240,4,4,14,12587
+   ```
+
+2. Start the game and open the OSD (**Win+F12**).
+3. Under **Audio & Video**, set **Analog output** to **VGA (scaler)** and **Aspect ratio** to
+   **Full Screen**.
+4. Don't save the settings. Other games then go back to the sharper **TV 15kHz** output.
+
+The picture is softer than in other games, because 480 lines are squeezed into 240.
+
+## More information
+
+For the other picture options, known limits and what the script changes, see
+[README_crt15k.md](README_crt15k.md). Please report problems with this
 fork here, not to the original authors.
 
 ---
