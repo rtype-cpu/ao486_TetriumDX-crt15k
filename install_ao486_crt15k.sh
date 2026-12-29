@@ -46,8 +46,11 @@ wanted_hash() {
 
 # fetch <path in the repository>: downloads to $TMP
 fetch() {
-	local cert=()
-	[ -f /etc/ssl/certs/cacert.pem ] && cert=(--cacert /etc/ssl/certs/cacert.pem)
+	local cert=() c
+	# curl on the MiSTer finds no certificates by itself; the updater's list is newer
+	for c in /etc/ssl/certs/cacert.pem "$FAT/Scripts/.config/downloader/cacert.pem"; do
+		[ -s "$c" ] && cert=(--cacert "$c")
+	done
 	curl -fsSL "${cert[@]}" --connect-timeout 15 --retry 3 -o "$TMP/${1##*/}" "$BASE_URL/$1" ||
 		die "Could not download $1. Check the network connection, and the MiSTer's date if the error mentions a certificate. Nothing was changed by this step."
 }

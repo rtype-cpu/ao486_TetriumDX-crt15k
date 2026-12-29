@@ -19,7 +19,7 @@ Only install this if your screen accepts 15 kHz. A normal VGA monitor can't show
    Or, from a shell on the MiSTer:
 
    ```sh
-   curl -fL -o /media/fat/Scripts/install_ao486_crt15k.sh \
+   curl --cacert /etc/ssl/certs/cacert.pem -fL -o /media/fat/Scripts/install_ao486_crt15k.sh \
      https://raw.githubusercontent.com/rtype-cpu/ao486_TetriumDX-crt15k/main/install_ao486_crt15k.sh
    ```
 
