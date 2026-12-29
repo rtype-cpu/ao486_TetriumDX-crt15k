@@ -1,3 +1,40 @@
+# ao486 crt15k
+
+A small fork of the ao486 TetriumDX core for 15 kHz CRT users who want a drop-in core for
+[0MHz DOS](https://github.com/0mhz-net/0mhz-collection). It adds native 15 kHz video on the MiSTer's
+VGA port. The 0MHz games work as they are.
+
+**All credit goes to the authors of the original cores:**
+
+- [ao486](https://github.com/alfikpl/ao486): Aleksander Osman
+- [ao486 for MiSTer](https://github.com/MiSTer-devel/ao486_MiSTer): Sorgelig (Alexey Melnikov) and contributors
+- [ao486 TetriumDX](https://github.com/ZbuntowanyKamulec/ao486_TetriumDX_MiSTer): ZbuntowanyKamulec
+- [z486 for MiSTer](https://github.com/janisc/z486_MiSTer), the source of the 15 kHz output: janisc
+
+## Install
+
+Only install this if your screen accepts 15 kHz. A normal VGA monitor can't show the picture.
+
+1. Copy [install_ao486_crt15k.sh](install_ao486_crt15k.sh) to the `Scripts` folder on the SD card.
+   Or, from a shell on the MiSTer:
+
+   ```sh
+   curl -fL -o /media/fat/Scripts/install_ao486_crt15k.sh \
+     https://raw.githubusercontent.com/rtype-cpu/ao486_TetriumDX-crt15k/main/install_ao486_crt15k.sh
+   ```
+
+2. Run **install_ao486_crt15k** from **Scripts** in the MiSTer menu, then start any 0MHz game.
+
+Run the script again to update or remove the core. For screen settings, SVGA games, known limits and
+what the script changes, see [README_crt15k.md](README_crt15k.md). Please report problems with this
+fork here, not to the original authors.
+
+---
+
+# Original README
+
+*Everything below is the original ao486 TetriumDX README, unchanged.*
+
 # ao486 TetriumDX for MiSTer
 
 ao486 with its CPU replaced by [Tetrium](https://github.com/ZbuntowanyKamulec/Tetrium): about

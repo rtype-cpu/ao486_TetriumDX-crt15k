@@ -2,6 +2,40 @@
 
 This repository is the ao486 TetriumDX core (see `README.md`) with a 15 kHz
 TV/arcade output added, instead of squeezing the 31 kHz VGA picture through the scaler.
+It is a minor update to the original authors' work, meant as a drop-in for 0MHz DOS
+users with a 15 kHz screen. To install it, see [README.md](README.md#install).
+
+## The install script
+
+The script:
+
+- downloads the latest build, checks it, and puts it in `_Computer` as `ao486_tdx15k_<date>.rbf`.
+  MiSTer launches the ao486 core whose name sorts last, which is how the 0MHz games find it. The
+  regular ao486 core stays where it is.
+- updates `boot0.rom` in `games/ao486` (and in the `ao486-<name>` folders a few 0MHz games use) if
+  it is an old official version, because this core can hang with a BIOS from before 2026-11-20. The
+  old file is kept as `boot0.rom.before-crt15k`. A custom BIOS is left alone.
+- adds `boot0.rom` and `boot1.rom` if they are missing.
+- checks `MiSTer.ini` and tells you if a setting blocks the 15 kHz picture. It doesn't edit the file.
+
+### Update or remove
+
+Run the script again and choose **Check for an update** or **Remove the core**. From a shell, use
+`install_ao486_crt15k.sh install` or `install_ao486_crt15k.sh uninstall`. After removal the 0MHz
+games go back to the ao486 core you had before.
+
+### Install by hand
+
+Copy the `.rbf` from [releases/crt15k](releases/crt15k) to `_Computer`, and
+[boot0.rom](releases/boot0.rom) to `games/ao486`.
+
+## Known limits
+
+- The default 60 Hz output makes games that time themselves by counting frames run about 14% slow.
+  If your screen locks to 70 Hz, set **TV frame rate** to **Native**.
+- SVGA games, such as Heroes of Might and Magic II, show a plain dark green screen. To play them,
+  see [SVGA games](#svga-games).
+- It has been tested on one MiSTer and one arcade monitor so far.
 
 ## How it works
 
@@ -44,6 +78,27 @@ direct_video=0
 composite_sync=1   ; if your monitor wants sync on one line (most arcade/SCART setups)
 ```
 
+Add this at the end of the file if the picture doesn't sync.
+
+### SVGA games
+
+SVGA modes can't be turned into 15 kHz, so those games show the dark green screen. The
+scaler can show them instead, squeezed to 240 lines:
+
+1. Give the scaler a 15 kHz mode for this core in `MiSTer.ini`. This one works on the
+   arcade monitor the core was tested on:
+
+   ```ini
+   [ao486]
+   video_mode=640,30,60,70,240,4,4,14,12587
+   ```
+
+2. Start the game, open the OSD (Win+F12), and under Audio & Video set **Analog output**
+   to **VGA (scaler)** and **Aspect ratio** to **Full Screen**.
+3. Don't save the settings, so other games keep the sharper TV 15kHz output.
+
+With this mode set, HDMI also shows 240 lines while ao486 runs.
+
 ## 0MHz DOS collection
 
 The core keeps the name `AO486`, the same disk slots (VHD slot 2, CHD slot 4)
@@ -53,6 +108,11 @@ New options live in status bits 64-75, where zero means 15 kHz on.
 MiSTer loads the `_Computer/ao486*` file whose name sorts last, so install the
 build as `_Computer/ao486_tdx15k_YYYYMMDD.rbf`: it sorts after the official
 dated releases and every 0MHz game launches it. Delete it to go back.
+`install_ao486_crt15k.sh` does this for users.
+
+To release a new build, add its `.rbf` to `releases/crt15k`, remove the old one, and
+update `releases/crt15k/SHA256SUMS`. The install script reads the build's name and
+checksum from that file on `main`, so the script itself doesn't need to change.
 
 ## Building
 
@@ -60,7 +120,7 @@ Quartus 17.0 (`theypsilon/quartus-lite-c5:17.0.2` in Docker):
 `quartus_sh --flow compile ao486`.
 
 `ao486.qsf` holds the settings of the 2026-12-19 build
-(`ao486_tdx15k_20261219.rbf`, md5 `c0e8f5af7d3599f57189e104f9ca22e4`): seed 11,
+(`releases/crt15k/ao486_tdx15k_20261219.rbf`, md5 `c0e8f5af7d3599f57189e104f9ca22e4`): seed 11,
 which passes all timing (CPU at 75 MHz and HDMI included), and the HDMI pixel
 clock PLL counter pinned to X0_Y5, which custom `video_mode` clocks need. The
 chip is about 94% full and only about 1 seed in 12 passes, so expect to sweep
