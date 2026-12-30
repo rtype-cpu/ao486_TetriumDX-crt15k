@@ -156,7 +156,7 @@ module draw_step (
                         (xop == DIV && q_pend) || (xop == BR && iv && wait_s) || ((xop == MUL || xop == MULU) && p_pend);
   assign       go_x = !(xe && x_wait);
   wire         x_do = xe && !x_wait;
-  assign       d_we = x_do && (xop inside {ADD, SUB, MIN, MAX, AND, PK, PKB, SR12, SR16});
+  assign       d_we = x_do && (xop >= ADD && xop <= SR16);
   assign       d_n  = xd;
   always_comb
     case (xop)

@@ -109,7 +109,7 @@ module doom_draw #(parameter int CW = 9) (   // log2 of the command buffer after
   logic [4:0]  e_r;
   logic [31:0] e_d;
   logic        b_full;
-  wire         q_e    = (q_out[38:37] != 2'd0) || (q_out[36:32] inside {5'd26, 5'd27, 5'd28});   // for the engine
+  wire         q_e    = (q_out[38:37] != 2'd0) || (q_out[36:32] >= 5'd26 && q_out[36:32] <= 5'd28);   // for the engine
   wire         e_pop  = q_pop && q_e;
   assign       q_pop  = q_v && !e_busy && (q_e || !b_full);
   draw_step step (
