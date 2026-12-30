@@ -815,7 +815,7 @@ module quake_draw (
   px_t         c;
   logic [63:0] tx_q;
   wire         c_ce;
-  (* ramstyle = "MLAB, no_rw_check" *) logic [63:0] zf_mem [0:7];
+  (* ramstyle = "logic" *) logic [63:0] zf_mem [0:7];
   logic [3:0]  zf_wp, zf_rp;
   logic        zf_push;
   logic [63:0] z_old;
@@ -950,7 +950,7 @@ module quake_draw (
   assign mp_take = u_free && mp_v && (mp_1st || (!u_lst && !mr_v));
   assign u_more  = !u_free || u_lst || mr_v || mp_v;
   // whose data comes next
-  (* ramstyle = "MLAB, no_rw_check" *) logic [6:0] ow_mem [0:15];
+  (* ramstyle = "logic" *) logic [6:0] ow_mem [0:15];
   logic [3:0]  ow_wp, ow_rp, ow_n;
   wire  [6:0]  ow = ow_mem[ow_rp];      // [6:4] 0 texture, 1 commands, 2 depth, 3 span table, 4 monsters
   wire         ow_end = u_valid && (ow_n + 4'd1 == ow[3:0]);

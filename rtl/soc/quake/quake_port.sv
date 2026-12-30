@@ -131,7 +131,7 @@ module quake_port (
   // ------------------------------------------------------------------ DDR3 port: the CPU first
   // own: whose read data comes next, {unit, geometry unit, words}
   logic        gnt, sn_full;
-  (* ramstyle = "MLAB, no_rw_check" *) logic [6:0] own [0:15];
+  (* ramstyle = "logic" *) logic [6:0] own [0:15];
   logic [3:0]  wp, rp;
   logic [4:0]  n;
   wire  [6:0]  o = own[rp];
