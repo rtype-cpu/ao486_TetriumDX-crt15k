@@ -1538,8 +1538,18 @@ module tetrium_exec #(
   wire        ms_s   = (m_eop == E_SHIFT) && (m_op[7:4] == 4'hC) && ms_o[2];
   wire        ms_l   = ms_x || !ms_o[0];
   wire [32:0] ms_f   = {33{!ms_x && (ms_o == 3'd7) && da.pv[31]}};
+  // (A is the RM register, B the REG one, both read whole: la / lb are 0 unless the uop in E writes
+  //  that register.  Compared here directly: m_uw -> sdec -> lsel -> ms_rdy -> mcw was a worst path)
+  wire        ms_ha  = v && ((p0_en && (p0_r == m_modrm[2:0])) || (p1_en && (p1_r == m_modrm[2:0])));
+  wire        ms_hb  = v && ((p0_en && (p0_r == m_modrm[5:3])) || (p1_en && (p1_r == m_modrm[5:3])));
   wire        ms_rdy = (ms_x || ms_s) && (m_sz == 2'd2) && (m_modrm[7:6] == 2'd3) && (m_imm[4:0] != 5'd0) &&
-                       (la == 7'd0) && (!ms_x || lb == 7'd0);
+                       !ms_ha && (!ms_x || !ms_hb);
+`ifdef SIM
+  always_ff @(posedge clk)
+    if (!rst && m_valid && (ms_x || ms_s) && (m_sz == 2'd2) && (m_modrm[7:6] == 2'd3) && (m_imm[4:0] != 5'd0) &&
+        ((ms_ha != (la != 7'd0)) || (ms_x && (ms_hb != (lb != 7'd0)))))
+      $fatal(1, "exec: ms_rdy hazard differs (la %h lb %h, %b %b)", la, lb, ms_ha, ms_hb);
+`endif
   wire        sh_e   = v && !flush_r && shb && !sh_m && (xs == X_IDLE);   // prepared in E (E holds)
   logic [31:0] shx;          // operand captured for the shift cycle (result of a zero count)
   // Variable-count shifts, rotates, SHLD / SHRD: one funnel shifter.  At capture
