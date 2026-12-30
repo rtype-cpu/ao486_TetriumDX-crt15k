@@ -3,7 +3,7 @@
 module tb_top (
     input  logic clk, sys_ce, reset, en, cpu_we,
     input  logic [28:0] cpu_addr, input logic [7:0] cpu_be, input logic [63:0] cpu_data,
-    output logic hold, busy,
+    output logic hold, busy, busy_cmd,
     input  logic c_rd, c_we, input logic [24:0] c_addr, input logic [7:0] c_burst,
     output logic c_busy, c_valid,
     output logic m_rd, m_we, output logic [24:0] m_addr, output logic [7:0] m_burst,

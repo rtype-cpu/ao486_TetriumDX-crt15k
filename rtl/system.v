@@ -303,8 +303,9 @@ wire        sys_ph;
 
 //------------------------------------------------------------------------------ drawing unit
 // (doom_draw.sv: off until a patched game switches it on at I/O port D0D0h)
-reg         dd_cs, dd_en, dd_busy_s;
-wire        dd_hold, dd_busy;
+// (D0D1h: 0 = no commands left, only drawing may go on)
+reg         dd_cs, dd_cs1, dd_en, dd_busy_s, dd_busy_c;
+wire        dd_hold, dd_busy, dd_busy_cmd;
 wire        dd_vga_we, dd_vga_ready;
 wire [15:0] dd_vga_addr;
 wire [31:0] dd_vga_data;
@@ -325,7 +326,9 @@ wire [27:7] dd_snp_a;
 
 always @(posedge clk_sys) begin
 	dd_cs     <= (iobus_address == 16'hD0D0);
+	dd_cs1    <= (iobus_address == 16'hD0D1);
 	dd_busy_s <= dd_busy;
+	dd_busy_c <= dd_busy_cmd;
 	if (reset) dd_en <= 1'b0;
 	else if (iobus_write && dd_cs) dd_en <= iobus_writedata[0];
 end
@@ -342,6 +345,7 @@ doom_draw doom_draw
 	.cpu_data          (mem_writedata),
 	.hold              (dd_hold),
 	.busy              (dd_busy),
+	.busy_cmd          (dd_busy_cmd),
 	.rd_req            (dd_rd_req),
 	.rd_addr           (dd_rd_addr),
 	.rd_ack            (dd_rd_ack),
@@ -553,6 +557,7 @@ wire [7:0] iobus_readdata8 =
 	( vga_b_cs|vga_c_cs|vga_d_cs             ) ? vga_io_readdata   :
 	( joy_cs                                 ) ? joystick_readdata :
 	( dd_cs                                  ) ? { 7'h2D, dd_busy_s } :
+	( dd_cs1                                 ) ? { 7'h00, dd_busy_c } :
 	                                             8'hFF;
 
 iobus iobus
