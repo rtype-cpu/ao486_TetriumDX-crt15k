@@ -74,6 +74,11 @@ p.label('mark')
 for s in range(7): p.st(s << 2 | H16, 'x2', 'zero')
 p.st(7 << 2 | H16, 'a', 'i'); p.st(7 << 2 | H16, 'x2', 'zero'); p.label('mark_e'); p.stop()
 
+# a list of single columns in memory, from x to stop: texture, map and step (unit register 30), position, x and rows
+p.label('list')
+for a, u in ((0, 1), (4, 30), (8, 3), (12, 0)): p.ld(0 << 2 | W32, 'x', a); p.out(u, 'zero', 'M')
+p.add('x', 'x', 16); p.cltg('x', 'stop'); p.br('list', when='G'); p.label('list_e'); p.stop()
+
 # ---- floors and ceilings: R_DrawPlanes, one plane. Unit register 1 = the flat, x = minx, stop = maxx + 2
 # (the column after the last one is empty and closes what is open), t1 = 255, b1 = 0
 p.alias(t1='topfrac', b1='botfrac', t2='scale', b2='cang', vx='src1', vy='src2', va='pixhigh',
@@ -127,7 +132,7 @@ p.add('x', 'x', 1); p.cltg('x', 'stop'); p.br('sky', when='G'); p.label('sky_e')
 w = p.assemble()
 with open(sys.argv[1] if len(sys.argv) > 1 else 'hwstep.h', 'w') as f:
     f.write('// made by doomwall.py: the wall program for the drawing unit\'s step engine\n#define HWSTEP_LEN %d\n' % len(w))
-    for n in ('solid', 'two', 'top', 'plain', 'copy', 'mark', 'plane', 'sky'): f.write('#define HWP_%s %d\n' % (n.upper(), p.labels[n]))
+    for n in ('solid', 'two', 'top', 'plain', 'copy', 'mark', 'list', 'plane', 'sky'): f.write('#define HWP_%s %d\n' % (n.upper(), p.labels[n]))
     for n, i in p.R.items(): f.write('#define HWR_%s %d\n' % (n.upper(), 32 + i))
     for n, i in p.K.items(): f.write('#define HWK_%s %d\n' % (n.upper(), 64 + i))
     f.write('static const unsigned int hwstep_prog[HWSTEP_LEN] = {\n' + ''.join('    0x%08Xu,\n' % x for x in w) + '};\n')

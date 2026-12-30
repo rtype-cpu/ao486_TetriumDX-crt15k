@@ -10,7 +10,8 @@ differs.
   of `draw_step.sv`.
 - `doomwall.py` makes `hwstep.h`: FastDoom's `R_RenderSegLoop` (one-sided, two-sided, without
   textures), a copy for the sprites' clipping tables, `R_DrawPlanes` for one floor or ceiling and
-  `R_DrawSky` for one sky.
+  `R_DrawSky` for one sky, and a list of single columns (sprites) that waits in memory instead of the
+  unit's queue.
 - `dukewall.py` makes `hwdstep.h`: Build's `wallscan` / `maskwallscan`.
 - `../run.sh` tests all of it against C models: every pixel, and for Doom every byte of memory.
 
@@ -29,7 +30,7 @@ CPU's caches); drawing may still go on. Port D0D0h bit 0 waits for the drawing t
   what it writes before that.
 - A core without the engine ignores all this: check by running a small copy (see FastDoom's
   `HW_WallInit`).
-- The program store holds 512 instructions. Doom's programs take 413, Build's 51.
+- The program store holds 512 instructions. Doom's programs take 427, Build's 51.
 - To wait for the walls while floors are still being drawn, run `HWP_MARK` after the walls: it makes
   all results so far known to the CPU's caches and then writes a number to memory, which the CPU can
   poll (see FastDoom's `HW_Fence`).

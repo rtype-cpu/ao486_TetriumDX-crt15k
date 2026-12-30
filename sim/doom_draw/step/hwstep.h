@@ -1,13 +1,14 @@
 // made by doomwall.py: the wall program for the drawing unit's step engine
-#define HWSTEP_LEN 413
+#define HWSTEP_LEN 427
 #define HWP_SOLID 0
 #define HWP_TWO 59
 #define HWP_TOP 142
 #define HWP_PLAIN 210
 #define HWP_COPY 249
 #define HWP_MARK 257
-#define HWP_PLANE 267
-#define HWP_SKY 387
+#define HWP_LIST 267
+#define HWP_PLANE 281
+#define HWP_SKY 401
 #define HWR_ZERO 32
 #define HWR_ONE 33
 #define HWR_M1 34
@@ -355,6 +356,20 @@ static const unsigned int hwstep_prog[HWSTEP_LEN] = {
     0x61DA1D00u,
     0x61D20000u,
     0x90000000u,
+    0x5821E000u,
+    0x80104000u,
+    0x5821E004u,
+    0x81E04000u,
+    0x5821E008u,
+    0x80304000u,
+    0x5821E00Cu,
+    0x0831E010u,
+    0x80004000u,
+    0x5011B300u,
+    0x8A00610Bu,
+    0x00000000u,
+    0x00000000u,
+    0x90000000u,
     0x5801A500u,
     0x09536001u,
     0x0962E000u,
@@ -379,7 +394,7 @@ static const unsigned int hwstep_prog[HWSTEP_LEN] = {
     0x50189000u,
     0x09AD1A00u,
     0x18631800u,
-    0x8A00615Cu,
+    0x8A00616Au,
     0x30F01A00u,
     0x0F2063E7u,
     0x09A81000u,
@@ -433,7 +448,7 @@ static const unsigned int hwstep_prog[HWSTEP_LEN] = {
     0x0F2063E7u,
     0x807D1D00u,
     0x50089000u,
-    0x8C006126u,
+    0x8C006134u,
     0x00000000u,
     0x00000000u,
     0x09546001u,
@@ -452,7 +467,7 @@ static const unsigned int hwstep_prog[HWSTEP_LEN] = {
     0x0F19E000u,
     0x0853E000u,
     0x50189000u,
-    0x8A00617Cu,
+    0x8A00618Au,
     0x08646000u,
     0x0F2063E7u,
     0x09E86001u,
@@ -465,13 +480,13 @@ static const unsigned int hwstep_prog[HWSTEP_LEN] = {
     0x0F2063E7u,
     0x60BD0300u,
     0x50089000u,
-    0x8C00616Fu,
+    0x8C00617Du,
     0x00000000u,
     0x00000000u,
     0x0831E001u,
     0x00000000u,
     0x5011B300u,
-    0x8A00610Bu,
+    0x8A006119u,
     0x00000000u,
     0x00000000u,
     0x90000000u,
@@ -497,7 +512,7 @@ static const unsigned int hwstep_prog[HWSTEP_LEN] = {
     0x0831E001u,
     0x84001D00u,
     0x5011B300u,
-    0x8A006183u,
+    0x8A006191u,
     0x00000000u,
     0x00000000u,
     0x90000000u,

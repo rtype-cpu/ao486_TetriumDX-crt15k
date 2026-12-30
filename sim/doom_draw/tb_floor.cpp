@@ -1,5 +1,5 @@
-// Random floors, ceilings and skies through the step engine (step/doomwall.py) against a C model of
-// FastDoom's R_DrawPlanes and R_DrawSky: every pixel.
+// Random floors, ceilings, skies and column lists through the step engine (step/doomwall.py) against a C
+// model of FastDoom's R_DrawPlanes, R_DrawSky and R_DrawColumn: every pixel.
 #include "Vtb_top.h"
 #include "verilated.h"
 #include <cstdio>
@@ -66,7 +66,7 @@ int main(int argc, char **argv) {
     int seed = argc > 1 ? atoi(argv[1]) : 1; traffic = argc > 2 ? atoi(argv[2]) : 0; vgabusy = argc > 3 ? atoi(argv[3]) : 0; lat = argc > 4 ? atoi(argv[4]) : 25;
     srand(seed); t = new Vtb_top; for (auto &b : mem) b = rand() >> 7;
     t->snp_rdy = 1; t->reset = 1; for (int i = 0; i < 8; i++) step(); t->reset = 0; t->en = 1; step();
-    const u32 CM = 0x123400, SIN = 0x200000, XTOV = 0x210004, LIGHT = 0x213002, PL = 0x214000, START = 0x218006, YS = 0x219004, DS = 0x21A008, TAB = 0x21C000, FLAT = 0x300000, SKY = 0x380000;
+    const u32 CM = 0x123400, SIN = 0x200000, XTOV = 0x210004, LIGHT = 0x213002, PL = 0x214000, START = 0x218006, YS = 0x219004, DS = 0x21A008, TAB = 0x21C000, LIST = 0x220010, FLAT = 0x300000, SKY = 0x380000;
     for (int i = 0; i < 10240; i++) M<s32>(SIN + 4 * i) = (s32)(sin((i + .5) * M_PI / 4096) * 65536);
     for (int x = 0; x <= 320; x++) { double a = atan((160.0 - x) / 160); M<u32>(XTOV + 4 * x) = (u32)(s32)(a / M_PI * 2147483648.0); M<s32>(DS + 4 * x) = 65536 / cos(a); }
     for (int y = 0; y < 168; y++) M<s32>(YS + 4 * y) = (s32)(160 * 65536.0 / fabs(y - 84 + .5));
@@ -93,6 +93,15 @@ int main(int argc, char **argv) {
                 for (int y = yl; y <= yh; y++, f += is, px++) ref[x & 3][(0x4000 + y * 80 + (x >> 2)) & 0xFFFF] = mem[CM + 256 * cm + mem[s + (f >> 16 & 127)]]; }
             continue;
         }
+        if (n % 10 == 3) {                       // sprite columns from a list
+            static u32 lp; int k = 1 + rand() % 90; u32 a0 = LIST + 16 * (lp = (lp + 90) % 900), a = a0; int x = rand() % 230;
+            for (int c = 0; c < k; c++, a += 16, colsn++, x += rand() % 5 == 0 ? 2 : 1) {
+                int yl = rand() % 168, yh = rand() % 168, cm = rand() & 31; u32 is = 0x2000 + rand() % 0x20000, tm = rand() & 0x7FFFFF, src = SKY + rand() % 30000;
+                M<u32>(a) = src; M<u32>(a + 4) = cm << 27 | is; M<u32>(a + 8) = tm; M<u32>(a + 12) = x | yl << 16 | yh << 24;
+                u32 f = tm + (u32)(yl - 84) * is; for (int y = yl; y <= yh; y++, f += is, px++) ref[x & 3][(0x4000 + y * 80 + (x >> 2)) & 0xFFFF] = mem[CM + 256 * cm + mem[src + (f >> 16 & 127)]];
+            }
+            wr(HWR_X, a0); wr(HWK_STOP, a); wr(26, HWP_LIST); skies++; continue;
+        }
         planes++; wr(1, flat); wr(HWK_STOP, x2 + 2); wr(HWR_T1, 255); wr(HWR_B1, 0); 
         wr(HWK_HEIGHT, h); wr(HWK_LIGHTS, li); wr(26, HWP_PLANE);
         static int st[256]; auto map = [&](int y, int xe) {
@@ -111,6 +120,6 @@ int main(int argc, char **argv) {
         }
     }
     idle(); long d = 0; for (int p = 0; p < 4; p++) for (int a = 0; a < 65536; a++) d += vga[p][a] != ref[p][a];
-    printf("Floors: seed %d traffic %d vgabusy %d lat %d: %ld planes, %ld spans, %ld skies, %ld columns, %ld px, engine %.1f clk per span, CPU beats bad %ld, wrong pixels %ld%s\n", seed, traffic, vgabusy, lat, planes, spans, skies, colsn, px, double(ebusy) / spans, bad, d, d || bad ? "  FAIL" : "  ok");
+    printf("Floors: seed %d traffic %d vgabusy %d lat %d: %ld planes, %ld spans, %ld skies and lists, %ld columns, %ld px, engine %.1f clk per span, CPU beats bad %ld, wrong pixels %ld%s\n", seed, traffic, vgabusy, lat, planes, spans, skies, colsn, px, double(ebusy) / spans, bad, d, d || bad ? "  FAIL" : "  ok");
     return d || bad;
 }

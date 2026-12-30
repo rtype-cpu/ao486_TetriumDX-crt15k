@@ -158,7 +158,7 @@ module doom_draw #(parameter int CW = 9) (   // log2 of the command buffer after
   logic [3:0]  r_xb, r_yb;
   logic [1:0]  r_page;
 
-  typedef enum logic [2:0] {F_IDLE, F_SET1, F_SET2, F_RUN, F_CMAP, F_CMAPW} f_t;
+  typedef enum logic [2:0] {F_IDLE, F_SET1, F_SET2, F_SETD, F_RUN, F_CMAP, F_CMAPW} f_t;
   f_t          fs;
   logic        w_col, w_dk, w_mask;
   logic [31:0] w_u, w_du;
@@ -172,7 +172,9 @@ module doom_draw #(parameter int CW = 9) (   // log2 of the command buffer after
   logic [8:0]  w_n;                   // pixels left - 1
   logic signed [9:0]  w_dy;
   logic signed [32:0] w_prod;
-  logic [7:0]  w_y;
+  logic [7:0]  w_y;                   // the row, counts on
+  logic [15:0] w_tag;                 // columns: address of row 0 (Build: / 4)
+  wire  [7:0]  w_row5 = 8'((18'(w_dst[13:4]) * 18'd205) >> 10);   // Build: w_dst / 80
   logic [6:0]  w_xb;
 
   wire         adv;                   // the pipeline takes the front end's pixel
@@ -212,7 +214,7 @@ module doom_draw #(parameter int CW = 9) (   // log2 of the command buffer after
     case (fs)
       F_IDLE:
         if (go_dk) begin
-          fs     <= F_RUN;
+          fs     <= c_d[30] ? F_SETD : F_RUN;
           w_col  <= c_d[30];
           w_dk   <= 1'b1;
           w_mask <= c_d[31];
@@ -249,6 +251,7 @@ module doom_draw #(parameter int CW = 9) (   // log2 of the command buffer after
       F_SET1: begin
         w_prod <= 33'(w_dy * $signed({1'b0, w_step[22:0]}));
         w_dst  <= r_base + {9'd0, w_xb};
+        w_tag  <= r_base + {9'd0, w_xb};
         fs     <= F_SET2;
       end
       F_SET2: begin
@@ -256,11 +259,17 @@ module doom_draw #(parameter int CW = 9) (   // log2 of the command buffer after
         w_dst <= w_dst + {2'b00, w_y, 6'd0} + {4'b0000, w_y, 4'd0};
         fs    <= F_RUN;
       end
+      F_SETD: begin
+        w_y   <= w_row5;
+        w_tag <= w_dst - {2'b00, w_row5, 6'd0} - {4'b0000, w_row5, 4'd0};
+        fs    <= F_RUN;
+      end
       F_RUN:
         if (adv) begin
           w_frac <= w_frac + w_step;
           w_u    <= w_u + w_du;
           w_n    <= w_n - 9'd1;
+          w_y    <= w_y + 8'd1;
           if (w_col) w_dst <= w_dst + 16'd80;
           else begin
             w_lane <= w_lane + 2'd1;
@@ -295,6 +304,9 @@ module doom_draw #(parameter int CW = 9) (   // log2 of the command buffer after
     logic [1:0]  lane;
     logic        emit;
     logic        mask;
+    logic        col;                 // goes to the column joiner:
+    logic [7:0]  row;
+    logic [16:0] tag;
   } px_t;
   logic        p0_v, p1_v, p2_v, p3_v, p3_skip;
   logic [15:0] p0_i;
@@ -323,6 +335,9 @@ module doom_draw #(parameter int CW = 9) (   // log2 of the command buffer after
       p0.lane <= w_lane;
       p0.emit <= w_col || f_last || (w_lane == 2'd3);
       p0.mask <= w_mask;
+      p0.col  <= w_col;
+      p0.row  <= w_y;
+      p0.tag  <= w_dk ? {1'b1, w_tag[13:0], w_page} : {1'b0, w_tag};
     end
     if (adv)        p0_v <= 1'b1;
     else if (p0_go) p0_v <= 1'b0;
@@ -389,16 +404,90 @@ module doom_draw #(parameter int CW = 9) (   // log2 of the command buffer after
     if (ce) cm_q <= cm_mem[{p2.cmap, texel[7:3]}];
   end
 
+  // ------------------------------------------------------------------ column joiner
+  // The VGA memory takes a write every second clock, a byte per plane. So up to four neighbouring
+  // columns (one VGA address per row) are first put together here, a pixel per clock; then the
+  // rows are written while the next columns go to the other bank.
+  logic        j_f, j_fe;             // bank being filled; something in it
+  logic [16:0] j_tag;
+  logic [15:0] j_a;                   // its first row's address
+  logic [7:0]  j_lo, j_hi;            // rows used
+  logic        p3_diff;               // p3 is a column of another address than the bank
+  logic        jw_v, jw_f;            // write step
+  logic [7:0]  jw_row, jw_d;
+  logic [3:0]  jw_m;
+  logic        k_dk;
+  logic        k_act, k_qv;           // the other bank: rows left to read, a row read
+  logic [7:0]  k_row, k_hi, k_qrow;
+  logic [15:0] k_a, k_qa;
+  logic [7:0]  j_clr;                 // reset: empty both
+  logic [3:0][8:0] j0_q, j1_q;
+  wire  [3:0][8:0] k_q = j_f ? j0_q : j1_q;
+  wire  [3:0]  k_m    = {k_q[3][8], k_q[2][8], k_q[1][8], k_q[0][8]};
+  wire         o_ok   = !vga_we || (sys_ce && vga_ready);
+  wire         k_done = k_qv && ((k_m == 4'd0) || o_ok);
+  wire         k_step = !k_qv || k_done;
+  wire         k_busy = k_act || k_qv;
+  wire         j_col  = p3_v && p3.col;
+  wire         j_acc  = j_col && (!j_fe || !p3_diff);
+  wire         j_swap = j_fe && !k_busy && !jw_v && (p3_v ? (p3.col ? p3_diff : p3.emit) : (p_empty && fs == F_IDLE && !c_v));
+  always_ff @(posedge clk) begin
+    if (ce) p3_diff <= (p2.tag != (j_col ? p3.tag : j_tag));
+    jw_v   <= j_acc;
+    jw_f   <= j_f;
+    jw_row <= p3.row;
+    jw_d   <= pix;
+    jw_m   <= p3_skip ? 4'd0 : (4'd1 << p3.lane);
+    if (j_acc) begin
+      j_fe  <= 1'b1;
+      j_tag <= p3.tag;
+      if (!j_fe || p3.row < j_lo) begin j_lo <= p3.row; j_a <= p3.dst; end
+      if (!j_fe || p3.row > j_hi) j_hi <= p3.row;
+    end
+    if (k_step) begin
+      k_qv   <= k_act;
+      k_qrow <= k_row;
+      k_qa   <= k_a;
+      k_row  <= k_row + 8'd1;
+      k_a    <= k_a + (k_dk ? 16'd320 : 16'd80);
+      if (k_row == k_hi) k_act <= 1'b0;
+    end
+    if (j_swap) begin
+      j_f   <= !j_f;
+      j_fe  <= 1'b0;
+      k_act <= 1'b1;
+      k_row <= j_lo;
+      k_hi  <= j_hi;
+      k_a   <= j_a;
+      k_dk  <= j_tag[16];
+    end
+    j_clr <= j_clr + 8'd1;
+    if (reset) begin j_f <= 1'b0; j_fe <= 1'b0; jw_v <= 1'b0; k_act <= 1'b0; k_qv <= 1'b0; end
+  end
+  // a bank is written by the columns, or cleared behind the read
+  wire         w0 = jw_v && !jw_f, w1 = jw_v && jw_f;
+  wire  [7:0]  a0 = reset ? j_clr : w0 ? jw_row : k_qrow;
+  wire  [7:0]  a1 = reset ? j_clr : w1 ? jw_row : k_qrow;
+  wire  [3:0]  m0 = reset ? 4'hF : w0 ? jw_m : {4{k_done && j_f}};
+  wire  [3:0]  m1 = reset ? 4'hF : w1 ? jw_m : {4{k_done && !j_f}};
+  draw_ram j0 (.clk, .we(m0), .wa(a0), .wd({4{(w0 && !reset) ? {1'b1, jw_d} : 9'd0}}), .re(k_step), .ra(k_row), .q(j0_q));
+  draw_ram j1 (.clk, .we(m1), .wa(a1), .wd({4{(w1 && !reset) ? {1'b1, jw_d} : 9'd0}}), .re(k_step), .ra(k_row), .q(j1_q));
+
   // ------------------------------------------------------------------ output
   logic [31:0] a_d;
   logic [3:0]  a_m;
   wire  [7:0]  pix  = cm_q[{p3_b, 3'b000} +: 8];
   wire  [3:0]  o_m  = a_m | (p3_skip ? 4'd0 : (4'd1 << p3.lane));
-  wire         o_ok = !vga_we || (sys_ce && vga_ready);
-  assign       ce   = !(p3_v && p3.emit) || o_ok;
+  assign       ce   = !p3_v || (p3.col ? j_acc : (!p3.emit || (o_ok && !j_fe && !k_busy)));
   always_ff @(posedge clk) begin
     if (sys_ce && vga_ready) vga_we <= 1'b0;
-    if (ce && p3_v) begin
+    if (k_done && k_m != 4'd0) begin
+      vga_we   <= 1'b1;
+      vga_addr <= k_qa;
+      vga_data <= {k_q[3][7:0], k_q[2][7:0], k_q[1][7:0], k_q[0][7:0]};
+      vga_mask <= k_m;
+    end
+    if (ce && p3_v && !p3.col) begin
       a_d[{p3.lane, 3'b000} +: 8] <= pix;
       if (!p3_skip) a_m[p3.lane] <= 1'b1;
       if (p3.emit) begin
@@ -415,7 +504,7 @@ module doom_draw #(parameter int CW = 9) (   // log2 of the command buffer after
 
   always_ff @(posedge clk) busy_cmd <= s_v || q_push || q_v || (q_n != 8'd0) || e_busy || e_dirty;
   always_ff @(posedge clk)
-    busy <= s_v || q_push || q_v || e_busy || e_dirty || (q_n != 8'd0) || b_we || c_v || (b_n != '0) || (fs != F_IDLE) || !p_empty || vga_we;
+    busy <= s_v || q_push || q_v || e_busy || e_dirty || (q_n != 8'd0) || b_we || c_v || (b_n != '0) || (fs != F_IDLE) || !p_empty || j_fe || jw_v || k_busy || vga_we;
 endmodule
 
 // DDR3 port shared by ram_direct (first), the step engine and the unit's 16-word reads. A request stays
