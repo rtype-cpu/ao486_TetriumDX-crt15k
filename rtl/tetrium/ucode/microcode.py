@@ -102,6 +102,12 @@ def UD():
 # the second uop, so nothing is written before the last access has passed its checks.
 FZ_SEQ = [U(a='EA', mrd=1, e='PASSB', sb='MEM', d1='T0'),
           U(a='FZ', mrd=1, sec='STDI', e='FZ', sb='MEM', d1='ACC', wr='SEC')]
+# Two pixels in a row: the first one also loads the second one's texel, into T1 (nothing else of
+# the second is done), and the second is the last uop alone.
+FZP_SEQ = [U(a='EA', mrd=1, e='PASSB', sb='MEM', d1='T0'),
+           U(a='FZB', mrd=1, e='PASSB', sb='MEM', d1='T1'),
+           U(a='FZ', mrd=1, sec='STDI', e='FZ', sb='MEM', d1='ACC', wr='SEC')]
+FZC_SEQ = [U(a='FZ', mrd=1, sec='STDI', e='FZ', sb='MEM', d1='ACC', wr='SEC')]
 
 
 # ================================================================= one-byte opcodes

@@ -94,6 +94,8 @@ module tetrium_decode #(
     output logic [31:0] c_ptgt,
     output logic [3:0]  c_bid,         // predictor snapshot id of the block holding the last byte
     output logic        c_inj,
+    output logic        c_fzp,         // first pixel of a pair of fused pixels
+    input  logic        fz_al,         // the pair's second texel is written by the first pixel: the second starts over
     output logic [5:0]  c_srdm,        // segment registers read as E operands (interlocked in A)
     // a bad prediction (a predicted-taken end inside the instruction or on a prefix): no uop, A
     // refetches from c_ip_start and drops the BTB entry of the byte before c_ip_nx (block c_bid)
@@ -123,7 +125,7 @@ module tetrium_decode #(
   logic [3:0]  hbid;         // predictor snapshot id of q[0] (fetch numbers the blocks in sequence)
   logic [8*PDW-1:0] qpd [4]; // per-byte predecode
   logic [2:0]  cnt;
-  assign q_full  = (cnt == 3'd4);
+  assign q_full  = (cnt == 3'd4) && !cb && !big;    // (a block is popped this cycle: room for one)
   assign q_empty = (cnt == 3'd0);
 
   // eoff: position of the next byte to decode, relative to q[0]: {block, offset}.
@@ -137,6 +139,8 @@ module tetrium_decode #(
   wire         cb    = eoff[3];                 // current block 0/1
   wire  [2:0]  off   = eoff[2:0];
   wire         pop   = (cb || big) && (cnt != 3'd0);
+  wire         pop2  = big && (cnt != 3'd0);    // blocks 0 and 1 are consumed: both go at once
+  wire  [2:0]  npop  = {1'b0, pop2, pop && !pop2};
   wire         blkv  = cb ? (cnt >= 3'd2) : (cnt != 3'd0);   // block cb present
   wire         hv    = blkv && !big;
   wire         nbv   = cb ? (cnt >= 3'd3) : (cnt >= 3'd2);   // next block present
@@ -150,7 +154,7 @@ module tetrium_decode #(
   wire  [4:0]  n_eoff_t = cb_pt ? {2'b01, nb_s} : {2'b10, n2_s};
   // nothing consumed
   wire         posv  = b3 ? (cnt == 3'd4) : big ? (cnt >= 3'd3) : blkv;
-  wire  [4:0]  n_eoff_p = {b3 && (cnt != 3'd0), big && !b3 && (cnt != 3'd0), posv ? off : q_s};
+  wire  [4:0]  n_eoff_p = {1'b0, b3 && (cnt != 3'd0), posv ? off : q_s};
 
   // D1: 12-byte window starting at eoff (11 caught in IR; byte 11: a skipped prefix)
   // (a two-stage shifter: 4-byte steps, then bytes; one 4:1 multiplexer = one 6-input LUT each)
@@ -285,6 +289,11 @@ module tetrium_decode #(
   //   C2  8A 04 1E  03 D1  8A 00  8B DA  C1 EB 19  88 87 d32                      column, Heretic / Hexen
   //   S1  8A 04 1E  0F A4 CB 16  8A 00  0F A4 CB 06  88 47 d8 | 88 87 d32  21 EB  01 D1    span, FastDoom
   //   S2  8A 04 1E  0F A4 CB 16  0F A4 CB 06  8A 00  23 DD  03 CA  88 47 d8 | 88 87 d32    span, Heretic / Hexen
+  // Two of a kind in a row go as a pair (ir_fzp, ir_fz2; FZP_SEQ, FZC_SEQ): the first one also loads
+  // the second one's texel into T1, in the cycles it waits for its own, and the second is one uop.
+  // They stay two instructions: a flush between them starts over at the second pixel.  The first
+  // one's store may hit the texel read ahead: the second is then fetched again (fz_al).  A fault of
+  // that read is reported at the first pixel's address, before anything of it is done.
   logic [7:0] zw [23];
   always_comb begin
     logic [255:0] four;
@@ -293,12 +302,13 @@ module tetrium_decode #(
   end
   logic       fz_t;
   logic [2:0] fz_n;
-  // the pixel found, on its way to IR (D1 goes on behind it)
-  logic        fp_v, fp_s;
-  logic [2:0]  fp_off;
-  logic [4:0]  fp_end;
-  logic [31:0] fp_d;
-  logic [3:0]  fp_b0;
+  // the pixels found, on their way to IR (up to two; D1 goes on behind them)
+  typedef struct packed { logic s; logic [2:0] off; logic [4:0] iend; logic [31:0] d; logic [3:0] b0; } fzp_t;
+  fzp_t        fp0, fp1, fz_new;
+  logic [1:0]  fp_n;
+  logic        fp_2nd;         // the pixel taken last was the first of a pair: the next is its second
+  wire         fp_v  = (fp_n != 2'd0);
+  wire         fp_pr = fp_n[1] && !fp_2nd && (fp0.s == fp1.s);
   wire         ir_den;
   wire        fz_pf = pfx_sv || pfx_os || pfx_as || pfx_lock || pfx_rep[1] || pg1 || !cs_d || !eo_os || !eo_as;
   wire        fz_c1 = ({fw[0], fw[1], fw[2], fw[3]} == 32'h01CA_8A04);
@@ -345,19 +355,23 @@ module tetrium_decode #(
   end
   // give up: a predicted-taken end among the blocks, or the blocks do not come (a fetch fault)
   wire        fz_x  = (cnt == 3'd4) || (cnt >= 3'd2 && qpt[1]) || (cnt >= 3'd3 && qpt[2]) || (fz_n == 3'd7);
-  wire        fz_hit  = fz_w && !cb && z_m && z_av && !fp_v;
+  wire        fz_hit  = fz_w && !cb && z_m && z_av && !fp_n[1];
   wire        fz_done = fz_w && !cb && fz_x && !(z_m && z_av);
   wire [4:0]  fz_end  = {2'd0, off} + z_len;             // (block 0)
   always_ff @(posedge clk) begin
     if (rst || flush_front || !fz_w) fz_n <= 3'd0;
     else if (!(&fz_n)) fz_n <= fz_n + 3'd1;
-    if (rst || flush_front) fp_v <= 1'b0;
-    else if (fz_hit)        fp_v <= 1'b1;
-    else if (ir_den)        fp_v <= 1'b0;
-    if (!fp_v || ir_den) begin
-      fp_s <= z_s; fp_d <= z_d; fp_off <= off; fp_end <= fz_end; fp_b0 <= hbid;
+    if (rst || flush_front) begin
+      fp_n <= 2'd0; fp_2nd <= 1'b0;
+    end else begin
+      fp_n <= fp_n + {1'b0, fz_hit} - {1'b0, ir_den && fp_v};
+      if (ir_den && fp_v) fp_2nd <= fp_pr;
     end
+    if (!fp_v)         fp0 <= fz_new;
+    else if (ir_den)   fp0 <= fp_n[1] ? fp1 : fz_new;
+    if (!fp_n[1])      fp1 <= fz_new;
   end
+  assign fz_new = {z_s, off, fz_end, z_d, hbid};
 
   // ------------------------------------------------------------ instruction register (D1 -> D2)
   logic        ir_v;
@@ -372,7 +386,7 @@ module tetrium_decode #(
   logic [4:0]  ir_iend;        // one past the last byte, relative to that block
   logic        ir_bad;         // not an instruction: a bad prediction (see a_bad)
   logic        ir_pt;
-  logic        ir_fz;          // a fused pixel
+  logic        ir_fz, ir_fzp, ir_fz2;   // a fused pixel, first / second of a pair
   wire [7:0] w0 = wb[0], w1 = wb[1], w2 = wb[2];
 
   // ------------------------------------------------------------ D2: fields of the instruction in IR
@@ -518,7 +532,7 @@ module tetrium_decode #(
   wire [ROM_AW+AF_BITS:0] ioe = io_ent(w0);
   wire              iov   = iochk && !pg && ioe[ROM_AW+AF_BITS];
   wire [ROM_AW-1:0] didx  = iov ? ioe[ROM_AW+AF_BITS-1:AF_BITS] : dtab[DISP_W-1 -: ROM_AW];
-  wire [AF_BITS-1:0] af1  = iov ? ioe[AF_BITS-1:0] : disp_af(dtab);
+  wire [AF_BITS-1:0] af1  = iov ? ioe[AF_BITS-1:0] : disp_af(dtab) | (AF_BITS'({ir_fz2, 4'b0000}) << AF_AMODE_L);   // (AM_FZ as a first uop: a bit the table does not have)
   wire ir_issue;
 `ifdef SIM
   // reference: the opcode-class / group / protected-mode tables
@@ -682,8 +696,8 @@ module tetrium_decode #(
   //  empty or issuing last cycle cap was capok; capok, the deepest D1 term, stays out)
   assign d_starve = d_stq && !iss_q && !bad_q && !ir_v && !fp_v && !a_valid && !a_bad;
 `ifdef SIM
-  int fz_cnt [2] /*verilator public*/;
-  initial begin fz_cnt[0] = 0; fz_cnt[1] = 0; end
+  int fz_cnt [4] /*verilator public*/;
+  initial begin fz_cnt[0] = 0; fz_cnt[1] = 0; fz_cnt[2] = 0; fz_cnt[3] = 0; end
   always_ff @(posedge clk) if (!rst) begin
     if (inject && !(flush_front && kill_a)) $fatal(1, "decode: inject without a flush");
     if (flush_front != kill_a) $fatal(1, "decode: flush without a kill");
@@ -702,6 +716,8 @@ module tetrium_decode #(
         $fatal(1, "decode: predecode prefix flag differs (%02x)", f0);
     end
     if (ir_issue && ir_fz && !kill_a) fz_cnt[0] <= fz_cnt[0] + 1;
+    if (ir_issue && ir_fzp && !kill_a) fz_cnt[2] <= fz_cnt[2] + 1;
+    if (ir_issue && ir_fz2 && fz_al && !kill_a && !hold_a && !seq_more) fz_cnt[3] <= fz_cnt[3] + 1;
     if (fz_done) fz_cnt[1] <= fz_cnt[1] + 1;
   end
 `endif
@@ -726,18 +742,22 @@ module tetrium_decode #(
   // ------------------------------------------------------------ queue
 `ifdef SIM
   always_ff @(posedge clk)
-    if (!rst && (cnt > 3'd4 || (pop && cnt == 3'd0) || (q_push && cnt == 3'd4 && !pop && !flush_front)))
+    if (!rst && (cnt > 3'd4 || (pop && cnt == 3'd0) || (pop2 && cnt == 3'd1) || (q_push && cnt == 3'd4 && !pop && !flush_front)))
       $fatal(1, "decode: block queue count %0d (push %0d pop %0d)", cnt, q_push, pop);
 `endif
-  wire [2:0] wpos = cnt - {2'd0, pop};
+  wire [2:0] wpos = cnt - npop;
   always_ff @(posedge clk) begin
     if (rst || flush_front) cnt <= '0;
-    else                    cnt <= cnt + {2'd0, q_push} - {2'd0, pop};
+    else                    cnt <= cnt + {2'd0, q_push} - npop;
     if (wpos == 3'd0) hbid <= q_bid;
-    else if (pop)     hbid <= hbid + 4'd1;
+    else              hbid <= hbid + {1'b0, npop};
     for (int i = 0; i < 4; i++) begin
       if (wpos == 3'(i)) begin      // first free slot: written every cycle, counted only on push
         qd[i] <= q_data; qs[i] <= q_s; qe[i] <= q_e; qpt[i] <= q_pt; qpd[i] <= q_pd;
+      end else if (pop2) begin
+        if (i < 2) begin
+          qd[i] <= qd[i+2]; qs[i] <= qs[i+2]; qe[i] <= qe[i+2]; qpt[i] <= qpt[i+2]; qpd[i] <= qpd[i+2];
+        end
       end else if (pop && i < 3) begin
         qd[i] <= qd[i+1]; qs[i] <= qs[i+1]; qe[i] <= qe[i+1]; qpt[i] <= qpt[i+1]; qpd[i] <= qpd[i+1];
       end
@@ -749,7 +769,7 @@ module tetrium_decode #(
   logic [3:0] qbid_c [4];
   always_ff @(posedge clk) begin
     for (int i = 0; i < 4; i++)
-      if (wpos == 3'(i)) qbid_c[i] <= q_bid; else if (pop && i < 3) qbid_c[i] <= qbid_c[i+1];
+      if (wpos == 3'(i)) qbid_c[i] <= q_bid; else if (pop2 && i < 2) qbid_c[i] <= qbid_c[i+2]; else if (pop && !pop2 && i < 3) qbid_c[i] <= qbid_c[i+1];
     if (!rst) for (int i = 0; i < 4; i++)
       if (3'(i) < cnt && qbid_c[i] != hbid + 4'(i)) $fatal(1, "decode: block ids are not consecutive");
   end
@@ -773,8 +793,8 @@ module tetrium_decode #(
     r = '0;
     ea = (am == AM_EA) || (am == AM_EA2) || (am == AM_EA3) || (am == AM_EAC);
     r.sc = ea ? ea_s : 2'd0;
-    r.bv = (ea || am == AM_DSCR) ? ea_b[3] : (am == AM_POP || am == AM_POPN || am == AM_SI || am == AM_DI || am == AM_FZ);
-    r.b  = (am == AM_POP || am == AM_POPN) ? 3'd4 : (am == AM_SI) ? 3'd6 : (am == AM_DI) ? 3'd7 : (am == AM_FZ) ? 3'd0 : ea_b[2:0];
+    r.bv = (ea || am == AM_DSCR) ? ea_b[3] : (am == AM_POP || am == AM_POPN || am == AM_SI || am == AM_DI || am == AM_FZ || am == AM_FZB);
+    r.b  = (am == AM_POP || am == AM_POPN) ? 3'd4 : (am == AM_SI || am == AM_FZB) ? 3'd6 : (am == AM_DI) ? 3'd7 : (am == AM_FZ) ? 3'd0 : ea_b[2:0];
     r.iv = ea && ea_i[3]; r.il = ea && ea_i[4]; r.i = ea_i[2:0];
     r.d[0]  = (am == AM_EA) || (am == AM_EAC);
     r.d[1]  = (am == AM_EA2); r.d[11] = (am == AM_EA3);
@@ -786,7 +806,7 @@ module tetrium_decode #(
     case (am)
       AM_TAS, AM_POP, AM_POPN:      r.s = 4'd2;
       AM_DI:                        r.s = 4'd0;
-      AM_FZ:                        r.s = 4'd3;
+      AM_FZ, AM_FZB:                r.s = 4'd3;
       AM_DSCR, AM_DSCT, AM_DSCI:    r.s = 4'd6;
       AM_VEC, AM_VEC2, AM_IDT:      r.s = 4'd7;
       AM_TSS, AM_TSSA:              r.s = 4'd8;
@@ -908,6 +928,7 @@ module tetrium_decode #(
         a_af       <= inj_af;
         c_op       <= inject_op;
         c_pg       <= 1'b0;
+        c_fzp      <= 1'b0;
         c_modrm    <= 8'h00;
         // (no constants here, so c_imm / c_disp need no synchronous reset: the stall
         // reaches their enables late)
@@ -934,12 +955,13 @@ module tetrium_decode #(
           a_af    <= uw_na;
           if (a_uw[UW_LP_L] && !lpx) ucnt <= ucnt - 5'd1;
         end else begin
-          a_valid <= ir_issue && !ir_bad;
-          a_bad_r <= ir_issue && ir_bad;
+          a_valid <= ir_issue && !ir_bad && !(ir_fz2 && fz_al);
+          a_bad_r <= ir_issue && (ir_bad || (ir_fz2 && fz_al));
           a_af    <= af1;
           begin   // captured whenever decode may advance; a_valid qualifies
             c_op       <= w0;
             c_pg       <= pg;
+            c_fzp      <= ir_fzp;
             c_modrm    <= w1;
             c_disp     <= disp;
             c_imm      <= imm;
@@ -993,7 +1015,7 @@ module tetrium_decode #(
   // 0F 38 / E0-FF reads 0F 3F (#UD), as 0F 40-7F does
   wire       esc1  = HAS_FPU && !pg1 && (f0[7:3] == 5'b11011) && !fpnm;
   wire       ud1   = pg1 && (f0[7:6] == 2'b01 || f0[7:5] == 3'b111 || f0 == 8'h38);
-  wire [9:0] da10  = fp_v ? {3'b101, 3'd7, 4'd0} : grp1 ? {3'b101, gsel1, f1[5:3], m3_1} :
+  wire [9:0] da10  = fp_v ? {3'b101, 3'd7, 1'b0, fp_2nd, fp_pr, 1'b0} : grp1 ? {3'b101, gsel1, f1[5:3], m3_1} :
                      esc1 ? (m3_1 ? {1'b1, 8'h38, (f0[2:0] == 3'd7) && (f1 == 8'hE0)} : {1'b1, 3'b111, f0[2:0], f1[5:3]}) :
                      ud1 ? {1'b1, 8'h3F, m3_1} : {pg1, f0, m3_1};
   always_ff @(posedge clk) if (ir_den) dtab <= disp_tab({pm, da10});
@@ -1021,13 +1043,14 @@ module tetrium_decode #(
       ir_pt      <= pt_end;
       ir_bad     <= bad_q;
       if (fp_v) begin
-        // as an instruction 0F 10 / 12 (never dispatched there) with modrm + SIB [ESI+EBX] and an imm32
-        wb[0] <= fp_s ? 8'h12 : 8'h10; wb[1] <= 8'h04; wb[2] <= 8'h1E;
-        for (int k = 0; k < 4; k++) wb[3 + k] <= fp_d[k*8 +: 8];
+        // as an instruction 0F 10 - 16 (never dispatched there) with modrm + SIB [ESI+EBX] and an imm32
+        wb[0] <= {5'b0001_0, fp_2nd, fp0.s, 1'b0}; wb[1] <= 8'h04; wb[2] <= 8'h1E;
+        for (int k = 0; k < 4; k++) wb[3 + k] <= fp0.d[k*8 +: 8];
         ir_m <= 1'b1; ir_sibp <= 1'b1; ir_d4 <= 1'b0; ir_immc <= 3'd3; ir_ipos <= 3'd3;
         pg <= 1'b1; os32 <= 1'b1; as32 <= 1'b1; i_sv <= 1'b0; i_rep <= 2'b00; i_lock <= 1'b0;
-        ir_b0 <= fp_b0; ir_soff <= {3'd0, fp_off}; ir_iend <= fp_end; ir_pt <= 1'b0; ir_bad <= 1'b0; ir_fz <= 1'b1;
-      end else ir_fz <= 1'b0;
+        ir_b0 <= fp0.b0; ir_soff <= {3'd0, fp0.off}; ir_iend <= fp0.iend; ir_pt <= 1'b0; ir_bad <= 1'b0; ir_fz <= 1'b1;
+        ir_fzp <= fp_pr; ir_fz2 <= fp_2nd;
+      end else begin ir_fz <= 1'b0; ir_fzp <= 1'b0; ir_fz2 <= 1'b0; end
     end
   end
 endmodule

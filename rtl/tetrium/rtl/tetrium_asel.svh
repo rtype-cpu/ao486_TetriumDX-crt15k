@@ -46,6 +46,7 @@ function automatic logic [ASEL_W-1:0] asel(input logic [AF_BITS-1:0] af, input l
     AM_SI: begin b[6] = 1'b1; sg[sovr_v ? sovr : 3'd3] = 1'b1; end
     AM_DI: begin b[7] = 1'b1; sg[0] = 1'b1; end
     AM_FZ: begin b[0] = 1'b1; sg[3] = 1'b1; end
+    AM_FZB: begin b[6] = 1'b1; sg[3] = 1'b1; end
     AM_VEC:  begin d[2] = 1'b1; sg[7] = 1'b1; end
     AM_VEC2: begin d[3] = 1'b1; sg[7] = 1'b1; end
     AM_DSCR: begin b = ea_b; d[8] = 1'b1; sg[6] = 1'b1; dm = 1'b1; end

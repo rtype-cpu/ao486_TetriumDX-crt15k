@@ -188,6 +188,9 @@ module tetrium_exec #(
     output logic [95:0] e_seg,
     output logic        e_df,
     output logic [31:0] e_t0,
+    output logic [31:0] e_t1,
+    output logic        e_byp_t1,
+    input  logic        m_ldt1,
     output logic        e_byp_t0,       // plain load into T0 in E with final data (A1 bypass)
     input  logic        m_ldt0,         // the uop in M is such a load
     output logic [31:0] e_idtb,         // IDTR base (real-mode interrupt vectors)
@@ -395,6 +398,7 @@ module tetrium_exec #(
   endgenerate
   assign e_df = df;
   assign e_t0 = t0;
+  assign e_t1 = t1;
   // SF/ZF/PF of result-producing uops are derived one cycle late from the
   // registered result (fres); *_e are the effective architectural values.
   logic        fres_v;
@@ -1202,17 +1206,18 @@ module tetrium_exec #(
   // A1 bypass of a plain load in E: its GPR / T0 (byp_q, byp_t0q: selects only) and whether
   // mdat is final (byp_ok: set with the update that makes it so)
   logic [7:0]  byp_q;
-  logic        byp_ok, byp_t0q;
+  logic        byp_ok, byp_t0q, byp_t1q;
   wire         mfwd_any = m_fwd[3] | m_fwd[7] | m_fwd[11] | m_fwd[15];
   wire         m_fin    = m_adv && !flush_r && !m_ldwait && !mfwd_any && !m_lk;
   // whether the data is final (the D-cache hit) matters to the scoreboard alone, which holds
   // readers of a load still waiting in E
   always_ff @(posedge clk) begin
-    if (rst || flush_r) begin byp_q <= 8'h0; byp_t0q <= 1'b0; end
+    if (rst || flush_r) begin byp_q <= 8'h0; byp_t0q <= 1'b0; byp_t1q <= 1'b0; end
     else if (!hold_e) begin
       // (a uop held in M (replay) may show up here too: its destination is pending in M)
       byp_q   <= m_valid ? m_ldm  : 8'h0;
       byp_t0q <= m_valid && m_ldt0;
+      byp_t1q <= m_valid && m_ldt1;
     end
     if (rst) byp_ok <= 1'b0;
     else if (!hold_e) byp_ok <= m_fin;
@@ -1221,6 +1226,7 @@ module tetrium_exec #(
     else if (fsel_any) byp_ok <= 1'b0;
   end
   assign e_byp_t0 = byp_t0q;
+  assign e_byp_t1 = byp_t1q;
   // preserved copies for the AGU's scoreboard (pend_s -> sb_stall -> hold_a): placed by the AGU
   // (the exec -> AGU hop was 2.3 ns, byp_ok / v -> decode eoff worst paths)
   (* preserve *) logic [7:0] dm_a, byp_qa;

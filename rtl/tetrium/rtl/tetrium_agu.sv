@@ -71,6 +71,10 @@ module tetrium_agu #(
     input  logic        e_df,
     input  logic        e_pm,          // protected mode (CR0.PE, not V86): access rights checked
     input  logic [31:0] e_t0,          // microcode temporary T0 (address of an AM_TA uop)
+    input  logic [31:0] e_t1,          // T1, and a plain load into it in E (fused pixels)
+    input  logic        e_byp_t1,
+    input  logic        c_fzp,
+    output logic        fz_al,
     input  logic        e_byp_t0,      // plain load into T0 in E (e_byp_d, final with e_byp_ok)
     input  logic [31:0] e_idtb,        // IDTR base (interrupt vector reads)
     input  logic [31:0] e_gdtb,        // GDTR / LDTR / TR bases (system table accesses)
@@ -161,6 +165,7 @@ module tetrium_agu #(
     output logic [7:0]  m_ldm,         // plain 16/32-bit load into this GPR (one-hot)
     output logic        m_ld32,
     output logic        m_ld8,
+    output logic        m_ldt1,        // plain load into T1
     output logic        m_ldt0,        // plain load into T0
     output logic [1:0]  m_amis,        // {secondary, primary} access misaligned (#AC if enabled, decided in E)
     output logic [2:0]  m_xc,          // exception of the uop: 0 none, 1 #UD, 2 #GP, 3 #SS (combinational in M)
@@ -269,6 +274,11 @@ module tetrium_agu #(
   wire [4:0] amode  = a_af[AF_AMODE_L +: AF_AMODE_W];
   wire       a_fz   = (amode == AM_FZ);            // second uop of a fused pixel (microcode FZ_SEQ)
   wire       fz_sp  = c_op[1];                     // of a span, else a column
+  wire       fz_2   = c_op[2];                     // the second pixel of a pair (its texel is in T1)
+  wire       a_fza  = c_fzp && (amode == AM_EA);   // first uop of a pair: also steps EBX for the second texel
+  wire       a_fzb  = (amode == AM_FZB);           // the second pixel's texel
+  wire       fz_st  = a_fz || a_fza;
+  logic [31:0] fz_nbx;
   wire [6:0] aoff0  = a_af[AF_AOFF_L +: AF_AOFF_W];
   // (a 286 TSS: the SS:SP slots are at half the 386 offsets; TAH (x87 environment fields): half
   //  with a 16-bit operand size, the 16-bit layout)
@@ -409,7 +419,8 @@ module tetrium_agu #(
     bv = rsel[0]; iv0 = rsel[1];
     // T0 (bit-string / ENTER / system addresses, a selector) takes the base register's place
     if (is_ta) bv = bv | t0v;
-    if (a_fz) bv[7:0] = t0v[7:0];
+    if (a_fz) bv[7:0] = (fz_2 ? e_byp_t1 : e_byp_t0) ? e_byp_d[7:0] : fz_2 ? e_t1[7:0] : e_t0[7:0];
+    if (a_fzb) iv0 = iv0 | fz_nbx;
     if (dscm) bv = bv & 32'h0000_FFF8;
     // XLAT: AL as the index
     if (isel[8]) iv0 = {24'h0, iv0[7:0]};
@@ -443,7 +454,7 @@ module tetrium_agu #(
   // secondary (store) address offset: PUSH (SP - size) or (E)DI; segment SS / ES
   wire        s_push = (sec == SEC_PUSH);
   wire        s_dsca = (sec == SEC_DSCA);
-  wire        s_fz   = a_fz;                  // DS:EDI + imm32
+  wire        s_fz   = a_fz || a_fzb;                  // DS:EDI + imm32
   // selector of a descriptor access (DSC* modes): its TI picks the GDT or LDT; the
   // secondary address of DSCA is its access byte
   wire [15:0] dsc_sel = (amode == AM_DSCI) ? c_imm[15:0] : (amode == AM_DSCT) ? t0v[15:0] : rsel[0][15:0];
@@ -471,7 +482,7 @@ module tetrium_agu #(
   wire [1:0]  psz    = um16 ? 2'd1 : (eop == E_MOVX) ? {1'b0, c_op[0]} : (eop == E_DHI) ? 2'd2 : sz;
   wire        pchk   = (u_mrd || (u_wr == WR_PRI)) &&
                        ((amode == AM_EA) || (amode == AM_EA2) || (amode == AM_EA3) || (amode == AM_TA) || (amode == AM_TAH) || (amode == AM_TAS) || is_stk ||
-                        (amode == AM_SI) || (amode == AM_DI) || a_fz);
+                        (amode == AM_SI) || (amode == AM_DI) || a_fz || a_fzb);
   logic        q_pchk, q_pss, q_schk, q_sss, q_ud;     // (M stage, from mp)
   // the limit / rights fault of each access, found in A2 (lfa) and registered
   // (the extent checked: size - 1 of the whole operand for an x87 ESC memory form's EA uop (up to 107: FNSAVE), else of the access)
@@ -526,7 +537,7 @@ module tetrium_agu #(
     // (16-bit address size: the low half of the same sum, the upper half kept)
     sis  = ga[6] + step;
     dis  = ga[7] + step;
-    cxs  = (a_fz ? gb[1] : g[1]) + (a_fz ? gb[2] : 32'hFFFF_FFFF);
+    cxs  = (fz_st ? gb[1] : g[1]) + (fz_st ? gb[2] : 32'hFFFF_FFFF);
     siw  = (amode == AM_SI);
     siv  = {c_as32 ? sis[31:16] : ga[6][31:16], sis[15:0]};
     diw  = (amode == AM_DI) || (sec == SEC_STDI);
@@ -539,8 +550,8 @@ module tetrium_agu #(
       diw  = !fz_sp;
       siw  = 1'b1;
       div_ = cxs;
-      siv  = fz_sp ? {gb[3][3:0], gb[1][31:10], gb[1][31:26]} & gb[5] : {25'd0, cxs[31:25]};
     end
+    if (fz_st) siv = fz_sp ? {gb[3][3:0], gb[1][31:10], gb[1][31:26]} & gb[5] : {25'd0, cxs[31:25]};
   end
 
   // ---------------------------------------------------------------- scoreboard
@@ -566,11 +577,13 @@ module tetrium_agu #(
     // stack uops use SS.B here (stack address size): wait for a pending SS write
     if (is_stk || s_push || amode == AM_TAS) srco[10] = 1'b1;
     if (sec == SEC_STDI) begin srcg[7] = 1'b1; srcs[0] = !a_fz; srco[14] = !a_fz; end
-    if (a_fz) srco[15] = 1'b1;
+    if (a_fz && !fz_2) srco[15] = 1'b1;
+    if (a_fz && fz_2) srcg[0] = 1'b0;   // (only AL of EAX can be pending, from the pair's first pixel: not used)
+    if (a_fza) srcg = srcg | 8'b1010_1110;
     if (cxw || abr == ABR_JCXZ || (repchk && rep)) srcg[1] = 1'b1;
     if (abr == ABR_JMPD || abr == ABR_LOOP || abr == ABR_JCXZ || (abr == ABR_NONE && c_pt))
       srco[9] = 1'b1;   // CS for redirect / BTB address
-    dsta = a_fz ? 8'b0010_1110 : {diw, siw, 1'b0, spw, 2'b00, cxw, 1'b0};
+    dsta = fz_st ? 8'b0010_1110 : {diw, siw, 1'b0, spw, 2'b00, cxw, 1'b0};
   end
   // destinations of the older uops in A2 / M / E (+ pending)
   logic        b_valid;
@@ -586,7 +599,9 @@ module tetrium_agu #(
   wire  [7:0]  pend_s = pm_b[7:0] | m_dmask_in[7:0] | (e_dm_e & ~(e_byp_m & {8{e_byp_ok}}));
   wire cx_rd    = cxw || (abr == ABR_JCXZ) || (repchk && rep);
   wire cx_pend  = pend_f[1] || (aexp_v && aexp_r == 3'd1);
-  wire sb_stall = |(srcg & pend_s) || |(dsta & pend_g) || |(srco & pend_f) || (cx_rd && cx_pend);
+  logic b_l1q, m_l1q;
+  wire pend_t1  = (b_valid && b_l1q) || (m_valid && m_l1q) || (e_byp_t1 && !e_byp_ok);
+  wire sb_stall = (a_fz && fz_2 && pend_t1) || |(srcg & pend_s) || |(dsta & pend_g) || |(srco & pend_f) || (cx_rd && cx_pend);
   // A-execute opportunistically: only if its sources and destination have no
   // older pending E-computed write; otherwise it runs in E as usual (no stall)
   wire [7:0] aex_src = bsel | isel[7:0] | {7'd0, isel[8]};
@@ -740,7 +755,7 @@ module tetrium_agu #(
     logic [1:0]  snb1;
     logic [31:0] soff;
     logic [7:0]  ldm;
-    logic        ld32, ld8, ldt0;
+    logic        ld32, ld8, ldt0, ldt1;
     logic        ldtw;         // loads LDTR (LLDT, task switch): the LDT base changes
 `ifdef UCOV
     logic [ROM_AW:0] upc;
@@ -830,6 +845,7 @@ module tetrium_agu #(
     a1p.ldtw     = (eop == E_DHI) && ((a_uw[UW_CK_L +: UW_CK_W] == 5'(CK_LDT)) || (a_uw[UW_CK_L +: UW_CK_W] == 5'(CK_TLDT)));
     a1p.ldt0     = u_mrd && (eop == E_PASSB) && (a_uw[UW_SB_L +: UW_SB_W] == 5'(S_MEM)) &&
                    (d1 == 5'(D_T0)) && (d2 == 5'(D_NONE)) && !killrep;
+    a1p.ldt1     = a_fzb;
   end
 
   // A2 registers: the uop, its segment selects and interlock sources
@@ -857,6 +873,8 @@ module tetrium_agu #(
 `endif
   wire  b_adv = b_valid && !hold_a2;
   assign b_dmask_q = bp.dmask;
+  assign b_l1q = bp.ldt1;
+  assign m_l1q = mp.ldt1;
   assign a2_valid  = b_valid;
   assign a_ssbase  = sb[2];
   generate
@@ -948,6 +966,13 @@ module tetrium_agu #(
   wire [3:0] n_sf = lfa(bp.soff, NXW'(bp.snb1), slim_s, sacc, sdb, snul, 1'b0, 1'b1, e_pm);
   // direct branch target beyond the code segment limit
   wire  n_tbad = (bp.tgt > sl[1]);
+
+  // a pair: does the first pixel write the byte the second one's texel was read from (same offset
+  // in the page: then the second pixel starts over)
+  always_ff @(posedge clk) begin
+    if (adv && a_fza) fz_nbx <= siv;
+    if (b_valid && bp.ldt1) fz_al <= (bp.off[11:0] == bp.soff[11:0]);
+  end
 
   // flags of a fused pixel, as its last arithmetic instruction leaves them: SHR EBX, 25 (OF is 0,
   // AF stays that of the ADD EDX, ECX before it) / ADD ECX, EDX
@@ -1361,7 +1386,7 @@ module tetrium_agu #(
   assign m_cxw = mp.cxw;     assign m_cxv = mp.cxv;       assign m_tgt = mp.tgt;     assign m_teq = mp.teq;
   assign m_brlin = mp.brlin;   assign m_cxnz = mp.cxnz;
   assign m_ataken = mp.ataken; assign m_aex = mp.aex;     assign m_dmask = mp.dmask;
-  assign m_ldm = mp.ldm;     assign m_ld32 = mp.ld32;     assign m_ldt0 = mp.ldt0;     assign m_ld8 = mp.ld8;
+  assign m_ldm = mp.ldm;     assign m_ld32 = mp.ld32;     assign m_ldt0 = mp.ldt0;  assign m_ldt1 = mp.ldt1;     assign m_ld8 = mp.ld8;
   assign q_ud = mp.ud;       assign q_pchk = mp.pchk;     assign q_pss = mp.pss;
   assign q_schk = mp.schk;     assign q_sss = mp.sss;
 

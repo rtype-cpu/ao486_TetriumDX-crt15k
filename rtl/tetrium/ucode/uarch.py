@@ -88,7 +88,9 @@ TAH    offset = T0 + aoff, segment as for EA, aoff halved with a 16-bit operand 
        environment fields of FLDENV / FNSTENV / FRSTOR / FNSAVE, aoff from the 32-bit layout)
 FZ     fused texture pixel, second uop: DS:{EAX[31:8], T0[7:0]}; with it the secondary address
        (sec STDI) is DS:EDI + imm32, and A steps the pixel's registers: EBX with EDX (c_op 10:
-       column) or ECX (c_op 12: span)
+       column) or ECX (c_op 12: span).  c_op[2]: the second pixel of a pair, its texel in T1
+FZB    texel of the pair's second pixel: DS:ESI + the EBX the first one will leave (stepped in A
+       by the pair's first uop)
 ''')
 SEC = Enum('sec', '''
 NONE   no secondary (store) address

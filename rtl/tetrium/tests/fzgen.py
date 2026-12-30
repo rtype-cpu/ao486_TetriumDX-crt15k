@@ -64,13 +64,18 @@ for blk in range(R.randrange(50, 70)):
     lab += 1
     L = lab
     p(f'top{L}:')
-    p(f'    mov ${0x70000 + R.randrange(0x8000):#x}, %esi')
+    # (alias: the pixels are written into the few texels they are read from)
+    alias = R.random() < .3
+    src = 0x70000 + R.randrange(0x8000)
+    p(f'    mov ${src:#x}, %esi')
     p(f'    mov ${0x80000 + (R.randrange(0x40) << 8) + R.randrange(256):#x}, %eax')
     dst = R.choice([0x84000 + R.randrange(0x3000), 0x71000 + R.randrange(0x7000), 0x80000 + R.randrange(0x3000)])
+    if alias:
+        dst = src + R.randrange(16)
     p(f'    mov ${dst:#x}, %edi')
     p(f'    mov ${R.getrandbits(32):#x}, %edx')
     p(f'    mov ${R.getrandbits(32) if R.random() < .7 else R.getrandbits(20):#x}, %ecx')
-    p(f'    mov ${R.choice([0xfff, 0xffff & R.getrandbits(16), 0x3f, 0]):#x}, %ebp')
+    p(f'    mov ${7 if alias else R.choice([0xfff, 0xffff & R.getrandbits(16), 0x3f, 0]):#x}, %ebp')
     p(f'    mov ${R.randrange(4096):#x}, %ebx')
     if R.random() < .3:
         p('    ' + R.choice(['std', 'stc', 'cmp %eax, %edx', 'mov 0x70010, %edx', 'mov 0x70014, %ecx', 'mov 0x70018, %dl',
@@ -85,6 +90,8 @@ for blk in range(R.randrange(50, 70)):
     ent = R.randrange(n)
     d = R.choice([0, 100, -60, 0x1000, -0x500])
     st = R.choice([1, -1, 80, -80, 4, 320])
+    if alias:
+        d, st = 0, R.choice([0, 0, 1, -1])
     for i in range(n):
         if i == ent:
             p(f'in{L}:')
