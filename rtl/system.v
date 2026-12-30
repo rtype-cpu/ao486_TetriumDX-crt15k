@@ -314,6 +314,14 @@ wire [24:0] dd_rd_addr;
 wire        ram_rd, ram_we, ram_busy, ram_ready;
 wire [24:0] ram_addr;
 wire  [7:0] ram_burstcnt;
+wire [63:0] ram_din;
+wire  [7:0] ram_be;
+wire        dd_st_req, dd_st_we, dd_st_ack, dd_st_valid;
+wire [24:0] dd_st_addr;
+wire [31:0] dd_st_wdata;
+wire  [7:0] dd_st_be;
+wire        dd_snp_v, dd_snp_rdy;
+wire [27:7] dd_snp_a;
 
 always @(posedge clk_sys) begin
 	dd_cs     <= (iobus_address == 16'hD0D0);
@@ -339,6 +347,16 @@ doom_draw doom_draw
 	.rd_ack            (dd_rd_ack),
 	.rd_valid          (dd_rd_valid),
 	.rd_data           (DDRAM_DOUT),
+	.st_req            (dd_st_req),
+	.st_we             (dd_st_we),
+	.st_addr           (dd_st_addr),
+	.st_wdata          (dd_st_wdata),
+	.st_be             (dd_st_be),
+	.st_ack            (dd_st_ack),
+	.st_valid          (dd_st_valid),
+	.snp_v             (dd_snp_v),
+	.snp_a             (dd_snp_a),
+	.snp_rdy           (dd_snp_rdy),
 	.vga_we            (dd_vga_we),
 	.vga_addr          (dd_vga_addr),
 	.vga_data          (dd_vga_data),
@@ -360,6 +378,17 @@ doom_ddr_arb doom_ddr_arb
 	.u_addr            (dd_rd_addr),
 	.u_ack             (dd_rd_ack),
 	.u_valid           (dd_rd_valid),
+	.c_din             (ram_din),
+	.c_be              (ram_be),
+	.s_req             (dd_st_req),
+	.s_we              (dd_st_we),
+	.s_addr            (dd_st_addr),
+	.s_din             (dd_st_wdata),
+	.s_be              (dd_st_be),
+	.s_ack             (dd_st_ack),
+	.s_valid           (dd_st_valid),
+	.m_din             (DDRAM_DIN),
+	.m_be              (DDRAM_BE),
 	.m_rd              (DDRAM_RD),
 	.m_we              (DDRAM_WE),
 	.m_addr            (DDRAM_ADDR),
@@ -389,10 +418,10 @@ ram_direct cache
 	.CPU_WE            (mem_write),
 
 	.DDRAM_ADDR        (ram_addr),
-	.DDRAM_DIN         (DDRAM_DIN),
+	.DDRAM_DIN         (ram_din),
 	.DDRAM_DOUT        (DDRAM_DOUT),
 	.DDRAM_DOUT_READY  (ram_ready),
-	.DDRAM_BE          (DDRAM_BE),
+	.DDRAM_BE          (ram_be),
 	.DDRAM_BURSTCNT    (ram_burstcnt),
 	.DDRAM_BUSY        (ram_busy),
 	.DDRAM_RD          (ram_rd),
@@ -417,6 +446,9 @@ tetrium_ao486 ao486
 	.clk               (clk_sys),
 	.clk_cpu           (clk_cpu),
 	.sys_ph            (sys_ph),
+	.dd_snp_v          (dd_snp_v),
+	.dd_snp_a          (dd_snp_a),
+	.dd_snp_rdy        (dd_snp_rdy),
 	.rst_n             (~reset),
 	.clk_div           (cpu_clk_div),
 

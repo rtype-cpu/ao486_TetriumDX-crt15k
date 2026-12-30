@@ -20,6 +20,10 @@
 //   5, 6 V position and step, 17, 18 U position and step (0.32 of the texture each)
 //  19 draw a run: first pixel's offset in the page [15:0], pixels - 1 [24:16], colour map [29:25],
 //     downwards [30], colour 255 is transparent [31]. Textures are stored by columns (U:V).
+// Step engine (draw_step.sv), which walks a whole wall and writes the registers above itself:
+//  26 start at this program word                 27 program word (goes to the next one)
+//  28 address for 27                             29 colour map by its number (in place of 4)
+//  32-63 its registers R, 64-95 its constants K
 //
 // Clocks: clk is the CPU / DDR3 clock, the VGA memory runs on clk / 2; sys_ce is high in the
 // clk cycles that end with a VGA clock edge. A column takes one VGA clock per pixel, a span
@@ -45,6 +49,18 @@ module doom_draw (
     input  logic        rd_valid,
     input  logic [63:0] rd_data,
 
+    // step engine: DDR3 reads of 4 words, writes of one, and the cache lines it wrote
+    output logic        st_req,
+    output logic        st_we,
+    output logic [24:0] st_addr,
+    output logic [31:0] st_wdata,
+    output logic [7:0]  st_be,
+    input  logic        st_ack,
+    input  logic        st_valid,
+    output logic        snp_v,
+    output logic [27:7] snp_a,
+    input  logic        snp_rdy,
+
     // VGA plane memory: one address, a byte per plane
     output logic        vga_we,
     output logic [15:0] vga_addr,
@@ -64,17 +80,17 @@ module doom_draw (
     s_hi <= (cpu_be[3:0] == 4'd0);
     s_d  <= cpu_data;
   end
-  wire         q_push = s_v && (s_a[28:4] == WIN[28:4]);
+  wire         q_push = s_v && (s_a[28:6] == WIN[28:6]);
 
-  (* ramstyle = "M10K, no_rw_check" *) logic [36:0] q_mem [0:255];
+  (* ramstyle = "M10K, no_rw_check" *) logic [38:0] q_mem [0:255];
   logic [7:0]  q_wp, q_rp;
-  logic [36:0] q_out;
+  logic [38:0] q_out;
   logic        q_v;
   wire         q_pop;
   wire  [7:0]  q_rn = q_rp + 8'(q_pop);
   wire  [7:0]  q_n  = q_wp - q_rp;
   always_ff @(posedge clk) begin
-    if (q_push) q_mem[q_wp] <= {s_a[3:0], s_hi, s_hi ? s_d[63:32] : s_d[31:0]};
+    if (q_push) q_mem[q_wp] <= {s_a[5:0], s_hi, s_hi ? s_d[63:32] : s_d[31:0]};
     q_out <= q_mem[q_rn];
     if (reset) begin
       q_wp <= '0; q_rp <= '0; q_v <= 1'b0; hold <= 1'b0;
@@ -85,8 +101,26 @@ module doom_draw (
       hold <= (q_n >= 8'd240);
     end
   end
-  wire  [4:0]  c_r = q_out[36:32];
-  wire  [31:0] c_d = q_out[31:0];
+  // while the step engine runs, its commands take the queue's place
+  logic        e_busy, e_dirty, e_v;
+  logic [4:0]  e_r;
+  logic [31:0] e_d;
+  wire         c_v = e_busy ? e_v : q_v;
+  wire         c_e = !e_busy && (q_out[38:37] != 2'd0);     // a register of the engine
+  wire  [4:0]  c_r = e_busy ? e_r : q_out[36:32];
+  wire  [31:0] c_d = e_busy ? e_d : q_out[31:0];
+  wire         c_pop;
+  assign       q_pop = c_pop && !e_busy;
+  wire         c_pu  = c_pop && !c_e;                       // ... or of the unit
+  draw_step step (
+      .clk, .reset,
+      .w_r(q_pop && q_out[38:37] == 2'd1), .w_k(q_pop && q_out[38:37] == 2'd2),
+      .w_p(c_pu && c_r == 5'd27), .w_pa(c_pu && c_r == 5'd28), .w_go(c_pu && c_r == 5'd26),
+      .w_n(q_out[36:32]), .w_d(q_out[31:0]), .busy(e_busy),
+      .o_v(e_v), .o_r(e_r), .o_d(e_d), .o_rdy(c_pop),
+      .m_req(st_req), .m_we(st_we), .m_addr(st_addr), .m_wd(st_wdata), .m_be(st_be),
+      .m_ack(st_ack), .m_valid(st_valid), .m_rd(rd_data),
+      .idle(!s_v && !q_push && !q_v && q_n == 8'd0), .dirty(e_dirty), .snp_v, .snp_a, .snp_rdy);
 
   // ------------------------------------------------------------------ registers, front end
   logic [27:0] r_src;
@@ -119,25 +153,26 @@ module doom_draw (
 
   wire         adv;                   // the pipeline takes the front end's pixel
   wire         p_empty, p0_free;
-  wire         is_go   = (c_r == 5'd0) || (c_r == 5'd7) || (c_r == 5'd19);
-  wire         is_sync = (c_r == 5'd10) || (c_r == 5'd11);
-  assign       q_pop = q_v && ((fs == F_IDLE) ? ((!is_sync || p_empty) && (!is_go || p0_free))
+  wire         is_go   = !c_e && ((c_r == 5'd0) || (c_r == 5'd7) || (c_r == 5'd19));
+  wire         is_sync = !c_e && ((c_r == 5'd10) || (c_r == 5'd11));
+  assign       c_pop = c_v && ((fs == F_IDLE) ? ((!is_sync || p_empty) && (!is_go || p0_free))
                                               : (fs == F_RUN && !is_go && !is_sync));
-  wire         go_col  = q_pop && (c_r == 5'd0) && (c_d[23:16] <= c_d[31:24]);
-  wire         go_span = q_pop && (c_r == 5'd7) && (c_d[8:0] <= c_d[25:17]);
-  wire         go_dk   = q_pop && (c_r == 5'd19);
-  wire         inval   = q_pop && (c_r == 5'd11);
+  wire         go_col  = c_pu && (c_r == 5'd0) && (c_d[23:16] <= c_d[31:24]);
+  wire         go_span = c_pu && (c_r == 5'd7) && (c_d[8:0] <= c_d[25:17]);
+  wire         go_dk   = c_pu && (c_r == 5'd19);
+  wire         inval   = c_pu && (c_r == 5'd11);
   wire         f_last  = (w_n == 9'd0);
   logic [5:0]  cm_n;                  // colour map load: line number
   wire         fl_done;
 
   always_ff @(posedge clk) begin
-    if (q_pop)
+    if (c_pu)
       case (c_r)
         5'd1:  r_src     <= c_d[27:0];
         5'd2:  r_iscale  <= c_d[22:0];
         5'd3:  r_texmid  <= c_d[22:0];
         5'd4:  r_cmap    <= c_d[12:8] - r_cmbase[4:0];
+        5'd29: r_cmap    <= c_d[4:0];
         5'd5:  r_frac    <= c_d;
         5'd6:  r_step    <= c_d;
         5'd8:  r_base    <= c_d[15:0];
@@ -182,7 +217,7 @@ module doom_draw (
           w_y    <= go_col ? c_d[23:16] : c_d[16:9];
           w_n    <= go_col ? {1'b0, c_d[31:24]} - {1'b0, c_d[23:16]} : c_d[25:17] - c_d[8:0];
           w_dy   <= $signed({2'b00, c_d[23:16]}) - $signed({1'b0, r_centery});
-        end else if (q_pop && c_r == 5'd10) begin
+        end else if (c_pu && c_r == 5'd10) begin
           fs   <= F_CMAP;
           cm_n <= '0;
         end
@@ -354,12 +389,12 @@ module doom_draw (
   end
 
   always_ff @(posedge clk)
-    busy <= s_v || q_push || q_v || (q_n != 8'd0) || (fs != F_IDLE) || !p_empty || vga_we;
+    busy <= s_v || q_push || q_v || e_busy || e_dirty || (q_n != 8'd0) || (fs != F_IDLE) || !p_empty || vga_we;
 endmodule
 
-// DDR3 port shared by ram_direct (first) and the drawing unit's 16-word reads. A request stays
+// DDR3 port shared by ram_direct (first), the step engine and the unit's 16-word reads. A request stays
 // up until it is taken; read data comes back in request order, so a short queue remembers whose
-// burst is next (ram_direct has at most two outstanding, the unit one).
+// burst is next (ram_direct has at most two outstanding, the others one each).
 module doom_ddr_arb (
     input  logic        clk,
     input  logic        reset,
@@ -368,6 +403,8 @@ module doom_ddr_arb (
     input  logic        c_we,
     input  logic [24:0] c_addr,
     input  logic [7:0]  c_burst,
+    input  logic [63:0] c_din,
+    input  logic [7:0]  c_be,
     output logic        c_busy,
     output logic        c_valid,
 
@@ -376,43 +413,64 @@ module doom_ddr_arb (
     output logic        u_ack,
     output logic        u_valid,
 
+    input  logic        s_req,          // step engine: reads of 4 words or one write
+    input  logic        s_we,
+    input  logic [24:0] s_addr,
+    input  logic [31:0] s_din,
+    input  logic [7:0]  s_be,
+    output logic        s_ack,
+    output logic        s_valid,
+
     output logic        m_rd,
     output logic        m_we,
     output logic [24:0] m_addr,
     output logic [7:0]  m_burst,
+    output logic [63:0] m_din,
+    output logic [7:0]  m_be,
     input  logic        m_busy,
     input  logic        m_valid
 );
-  logic       gnt;
-  logic [3:0] own;            // [0] = the burst whose data comes next
+  logic       gnt, gs;        // granted to the unit; to the step engine
+  logic [3:0] own, ows;       // [0] = the burst whose data comes next
   logic [4:0] cnt [0:3];
   logic [2:0] n;
 
-  assign m_rd    = gnt || c_rd;
-  assign m_we    = !gnt && c_we;
-  assign m_addr  = gnt ? u_addr : c_addr;
-  assign m_burst = gnt ? 8'd16 : c_burst;
-  assign c_busy  = gnt || m_busy;
+  assign m_rd    = gnt || (gs && !s_we) || (!gs && c_rd);
+  assign m_we    = gs ? s_we : (!gnt && c_we);
+  assign m_addr  = gnt ? u_addr : gs ? s_addr : c_addr;
+  assign m_burst = gnt ? 8'd16 : gs ? (s_we ? 8'd1 : 8'd4) : c_burst;
+  assign m_din   = gs ? {2{s_din}} : c_din;
+  assign m_be    = gs ? s_be : c_be;
+  assign c_busy  = gnt || gs || m_busy;
   assign u_ack   = gnt && !m_busy;
-  assign c_valid = m_valid && !own[0];
+  assign s_ack   = gs && !m_busy;
+  assign c_valid = m_valid && !own[0] && !ows[0];
   assign u_valid = m_valid && own[0];
+  assign s_valid = m_valid && ows[0];
 
   wire        push = m_rd && !m_busy;
   wire        pop  = m_valid && (cnt[0] == 5'd1);
   wire  [2:0] at   = n - 3'(pop);
   always_ff @(posedge clk) begin
-    if (gnt) gnt <= m_busy;
-    else     gnt <= u_req && !c_rd && !c_we && !u_ack;
+    if (gnt || gs) begin
+      gnt <= gnt && m_busy;
+      gs  <= gs && m_busy;
+    end else if (!c_rd && !c_we) begin
+      gs  <= s_req;
+      gnt <= u_req && !s_req;
+    end
     if (m_valid) cnt[0] <= cnt[0] - 5'd1;
     if (pop) begin
       own <= {1'b0, own[3:1]};
+      ows <= {1'b0, ows[3:1]};
       for (int k = 0; k < 3; k++) cnt[k] <= cnt[k + 1];
     end
     if (push) begin
       own[at[1:0]] <= gnt;
+      ows[at[1:0]] <= gs;
       cnt[at[1:0]] <= m_burst[4:0];
     end
     n <= at + 3'(push);
-    if (reset) begin gnt <= 1'b0; n <= '0; own <= '0; end
+    if (reset) begin gnt <= 1'b0; gs <= 1'b0; n <= '0; own <= '0; ows <= '0; end
   end
 endmodule

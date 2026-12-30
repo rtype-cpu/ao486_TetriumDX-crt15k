@@ -34,6 +34,9 @@ module tetrium_ao486 #(
     input  logic        clk,
     input  logic        clk_cpu,        // 2 x clk, rising edges aligned (same PLL)
     output logic        sys_ph,         // clk_cpu cycle that ends with a clk edge (to ram_direct)
+    input  logic        dd_snp_v,       // the drawing unit wrote this line of the memory (clk_cpu)
+    input  logic [27:7] dd_snp_a,
+    output logic        dd_snp_rdy,
     input  logic        rst_n,
     input  logic [1:0]  clk_div,        // CPU clock = clk_cpu / 1, 2, 4, 8
 
@@ -255,8 +258,11 @@ module tetrium_ao486 #(
       else if (out_f0 && fe_q) ignne <= 1'b1;
     end
 
-  assign snoop_v    = take_dma && dma_write;
-  assign snoop_line = {8'h00, dma_address[23:4]};
+  // the drawing unit's DDR3 writes: their lines, held until a core clock edge takes them
+  wire dma_snp = take_dma && dma_write;
+  assign snoop_v    = dma_snp || dd_snp_v;
+  assign snoop_line = dma_snp ? {8'h00, dma_address[23:4]} : {4'h0, dd_snp_a, 3'd0};
+  assign dd_snp_rdy = cpu_ce && !dma_snp;
 
   // DMA: a grant (S_DMAW, or S_DMAR..S_DMAV for a read) starts at a ph edge; the read data is
   // held in dma_rdq and shown for one whole clk cycle (S_DMAV, from a ph edge to the next)

@@ -650,7 +650,7 @@ module tetrium_mem #(
   // a snoop of the line being filled (its data may predate the DMA write): the fill's
   // tag is written invalid and the waiting load re-reads (misses, fills again)
   logic        fsn;
-  wire         fsn_now = snp_v && (snp_line == fl);
+  wire         fsn_now = snp_v && (snp_line[31:LB] == fl[31:LB]);
   // the pending invalidation goes first; the fill's tag write waits for it
   wire         ftag = (st == S_FILLTAG) && !sinv_v;
   logic        ia_pend;

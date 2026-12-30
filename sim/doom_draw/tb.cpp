@@ -1,4 +1,4 @@
-// Random columns and spans against a C model of FastDoom's R_DrawColumn / R_DrawSpan
+// Random columns, spans and Build runs against a C model of FastDoom's R_DrawColumn / R_DrawSpan
 // (planar.asm, planar2.asm), with CPU reads / writes on the same DDR3 and VGA ports.
 #include "Vtb_top.h"
 #include "verilated.h"
@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <set>
 #include <vector>
 typedef uint32_t u32;
 static Vtb_top *t; static std::vector<uint8_t> mem(1 << 25);
@@ -13,7 +14,7 @@ static uint8_t vga[4][65536], ref[4][65536];
 struct Rd { u32 a; int n; uint64_t at; };
 static std::deque<Rd> q; static uint64_t cyc; static int lat = 25, traffic = 0, vgabusy = 0;
 static std::deque<std::pair<u32,int>> cexp; static long cbeats, bad, holds;
-static bool vr;
+static bool vr; static uint64_t ebusy; static std::set<u32> wrote; static long snoops;
 static void step() {
     t->sys_ce = cyc & 1;
     if (!(cyc & 1)) vr = !(vgabusy && rand() % 100 < vgabusy);
@@ -27,6 +28,9 @@ static void step() {
     if (t->vga_we && t->sys_ce && t->vga_ready)
         for (int p = 0; p < 4; p++) if (t->vga_mask >> p & 1) vga[p][t->vga_addr] = t->vga_data >> (8 * p);
     if (t->hold) holds++;
+    if (t->e_busy) ebusy++;
+    if (t->m_we && !t->m_busy && !cw) { for (int b = 0; b < 8; b++) if (t->m_be >> b & 1) mem[(size_t)t->m_addr * 8 + b] = t->m_din >> (8 * b); wrote.insert(t->m_addr >> 4); }
+    if (t->snp_v && t->snp_rdy) { wrote.erase(t->snp_a); snoops++; }
     t->clk = 1; t->eval(); cyc++;
     t->m_valid = 0;
     if (!q.empty() && cyc >= q.front().at) { Rd &r = q.front(); t->m_valid = 1; uint64_t d; memcpy(&d, &mem[r.a * 8], 8); t->m_data = d;
@@ -38,6 +42,7 @@ static void step() {
         if (rand() & 1) { t->c_rd = 1; t->c_addr = rand() & 0x3FFFF0; t->c_burst = 16; }
         else t->c_we = 1;
     }
+    t->snp_rdy = rand() % 4 != 0;
     t->clk = 0; t->eval();
 }
 static void wr(int r, u32 v) {
