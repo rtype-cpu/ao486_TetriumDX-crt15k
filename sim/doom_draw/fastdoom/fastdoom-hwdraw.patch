@@ -1,0 +1,274 @@
+diff --git a/FASTDOOM/Makefile.gnu b/FASTDOOM/Makefile.gnu
+index 781f8fd..be7e04e 100644
+--- a/FASTDOOM/Makefile.gnu
++++ b/FASTDOOM/Makefile.gnu
+@@ -194,6 +194,7 @@ GLOBOBJS = \
+  r_bsp.obj \
+  r_data.obj \
+  r_draw.obj \
++ hwdraw.obj \
+  r_main.obj \
+  r_plane.obj \
+  r_segs.obj \
+diff --git a/FASTDOOM/fdoom.lnk b/FASTDOOM/fdoom.lnk
+index e0b92a9..6838311 100644
+--- a/FASTDOOM/fdoom.lnk
++++ b/FASTDOOM/fdoom.lnk
+@@ -126,6 +126,7 @@ file p_user.obj
+ file r_bsp.obj
+ file r_data.obj
+ file r_draw.obj
++file hwdraw.obj
+ file r_main.obj
+ file r_plane.obj
+ file r_segs.obj
+diff --git a/FASTDOOM/hwdraw.c b/FASTDOOM/hwdraw.c
+new file mode 100644
+index 0000000..e0c8224
+--- /dev/null
++++ b/FASTDOOM/hwdraw.c
+@@ -0,0 +1,115 @@
++//
++// This program is free software; you can redistribute it and/or
++// modify it under the terms of the GNU General Public License
++// as published by the Free Software Foundation; either version 2
++// of the License, or (at your option) any later version.
++//
++// DESCRIPTION: ao486 drawing unit (rtl/soc/doom_draw.sv in the core)
++//
++#include <conio.h>
++#include <stdio.h>
++
++#include "doomdef.h"
++#include "doomtype.h"
++#include "doomstat.h"
++#include "m_misc.h"
++#include "r_local.h"
++#include "hwdraw.h"
++
++#if defined(MODE_Y)
++
++#define HW_PORT 0xD0D0
++#define HW ((volatile unsigned int *)0xCD000)
++
++byte hwdraw = 0;
++byte hwdirty = 0;
++void (*hwfuzzfunc)(void);
++static lighttable_t *hwmaps;
++
++unsigned int HW_MSW(void);
++#pragma aux HW_MSW = "db 0x0f,0x01,0xe0" /* smsw eax */ value[eax] modify exact[eax];
++
++void HW_Detect(void)
++{
++    static byte done = 0;
++
++    if (done)
++        return;
++    done = 1;
++
++    // The unit reads textures by physical address: not under a memory manager
++    // that turns paging on (EMM386).
++    if (M_CheckParm("-nohwdraw") || (HW_MSW() & 0x80000000u))
++        return;
++    if ((inp(HW_PORT) & 0xFE) != 0x5A)
++        return;
++
++    outp(HW_PORT, 1);
++    hwdraw = 1;
++}
++
++void HW_Sync(void)
++{
++    if (hwdirty)
++    {
++        while (inp(HW_PORT) & 1)
++            ;
++        hwdirty = 0;
++    }
++}
++
++void HW_TexturesChange(void)
++{
++    if (hwdraw)
++    {
++        HW_Sync();
++        HW[11] = 0;
++    }
++}
++
++void HW_BeginFrame(void)
++{
++    // 32 maps are loaded at a time; the invulnerability map is above them
++    lighttable_t *maps = fixedcolormap >= colormaps + 32 * 256 ? fixedcolormap : colormaps;
++
++    if (maps != hwmaps)
++    {
++        HW[10] = (unsigned int)maps;
++        hwmaps = maps;
++        hwdirty = 1;
++    }
++    HW[11] = 0;
++    HW[8] = (unsigned int)destview - 0xA0000;
++    HW[9] = centery;
++}
++
++void R_DrawColumnHW(void)
++{
++    HW[1] = (unsigned int)dc_source;
++    HW[2] = dc_iscale;
++    HW[3] = dc_texturemid;
++    HW[4] = (unsigned int)dc_colormap;
++    hwdirty = 1;
++    // (nothing is drawn if dc_yl > dc_yh)
++    if (dc_yl <= dc_yh)
++        HW[0] = dc_x | (dc_yl << 16) | (dc_yh << 24);
++}
++
++void R_DrawSpanHW(void)
++{
++    HW[1] = (unsigned int)ds_source;
++    HW[4] = (unsigned int)ds_colormap;
++    HW[5] = ds_frac;
++    HW[6] = ds_step;
++    hwdirty = 1;
++    HW[7] = ds_x1 | (ds_y << 9) | (ds_x2 << 17);
++}
++
++// reads the screen: after everything in front of it is drawn
++void R_DrawFuzzColumnHW(void)
++{
++    HW_Sync();
++    hwfuzzfunc();
++}
++
++#endif
+diff --git a/FASTDOOM/hwdraw.h b/FASTDOOM/hwdraw.h
+new file mode 100644
+index 0000000..c970ee9
+--- /dev/null
++++ b/FASTDOOM/hwdraw.h
+@@ -0,0 +1,28 @@
++//
++// This program is free software; you can redistribute it and/or
++// modify it under the terms of the GNU General Public License
++// as published by the Free Software Foundation; either version 2
++// of the License, or (at your option) any later version.
++//
++// DESCRIPTION: ao486 drawing unit (mode Y, high detail): the core draws
++//  the wall / sprite columns and the floor spans while the CPU goes on.
++//
++#ifndef __HWDRAW__
++#define __HWDRAW__
++
++#if defined(MODE_Y)
++extern byte hwdraw;       // the unit is there and in use
++extern byte hwdirty;      // something was drawn since the last HW_Sync
++
++void HW_Detect(void);
++void HW_BeginFrame(void); // after R_SetupFrame
++void HW_Sync(void);       // wait until everything is drawn
++void HW_TexturesChange(void); // before texture memory is freed or loaded
++
++void R_DrawColumnHW(void);
++void R_DrawSpanHW(void);
++void R_DrawFuzzColumnHW(void);
++extern void (*hwfuzzfunc)(void);
++#endif
++
++#endif
+diff --git a/FASTDOOM/makefile b/FASTDOOM/makefile
+index fb973c6..427e07d 100644
+--- a/FASTDOOM/makefile
++++ b/FASTDOOM/makefile
+@@ -195,6 +195,7 @@ GLOBOBJS = &
+  r_bsp.obj &
+  r_data.obj &
+  r_draw.obj &
++ hwdraw.obj &
+  r_main.obj &
+  r_plane.obj &
+  r_segs.obj &
+diff --git a/FASTDOOM/r_main.c b/FASTDOOM/r_main.c
+index 745722a..0564a5c 100644
+--- a/FASTDOOM/r_main.c
++++ b/FASTDOOM/r_main.c
+@@ -29,6 +29,7 @@
+ #include "i_debug.h"
+ #include "m_misc.h"
+ 
++#include "hwdraw.h"
+ #include "r_local.h"
+ 
+ #include "std_func.h"
+@@ -3025,6 +3026,24 @@ void R_ExecuteSetViewSize(void)
+ 
+ #if defined(MODE_X) || defined(MODE_Y) || defined(MODE_Y_HALF)
+     R_SetupVGAFuncs();
++#if defined(MODE_Y)
++    HW_Detect();
++    if (hwdraw && detailshift == DETAIL_HIGH)
++    {
++        if (wallRender == WALL_NORMAL)
++            colfunc = R_DrawColumnHW;
++        if (spriteRender == SPRITE_NORMAL)
++            spritefunc = basespritefunc = R_DrawColumnHW;
++        if (pspriteRender == PSPRITE_NORMAL)
++            pspritefunc = basepspritefunc = R_DrawColumnHW;
++        if (visplaneRender == VISPLANES_NORMAL)
++            spanfunc = R_DrawSpanHW;
++        if (!flatSky)
++            skyfunc = R_DrawColumnHW;
++        hwfuzzfunc = fuzzcolfunc;
++        fuzzcolfunc = R_DrawFuzzColumnHW;
++    }
++#endif
+ #endif
+ #if defined(USE_BACKBUFFER)
+     R_SetupBackbufferFuncs();
+@@ -3295,6 +3314,11 @@ void R_RenderPlayerView(void)
+ {
+     R_SetupFrame();
+ 
++#if defined(MODE_Y)
++    if (hwdraw)
++        HW_BeginFrame();
++#endif
++
+     // Clear buffers.
+     R_ClearClipSegs();
+     R_ClearDrawSegs();
+@@ -3327,6 +3351,10 @@ void R_RenderPlayerView(void)
+ 
+     // Check for new console commands.
+     NetUpdate();
++
++#if defined(MODE_Y)
++    HW_Sync();
++#endif
+ }
+ 
+ void R_UpdateAutomap(void)
+diff --git a/FASTDOOM/z_zone.c b/FASTDOOM/z_zone.c
+index f696dd8..3f798f3 100644
+--- a/FASTDOOM/z_zone.c
++++ b/FASTDOOM/z_zone.c
+@@ -19,6 +19,7 @@
+ #include <string.h>
+ #include "options.h"
+ #include "z_zone.h"
++#include "hwdraw.h"
+ #include "i_system.h"
+ #include "doomdef.h"
+ #include "s_sound.h"
+@@ -84,6 +85,10 @@ void Z_Free(void *ptr)
+     memblock_t *block;
+     memblock_t *other;
+ 
++#if defined(MODE_Y)
++    HW_TexturesChange();
++#endif
++
+     block = (memblock_t *)((byte *)ptr - sizeof(memblock_t));
+ 
+     if (block->user > (void **)0x100)
