@@ -26,6 +26,7 @@ module ram_direct #(parameter ADDRBITS = 24,
 	input         RESET,
 
 	input         DISABLE,
+	input         HOLD,          // take no request (the drawing unit's queue is full)
 
 	input  [28:0] CPU_ADDR,
 	input  [63:0] CPU_DIN,
@@ -110,7 +111,7 @@ assign DDRAM_WE       = ram_we;
 
 // the DDR3 request register is empty or handed over at this edge
 wire out_free = ~(ram_rd | ram_we) | ~DDRAM_BUSY;
-wire take     = (state == IDLE) & out_free;
+wire take     = (state == IDLE) & out_free & ~HOLD;
 
 assign CPU_IDLE       = (state == IDLE);
 assign CPU_BUSY       = ~take;

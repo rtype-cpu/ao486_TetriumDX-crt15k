@@ -1,0 +1,366 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Doom drawing unit (experimental): draws textured wall / sprite columns and floor / ceiling
+// spans into the planar VGA memory (mode Y) while the CPU goes on. A game has to be patched
+// to use it; it does nothing until it is switched on through its I/O port.
+//
+// I/O port D0D0h: read 5Ah = present and idle, 5Bh = busy; write bit 0 = enable.
+//
+// Registers: 32-bit writes to physical CD000h + 4 * n (uncached, dropped by ram_direct), queued:
+//   0 draw a column: x [8:0], first line [23:16], last line [31:24]
+//   1 texture address (column or 64 x 64 flat)
+//   2 column: texture step per line (16.16)      3 column: texture position at the view's middle line
+//   4 colour map address (in the 32 maps loaded by register 10)
+//   5 span: position (Y:X, 6.10 each)            6 span: step
+//   7 draw a span: x1 [8:0], line [16:9], x2 [25:17]
+//   8 view origin in a VGA plane [15:0]          9 view's middle line
+//  10 load 32 colour maps from this address     11 drop the cached textures
+//
+// Clocks: clk is the CPU / DDR3 clock, the VGA memory runs on clk / 2; sys_ce is high in the
+// clk cycles that end with a VGA clock edge. A column takes one VGA clock per pixel, a span
+// one per four pixels plus what the pipeline needs (one pixel per clk).
+module doom_draw (
+    input  logic        clk,
+    input  logic        sys_ce,
+    input  logic        reset,
+
+    // CPU writes as ram_direct takes them
+    input  logic        en,
+    input  logic        cpu_we,
+    input  logic [28:0] cpu_addr,       // 64-bit words
+    input  logic [7:0]  cpu_be,
+    input  logic [63:0] cpu_data,
+    output logic        hold,           // queue nearly full: take nothing more from the CPU
+    output logic        busy,
+
+    // DDR3 reads, always 16 words
+    output logic        rd_req,
+    output logic [24:0] rd_addr,
+    input  logic        rd_ack,
+    input  logic        rd_valid,
+    input  logic [63:0] rd_data,
+
+    // VGA plane memory: one address, a byte per plane
+    output logic        vga_we,
+    output logic [15:0] vga_addr,
+    output logic [31:0] vga_data,
+    output logic [3:0]  vga_mask,
+    input  logic        vga_ready
+);
+  localparam logic [28:0] WIN = 29'(32'h000C_D000 >> 3);
+
+  // ------------------------------------------------------------------ command queue
+  logic        s_v, s_hi;
+  logic [28:0] s_a;
+  logic [63:0] s_d;
+  always_ff @(posedge clk) begin
+    s_v  <= en && cpu_we && !reset;
+    s_a  <= cpu_addr;
+    s_hi <= (cpu_be[3:0] == 4'd0);
+    s_d  <= cpu_data;
+  end
+  wire         q_push = s_v && (s_a[28:3] == WIN[28:3]);
+
+  (* ramstyle = "M10K, no_rw_check" *) logic [35:0] q_mem [0:255];
+  logic [7:0]  q_wp, q_rp;
+  logic [35:0] q_out;
+  logic        q_v;
+  wire         q_pop;
+  wire  [7:0]  q_rn = q_rp + 8'(q_pop);
+  wire  [7:0]  q_n  = q_wp - q_rp;
+  always_ff @(posedge clk) begin
+    if (q_push) q_mem[q_wp] <= {s_a[2:0], s_hi, s_hi ? s_d[63:32] : s_d[31:0]};
+    q_out <= q_mem[q_rn];
+    if (reset) begin
+      q_wp <= '0; q_rp <= '0; q_v <= 1'b0; hold <= 1'b0;
+    end else begin
+      if (q_push) q_wp <= q_wp + 8'd1;
+      q_rp <= q_rn;
+      q_v  <= (q_rn != q_wp);
+      hold <= (q_n >= 8'd240);
+    end
+  end
+  wire  [3:0]  c_r = q_out[35:32];
+  wire  [31:0] c_d = q_out[31:0];
+
+  // ------------------------------------------------------------------ registers, front end
+  logic [27:0] r_src;
+  logic [22:0] r_iscale, r_texmid;
+  logic [23:0] r_cmbase;
+  logic [4:0]  r_cmap;
+  logic [31:0] r_frac, r_step;
+  logic [15:0] r_base;
+  logic [8:0]  r_centery;
+
+  typedef enum logic [2:0] {F_IDLE, F_SET1, F_SET2, F_RUN, F_CMAP, F_CMAPW} f_t;
+  f_t          fs;
+  logic        w_col;
+  logic [27:0] w_src;
+  logic [4:0]  w_cmap;
+  logic [31:0] w_frac, w_step;        // columns: [22:0]
+  logic [15:0] w_dst;
+  logic [1:0]  w_lane;
+  logic [8:0]  w_n;                   // pixels left - 1
+  logic signed [9:0]  w_dy;
+  logic signed [32:0] w_prod;
+  logic [7:0]  w_y;
+  logic [6:0]  w_xb;
+
+  wire         adv;                   // the pipeline takes the front end's pixel
+  wire         p_empty;
+  wire         is_go   = (c_r == 4'd0) || (c_r == 4'd7);
+  wire         is_sync = (c_r == 4'd10) || (c_r == 4'd11);
+  assign       q_pop = q_v && ((fs == F_IDLE) ? (!is_sync || p_empty)
+                                              : (fs == F_RUN && !is_go && !is_sync));
+  wire         go_col  = q_pop && (c_r == 4'd0) && (c_d[23:16] <= c_d[31:24]);
+  wire         go_span = q_pop && (c_r == 4'd7) && (c_d[8:0] <= c_d[25:17]);
+  wire         inval   = q_pop && (c_r == 4'd11);
+  wire         f_last  = (w_n == 9'd0);
+  logic [5:0]  cm_n;                  // colour map load: line number
+  wire         fl_done;
+
+  always_ff @(posedge clk) begin
+    if (q_pop)
+      case (c_r)
+        4'd1:  r_src     <= c_d[27:0];
+        4'd2:  r_iscale  <= c_d[22:0];
+        4'd3:  r_texmid  <= c_d[22:0];
+        4'd4:  r_cmap    <= c_d[12:8] - r_cmbase[4:0];
+        4'd5:  r_frac    <= c_d;
+        4'd6:  r_step    <= c_d;
+        4'd8:  r_base    <= c_d[15:0];
+        4'd9:  r_centery <= c_d[8:0];
+        4'd10: r_cmbase  <= c_d[31:8];
+        default: ;
+      endcase
+
+    case (fs)
+      F_IDLE:
+        if (go_col || go_span) begin
+          fs     <= F_SET1;
+          w_col  <= go_col;
+          w_src  <= r_src;
+          w_cmap <= r_cmap;
+          w_frac <= r_frac;
+          w_step <= go_col ? {9'd0, r_iscale} : r_step;
+          w_lane <= c_d[1:0];
+          w_xb   <= c_d[8:2];
+          w_y    <= go_col ? c_d[23:16] : c_d[16:9];
+          w_n    <= go_col ? {1'b0, c_d[31:24]} - {1'b0, c_d[23:16]} : c_d[25:17] - c_d[8:0];
+          w_dy   <= $signed({2'b00, c_d[23:16]}) - $signed({1'b0, r_centery});
+        end else if (q_pop && c_r == 4'd10) begin
+          fs   <= F_CMAP;
+          cm_n <= '0;
+        end
+      F_SET1: begin
+        w_prod <= 33'(w_dy * $signed({1'b0, w_step[22:0]}));
+        w_dst  <= r_base + {9'd0, w_xb};
+        fs     <= F_SET2;
+      end
+      F_SET2: begin
+        if (w_col) w_frac <= {9'd0, 23'(w_prod[22:0] + r_texmid)};
+        w_dst <= w_dst + {2'b00, w_y, 6'd0} + {4'b0000, w_y, 4'd0};
+        fs    <= F_RUN;
+      end
+      F_RUN:
+        if (adv) begin
+          w_frac <= w_frac + w_step;
+          w_n    <= w_n - 9'd1;
+          if (w_col) w_dst <= w_dst + 16'd80;
+          else begin
+            w_lane <= w_lane + 2'd1;
+            if (w_lane == 2'd3) w_dst <= w_dst + 16'd1;
+          end
+          if (f_last) fs <= F_IDLE;
+        end
+      F_CMAP: fs <= F_CMAPW;
+      F_CMAPW:
+        if (fl_done) begin
+          cm_n <= cm_n + 6'd1;
+          fs   <= (cm_n == 6'd63) ? F_IDLE : F_CMAP;
+        end
+      default: fs <= F_IDLE;
+    endcase
+    if (reset) fs <= F_IDLE;
+  end
+
+  // texel offset: a column's 7 bits, a flat's {y, x}
+  wire  [11:0] f_idx = w_col ? {5'd0, w_frac[22:16]} : {w_frac[15:10], w_frac[31:26]};
+
+  // ------------------------------------------------------------------ pipeline
+  // P1 texture address: tag check, a miss holds P1 until the line is in; P2 texture data;
+  // P3 colour map data; then the four planes' bytes are put together for one write
+  typedef struct packed {
+    logic [4:0]  cmap;
+    logic [15:0] dst;
+    logic [1:0]  lane;
+    logic        emit;
+  } px_t;
+  logic        p1_v, p2_v, p3_v;
+  logic [27:0] p1_a;
+  logic [2:0]  p2_b, p3_b;
+  px_t         p1, p2, p3;
+  logic [63:0] tx_q, cm_q;
+
+  // texture cache: 4 KB, 32 lines of 128 bytes, direct mapped (a flat fits exactly)
+  logic [31:0] t_v;
+  (* ramstyle = "MLAB, no_rw_check" *) logic [15:0] t_tag [0:31];
+  wire  [15:0] t_q  = t_tag[p1_a[11:7]];
+  wire         hit  = t_v[p1_a[11:7]] && (t_q == p1_a[27:12]);
+  wire         ce;                    // P2, P3 and the output step
+  wire         p1_go = p1_v && hit && ce;
+  assign       adv   = (fs == F_RUN) && (!p1_v || p1_go);
+  assign       p_empty = !(p1_v || p2_v || p3_v);
+
+  always_ff @(posedge clk) begin
+    if (adv) begin
+      p1_a    <= w_src + {16'd0, f_idx};
+      p1.cmap <= w_cmap;
+      p1.dst  <= w_dst;
+      p1.lane <= w_lane;
+      p1.emit <= w_col || f_last || (w_lane == 2'd3);
+    end
+    if (adv)        p1_v <= 1'b1;
+    else if (p1_go) p1_v <= 1'b0;
+    if (ce) begin
+      p2_v <= p1_v && hit;
+      p2   <= p1;
+      p2_b <= p1_a[2:0];
+      p3_v <= p2_v;
+      p3   <= p2;
+      p3_b <= tx_q[{p2_b, 3'b000} +: 3];
+    end
+    if (reset) begin p1_v <= 1'b0; p2_v <= 1'b0; p3_v <= 1'b0; end
+  end
+
+  // ------------------------------------------------------------------ line fetch (textures, colour maps)
+  logic        fl_act, fl_cm;
+  logic [3:0]  fl_n;
+  logic [4:0]  fl_ix;
+  logic [15:0] fl_tag;
+  wire         fl_miss = p1_v && !hit && !fl_act;
+  wire         fl_cmgo = (fs == F_CMAP);
+  assign       fl_done = fl_act && rd_valid && (fl_n == 4'd15);
+  always_ff @(posedge clk) begin
+    if (rd_ack) rd_req <= 1'b0;
+    if (!fl_act) begin
+      if (fl_cmgo || fl_miss) begin
+        fl_act  <= 1'b1;
+        fl_cm   <= fl_cmgo;
+        fl_n    <= '0;
+        rd_req  <= 1'b1;
+        rd_addr <= fl_cmgo ? {r_cmbase[19:0], 5'd0} + {15'd0, cm_n, 4'd0} : {p1_a[27:7], 4'd0};
+        fl_ix   <= p1_a[11:7];
+        fl_tag  <= p1_a[27:12];
+        if (!fl_cmgo) t_v[p1_a[11:7]] <= 1'b0;
+      end
+    end else if (rd_valid) begin
+      fl_n <= fl_n + 4'd1;
+      if (fl_n == 4'd15) begin
+        fl_act <= 1'b0;
+        if (!fl_cm) t_v[fl_ix] <= 1'b1;
+      end
+    end
+    if (inval) t_v <= '0;
+    if (reset) begin rd_req <= 1'b0; fl_act <= 1'b0; t_v <= '0; end
+  end
+  always_ff @(posedge clk) if (fl_done && !fl_cm) t_tag[fl_ix] <= fl_tag;
+
+  (* ramstyle = "M10K, no_rw_check" *) logic [63:0] tx_mem [0:511];
+  always_ff @(posedge clk) begin
+    if (fl_act && !fl_cm && rd_valid) tx_mem[{fl_ix, fl_n}] <= rd_data;
+    if (ce) tx_q <= tx_mem[p1_a[11:3]];
+  end
+  (* ramstyle = "M10K, no_rw_check" *) logic [63:0] cm_mem [0:1023];
+  wire  [7:0]  texel = tx_q[{p2_b, 3'b000} +: 8];
+  always_ff @(posedge clk) begin
+    if (fl_act && fl_cm && rd_valid) cm_mem[{cm_n, fl_n}] <= rd_data;
+    if (ce) cm_q <= cm_mem[{p2.cmap, texel[7:3]}];
+  end
+
+  // ------------------------------------------------------------------ output
+  logic [31:0] a_d;
+  logic [3:0]  a_m;
+  wire  [7:0]  pix  = cm_q[{p3_b, 3'b000} +: 8];
+  wire         o_ok = !vga_we || (sys_ce && vga_ready);
+  assign       ce   = !(p3_v && p3.emit) || o_ok;
+  always_ff @(posedge clk) begin
+    if (sys_ce && vga_ready) vga_we <= 1'b0;
+    if (ce && p3_v) begin
+      a_d[{p3.lane, 3'b000} +: 8] <= pix;
+      a_m[p3.lane] <= 1'b1;
+      if (p3.emit) begin
+        a_m      <= 4'd0;
+        vga_we   <= 1'b1;
+        vga_addr <= p3.dst;
+        vga_data <= a_d;
+        vga_data[{p3.lane, 3'b000} +: 8] <= pix;
+        vga_mask <= a_m | (4'd1 << p3.lane);
+      end
+    end
+    if (reset) begin vga_we <= 1'b0; a_m <= 4'd0; end
+  end
+
+  always_ff @(posedge clk)
+    busy <= s_v || q_push || q_v || (q_n != 8'd0) || (fs != F_IDLE) || !p_empty || vga_we;
+endmodule
+
+// DDR3 port shared by ram_direct (first) and the drawing unit's 16-word reads. A request stays
+// up until it is taken; read data comes back in request order, so a short queue remembers whose
+// burst is next (ram_direct has at most two outstanding, the unit one).
+module doom_ddr_arb (
+    input  logic        clk,
+    input  logic        reset,
+
+    input  logic        c_rd,
+    input  logic        c_we,
+    input  logic [24:0] c_addr,
+    input  logic [7:0]  c_burst,
+    output logic        c_busy,
+    output logic        c_valid,
+
+    input  logic        u_req,
+    input  logic [24:0] u_addr,
+    output logic        u_ack,
+    output logic        u_valid,
+
+    output logic        m_rd,
+    output logic        m_we,
+    output logic [24:0] m_addr,
+    output logic [7:0]  m_burst,
+    input  logic        m_busy,
+    input  logic        m_valid
+);
+  logic       gnt;
+  logic [3:0] own;            // [0] = the burst whose data comes next
+  logic [4:0] cnt [0:3];
+  logic [2:0] n;
+
+  assign m_rd    = gnt || c_rd;
+  assign m_we    = !gnt && c_we;
+  assign m_addr  = gnt ? u_addr : c_addr;
+  assign m_burst = gnt ? 8'd16 : c_burst;
+  assign c_busy  = gnt || m_busy;
+  assign u_ack   = gnt && !m_busy;
+  assign c_valid = m_valid && !own[0];
+  assign u_valid = m_valid && own[0];
+
+  wire        push = m_rd && !m_busy;
+  wire        pop  = m_valid && (cnt[0] == 5'd1);
+  wire  [2:0] at   = n - 3'(pop);
+  always_ff @(posedge clk) begin
+    if (gnt) gnt <= m_busy;
+    else     gnt <= u_req && !c_rd && !c_we && !u_ack;
+    if (m_valid) cnt[0] <= cnt[0] - 5'd1;
+    if (pop) begin
+      own <= {1'b0, own[3:1]};
+      for (int k = 0; k < 3; k++) cnt[k] <= cnt[k + 1];
+    end
+    if (push) begin
+      own[at[1:0]] <= gnt;
+      cnt[at[1:0]] <= m_burst[4:0];
+    end
+    n <= at + 3'(push);
+    if (reset) begin gnt <= 1'b0; n <= '0; own <= '0; end
+  end
+endmodule

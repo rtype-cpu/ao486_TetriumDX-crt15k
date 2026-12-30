@@ -301,6 +301,73 @@ assign      DDRAM_CLK = clk_cpu;   // memory path on the CPU clock (ram_direct, 
 
 wire        sys_ph;
 
+//------------------------------------------------------------------------------ drawing unit
+// (doom_draw.sv: off until a patched game switches it on at I/O port D0D0h)
+reg         dd_cs, dd_en, dd_busy_s;
+wire        dd_hold, dd_busy;
+wire        dd_vga_we, dd_vga_ready;
+wire [15:0] dd_vga_addr;
+wire [31:0] dd_vga_data;
+wire  [3:0] dd_vga_mask;
+wire        dd_rd_req, dd_rd_ack, dd_rd_valid;
+wire [24:0] dd_rd_addr;
+wire        ram_rd, ram_we, ram_busy, ram_ready;
+wire [24:0] ram_addr;
+wire  [7:0] ram_burstcnt;
+
+always @(posedge clk_sys) begin
+	dd_cs     <= (iobus_address == 16'hD0D0);
+	dd_busy_s <= dd_busy;
+	if (reset) dd_en <= 1'b0;
+	else if (iobus_write && dd_cs) dd_en <= iobus_writedata[0];
+end
+
+doom_draw doom_draw
+(
+	.clk               (clk_cpu),
+	.sys_ce            (sys_ph),
+	.reset             (reset),
+	.en                (dd_en),
+	.cpu_we            (mem_write & mem_idle & ~mem_waitrequest),
+	.cpu_addr          (mem_address),
+	.cpu_be            (mem_byteenable),
+	.cpu_data          (mem_writedata),
+	.hold              (dd_hold),
+	.busy              (dd_busy),
+	.rd_req            (dd_rd_req),
+	.rd_addr           (dd_rd_addr),
+	.rd_ack            (dd_rd_ack),
+	.rd_valid          (dd_rd_valid),
+	.rd_data           (DDRAM_DOUT),
+	.vga_we            (dd_vga_we),
+	.vga_addr          (dd_vga_addr),
+	.vga_data          (dd_vga_data),
+	.vga_mask          (dd_vga_mask),
+	.vga_ready         (dd_vga_ready)
+);
+
+doom_ddr_arb doom_ddr_arb
+(
+	.clk               (clk_cpu),
+	.reset             (reset),
+	.c_rd              (ram_rd),
+	.c_we              (ram_we),
+	.c_addr            (ram_addr),
+	.c_burst           (ram_burstcnt),
+	.c_busy            (ram_busy),
+	.c_valid           (ram_ready),
+	.u_req             (dd_rd_req),
+	.u_addr            (dd_rd_addr),
+	.u_ack             (dd_rd_ack),
+	.u_valid           (dd_rd_valid),
+	.m_rd              (DDRAM_RD),
+	.m_we              (DDRAM_WE),
+	.m_addr            (DDRAM_ADDR),
+	.m_burst           (DDRAM_BURSTCNT),
+	.m_busy            (DDRAM_BUSY),
+	.m_valid           (DDRAM_DOUT_READY)
+);
+
 ram_direct cache
 (
 	.CLK               (clk_cpu),
@@ -308,6 +375,7 @@ ram_direct cache
 	.RESET             (reset),
 
 	.DISABLE           (l2_disable),
+	.HOLD              (dd_hold),
 
 	.CPU_ADDR          (mem_address),
 	.CPU_DIN           (mem_writedata),
@@ -320,15 +388,15 @@ ram_direct cache
 	.CPU_RD            (mem_read),
 	.CPU_WE            (mem_write),
 
-	.DDRAM_ADDR        (DDRAM_ADDR),
+	.DDRAM_ADDR        (ram_addr),
 	.DDRAM_DIN         (DDRAM_DIN),
 	.DDRAM_DOUT        (DDRAM_DOUT),
-	.DDRAM_DOUT_READY  (DDRAM_DOUT_READY),
+	.DDRAM_DOUT_READY  (ram_ready),
 	.DDRAM_BE          (DDRAM_BE),
-	.DDRAM_BURSTCNT    (DDRAM_BURSTCNT),
-	.DDRAM_BUSY        (DDRAM_BUSY),
-	.DDRAM_RD          (DDRAM_RD),
-	.DDRAM_WE          (DDRAM_WE),
+	.DDRAM_BURSTCNT    (ram_burstcnt),
+	.DDRAM_BUSY        (ram_busy),
+	.DDRAM_RD          (ram_rd),
+	.DDRAM_WE          (ram_we),
 
 	.VGA_ADDR          (vga_address),
 	.VGA_DIN           (vga_readdata),
@@ -452,6 +520,7 @@ wire [7:0] iobus_readdata8 =
 	( mpu_cs                                 ) ? mpu_readdata      :
 	( vga_b_cs|vga_c_cs|vga_d_cs             ) ? vga_io_readdata   :
 	( joy_cs                                 ) ? joystick_readdata :
+	( dd_cs                                  ) ? { 7'h2D, dd_busy_s } :
 	                                             8'hFF;
 
 iobus iobus
@@ -911,6 +980,11 @@ vga vga
 	.mem_readdata      (vga_readdata),
 	.mem_write         (vga_write),
 	.mem_writedata     (vga_writedata),
+	.dd_we             (dd_vga_we),
+	.dd_address        (dd_vga_addr),
+	.dd_data           (dd_vga_data),
+	.dd_mask           (dd_vga_mask),
+	.dd_ready          (dd_vga_ready),
 
 	.vga_ce            (video_ce),
 	.vga_blank_n       (video_blank_n),

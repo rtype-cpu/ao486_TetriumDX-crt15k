@@ -1,0 +1,85 @@
+// Random columns and spans against a C model of FastDoom's R_DrawColumn / R_DrawSpan
+// (planar.asm, planar2.asm), with CPU reads / writes on the same DDR3 and VGA ports.
+#include "Vtb_top.h"
+#include "verilated.h"
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <vector>
+typedef uint32_t u32;
+static Vtb_top *t; static std::vector<uint8_t> mem(1 << 25);
+static uint8_t vga[4][65536], ref[4][65536];
+struct Rd { u32 a; int n; uint64_t at; };
+static std::deque<Rd> q; static uint64_t cyc; static int lat = 25, traffic = 0, vgabusy = 0;
+static std::deque<std::pair<u32,int>> cexp; static long cbeats, bad, holds;
+static bool vr;
+static void step() {
+    t->sys_ce = cyc & 1;
+    if (!(cyc & 1)) vr = !(vgabusy && rand() % 100 < vgabusy);
+    t->vga_ready = vr;
+    t->eval();
+    bool acc = t->m_rd && !t->m_busy, cacc = t->c_rd && !t->c_busy, cw = t->c_we && !t->c_busy;
+    if (acc) q.push_back({(u32)t->m_addr, (int)t->m_burst, cyc + lat});
+    if (t->c_valid) { cbeats++; auto &e = cexp.front(); uint64_t d; memcpy(&d, &mem[e.first * 8], 8);
+        if (cexp.empty() || d != t->m_data) { if (bad++ < 4) printf("bad beat at %lu: left %d of cexp %zu, q %zu, expected word %x\n", cyc, e.second, cexp.size(), q.size(), e.first); } e.first++; if (!--e.second) cexp.pop_front(); }
+    if (cacc) cexp.push_back({(u32)t->c_addr, (int)t->c_burst});
+    if (t->vga_we && t->sys_ce && t->vga_ready)
+        for (int p = 0; p < 4; p++) if (t->vga_mask >> p & 1) vga[p][t->vga_addr] = t->vga_data >> (8 * p);
+    if (t->hold) holds++;
+    t->clk = 1; t->eval(); cyc++;
+    t->m_valid = 0;
+    if (!q.empty() && cyc >= q.front().at) { Rd &r = q.front(); t->m_valid = 1; uint64_t d; memcpy(&d, &mem[r.a * 8], 8); t->m_data = d;
+        r.a++; if (!--r.n) { q.pop_front(); if (!q.empty() && q.front().at <= cyc) q.front().at = cyc + 1; } }
+    t->m_busy = q.size() >= 3 || rand() % 8 == 0;
+    if (cacc) t->c_rd = 0;
+    if (cw) t->c_we = 0;
+    if (!t->c_rd && !t->c_we && cexp.size() < 2 && !t->reset && rand() % 100 < traffic) {
+        if (rand() & 1) { t->c_rd = 1; t->c_addr = rand() & 0x3FFFF0; t->c_burst = 16; }
+        else t->c_we = 1;
+    }
+    t->clk = 0; t->eval();
+}
+static void wr(int r, u32 v) {
+    while (t->hold) step();
+    u32 a = 0xCD000 + 4 * r;
+    t->cpu_we = 1; t->cpu_addr = a >> 3; t->cpu_be = a & 4 ? 0xF0 : 0x0F; t->cpu_data = a & 4 ? (uint64_t)v << 32 : v;
+    step(); t->cpu_we = 0;
+}
+static void idle() { for (int i = 0; i < 3; i++) step(); long n = 0; while (t->busy) { step(); if (++n > 2000000) { printf("HANG\n"); exit(1); } } }
+int main(int argc, char **argv) {
+    int seed = argc > 1 ? atoi(argv[1]) : 1; traffic = argc > 2 ? atoi(argv[2]) : 0; vgabusy = argc > 3 ? atoi(argv[3]) : 0; lat = argc > 4 ? atoi(argv[4]) : 25;
+    srand(seed); t = new Vtb_top;
+    for (auto &b : mem) b = rand() >> 7;
+    t->reset = 1; for (int i = 0; i < 8; i++) step(); t->reset = 0;
+    const u32 CM = 0x123400;
+    wr(3, 1); idle();                          // off: ignored
+    t->en = 1; step();
+    wr(10, CM); long px = 0, cols = 0, spans = 0; uint64_t c0 = 0;
+    int cy = 84; u32 base = 0x4000; wr(8, base); wr(9, cy); idle(); c0 = cyc;
+    for (int k = 0; k < 4000; k++) {
+        u32 cm = CM + 256 * (rand() & 31), src = rand() & 0x1FFFFFF & ~(rand() & 1 ? 0xFFF : 0);
+        if (src > (1 << 25) - 8192) src -= 8192;
+        if (k % 500 == 499) { idle(); int tr = traffic; traffic = 0; for (int i = 0; i < 200; i++) step(); traffic = tr; for (int i = 0; i < 100000; i++) mem[(1 << 20) * 2 + (rand() & 0xFFFFF)] = rand(); wr(11, 0); }
+        if (k % 700 == 699) { base = (rand() % 3) * 0x4000 + rand() % 200; cy = rand() % 100; wr(8, base); wr(9, cy); }
+        if (rand() & 1) {
+            int x = rand() % 320, yl = rand() % 200, yh = rand() % 220 - 10; if (yh < 0) yh = 0; if (yh > 199) yh = 199;
+            u32 st = rand() % 0x40000, tm = rand() * 5u;
+            wr(1, src); wr(2, st); wr(3, tm); wr(4, cm); wr(0, x | yl << 16 | yh << 24);
+            u32 f = tm + (u32)(yl - cy) * st;
+            for (int y = yl; y <= yh; y++, f += st, px++) ref[x & 3][(base + y * 80 + (x >> 2)) & 0xFFFF] = mem[cm + mem[src + (f >> 16 & 127)]];
+            cols++;
+        } else {
+            int y = rand() % 200, x1 = rand() % 320, x2 = rand() % 320;
+            u32 f = rand() * 3u, st = (rand() % 0x4000000) * (rand() & 1 ? 1 : -1);
+            wr(1, src); wr(4, cm); wr(5, f); wr(6, st); wr(7, x1 | y << 9 | x2 << 17);
+            for (int x = x1; x <= x2; x++, f += st, px++) ref[x & 3][(base + y * 80 + (x >> 2)) & 0xFFFF] = mem[cm + mem[src + ((f >> 10 & 63) << 6 | f >> 26)]];
+            spans++;
+        }
+    }
+    idle();
+    long d = 0; for (int p = 0; p < 4; p++) for (int a = 0; a < 65536; a++) d += vga[p][a] != ref[p][a];
+    printf("seed %d traffic %d vgabusy %d lat %d: %ld columns %ld spans %ld px, %.2f clk/px, hold %ld, CPU beats %ld bad %ld, wrong pixels %ld%s\n",
+           seed, traffic, vgabusy, lat, cols, spans, px, double(cyc - c0) / px, holds, cbeats, bad, d, d || bad ? "  FAIL" : "  ok");
+    return d || bad;
+}

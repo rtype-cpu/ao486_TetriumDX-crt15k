@@ -46,6 +46,13 @@ module vga
 	input               mem_write,
 	input       [7:0]   mem_writedata,
 
+	//drawing unit (doom_draw): a byte per plane, only in cycles the CPU leaves free
+	input               dd_we,
+	input      [15:0]   dd_address,
+	input      [31:0]   dd_data,
+	input       [3:0]   dd_mask,
+	output              dd_ready,
+
 	//interrupt (IRQ2)
 	output              irq,
 
@@ -1102,12 +1109,16 @@ wire        txt_odd_read            = tv_squeeze && memory_load_step_b;
 
 //------------------------------------------------------------------------------ plane ram (4 * 64kb)
 
+assign dd_ready = ~mem_read && ~mem_write;
+wire        dd_go         = dd_we && dd_ready;
+wire [15:0] ram_address_a = dd_go ? dd_address : host_address;
+
 dpram_difclk #(16,8,16,8) plane_ram_0
 (
 	.clk_a          (clk_sys),
-	.address_a      (host_address),
-	.data_a         (host_writedata[0]),
-	.wren_a         (general_enable_ram && host_write && host_write_plane_mask[0]),
+	.address_a      (ram_address_a),
+	.data_a         (dd_go ? dd_data[7:0] : host_writedata[0]),
+	.wren_a         (dd_go ? dd_mask[0] : (general_enable_ram && host_write && host_write_plane_mask[0])),
 	.q_a            (host_ram_q[0]),
 
 	.clk_b          (clk_vga),
@@ -1119,9 +1130,9 @@ dpram_difclk #(16,8,16,8) plane_ram_0
 dpram_difclk #(16,8,16,8) plane_ram_1
 (
 	.clk_a          (clk_sys),
-	.address_a      (host_address),
-	.data_a         (host_writedata[1]),
-	.wren_a         (general_enable_ram && host_write && host_write_plane_mask[1]),
+	.address_a      (ram_address_a),
+	.data_a         (dd_go ? dd_data[15:8] : host_writedata[1]),
+	.wren_a         (dd_go ? dd_mask[1] : (general_enable_ram && host_write && host_write_plane_mask[1])),
 	.q_a            (host_ram_q[1]),
 
 	.clk_b          (clk_vga),
@@ -1133,9 +1144,9 @@ dpram_difclk #(16,8,16,8) plane_ram_1
 dpram_difclk #(16,8,16,8) plane_ram_2
 (
 	.clk_a          (clk_sys),
-	.address_a      (host_address),
-	.data_a         (host_writedata[2]),
-	.wren_a         (general_enable_ram && host_write && host_write_plane_mask[2]),
+	.address_a      (ram_address_a),
+	.data_a         (dd_go ? dd_data[23:16] : host_writedata[2]),
+	.wren_a         (dd_go ? dd_mask[2] : (general_enable_ram && host_write && host_write_plane_mask[2])),
 	.q_a            (host_ram_q[2]),
 
 	.clk_b          (clk_vga),
@@ -1147,9 +1158,9 @@ dpram_difclk #(16,8,16,8) plane_ram_2
 dpram_difclk #(16,8,16,8) plane_ram_3
 (
 	.clk_a          (clk_sys),
-	.address_a      (host_address),
-	.data_a         (host_writedata[3]),
-	.wren_a         (general_enable_ram && host_write && host_write_plane_mask[3]),
+	.address_a      (ram_address_a),
+	.data_a         (dd_go ? dd_data[31:24] : host_writedata[3]),
+	.wren_a         (dd_go ? dd_mask[3] : (general_enable_ram && host_write && host_write_plane_mask[3])),
 	.q_a            (host_ram_q[3]),
 
 	.clk_b          (clk_vga),
