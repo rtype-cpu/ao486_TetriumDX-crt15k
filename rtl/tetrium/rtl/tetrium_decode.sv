@@ -289,7 +289,7 @@ module tetrium_decode #(
   always_comb begin
     logic [255:0] four;
     four = {qd[3], qd[2], qd[1], qd[0]};
-    for (int k = 0; k < 23; k++) zw[k] = four[(k + int'(off))*8 +: 8];       // (block 0 only)
+    for (int k = 0; k < 23; k++) zw[k] = (k < 12) ? fw[k] : four[(k + int'(off))*8 +: 8];       // (block 0 only)
   end
   logic       fz_t;
   logic [2:0] fz_n;
@@ -345,7 +345,7 @@ module tetrium_decode #(
   end
   // give up: a predicted-taken end among the blocks, or the blocks do not come (a fetch fault)
   wire        fz_x  = (cnt == 3'd4) || (cnt >= 3'd2 && qpt[1]) || (cnt >= 3'd3 && qpt[2]) || (fz_n == 3'd7);
-  wire        fz_hit  = fz_w && !cb && z_m && z_av && (!fp_v || ir_den);
+  wire        fz_hit  = fz_w && !cb && z_m && z_av && !fp_v;
   wire        fz_done = fz_w && !cb && fz_x && !(z_m && z_av);
   wire [4:0]  fz_end  = {2'd0, off} + z_len;             // (block 0)
   always_ff @(posedge clk) begin
