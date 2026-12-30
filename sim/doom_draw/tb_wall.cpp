@@ -15,6 +15,8 @@ struct Rd { u32 a; int n; uint64_t at; };
 static std::deque<Rd> q; static uint64_t cyc; static int lat = 25, traffic = 0, vgabusy = 0;
 static std::deque<std::pair<u32,int>> cexp; static long cbeats, bad, holds;
 static bool vr; static uint64_t ebusy; static std::set<u32> wrote; static long snoops;
+#include <map>
+static const u32 MARK = 0x3F0000; static uint16_t mseq; static uint64_t markc; static long fences, fbad; static std::map<u32, uint64_t> firstw;
 static void step() {
     t->sys_ce = cyc & 1;
     if (!(cyc & 1)) vr = !(vgabusy && rand() % 100 < vgabusy);
@@ -29,8 +31,8 @@ static void step() {
         for (int p = 0; p < 4; p++) if (t->vga_mask >> p & 1) vga[p][t->vga_addr] = t->vga_data >> (8 * p);
     if (t->hold) holds++;
     if (t->e_busy) ebusy++;
-    if (t->m_we && !t->m_busy && !cw) { for (int b = 0; b < 8; b++) if (t->m_be >> b & 1) mem[(size_t)t->m_addr * 8 + b] = t->m_din >> (8 * b); wrote.insert(t->m_addr >> 4); }
-    if (t->snp_v && t->snp_rdy) { wrote.erase(t->snp_a); snoops++; }
+    if (t->m_we && !t->m_busy && !cw) { for (int b = 0; b < 8; b++) if (t->m_be >> b & 1) mem[(size_t)t->m_addr * 8 + b] = t->m_din >> (8 * b); wrote.insert(t->m_addr >> 4); firstw.emplace(t->m_addr >> 4, cyc); if (t->m_addr == MARK >> 3 && !markc) markc = cyc; }
+    if (t->snp_v && t->snp_rdy) { if (t->snp_a == MARK >> 7 && markc) { fences++; for (auto &f : firstw) if (f.second < markc && f.first >> 1 != MARK >> 8) fbad++; markc = 0; } firstw.erase(t->snp_a); wrote.erase(t->snp_a); snoops++; }
     t->clk = 1; t->eval(); cyc++;
     t->m_valid = 0;
     if (!q.empty() && cyc >= q.front().at) { Rd &r = q.front(); t->m_valid = 1; uint64_t d; memcpy(&d, &mem[r.a * 8], 8); t->m_data = d;
@@ -97,7 +99,7 @@ int main(int argc, char **argv) {
             wr(HWK_CKEEP, top || mc ? 32767 : -32768); wr(HWK_FKEEP, bot || mf ? -32768 : 32767); wr(HWK_MSK, msk ? mc_t : dummy);
             if (solid) wr(3, tm[0]);
             if (tex && !bot && !solid) wr(3, tm[0]);
-            wr(26, solid ? HWP_SOLID : !tex ? HWP_PLAIN : bot ? HWP_TWO : HWP_TOP);
+            wr(26, solid ? HWP_SOLID : !tex ? HWP_PLAIN : bot ? HWP_TWO : HWP_TOP); if (rand() % 3 == 0) { wr(HWR_X2, MARK + 254); wr(HWR_A, MARK); wr(HWR_I, ++mseq); wr(26, HWP_MARK); }
             // the same by R_RenderSegLoop, on a copy of the memory
             auto column = [&](int x, int yl, int yh, int i, s32 tcol, u32 is, int cm) {
                 u32 s = src[i] + (tcol & mask[i]) * hgt[i], f = tm[i] + (u32)(yl - 84) * is; drawn++;
@@ -121,7 +123,7 @@ int main(int argc, char **argv) {
                 for (int x = x1; x <= x2; x++, op += 2) W(s16, op) = W(s16, CC + 2 * x);
             }
         }
-        idle(); lines += wrote.size(); *(u32 *)&model[PL + 0x1000] = M<u32>(PL + 0x1000);
+        idle(); memcpy(&model[MARK], &mem[MARK], 256); lines += wrote.size(); *(u32 *)&model[PL + 0x1000] = M<u32>(PL + 0x1000);
         for (int i = 0; i < 700; i++) model[PL + 0x1000 + i] = mem[PL + 0x1000 + i];       // the unused marks' place
         for (size_t i = 0; i < mem.size(); i++) if (mem[i] != model[i]) { if (badm++ < 5) printf("memory %zx: %02x, should be %02x (frame %d)\n", i, mem[i], model[i], fr); }
     }
@@ -129,5 +131,6 @@ int main(int argc, char **argv) {
     long ns = 0; ns = lines;
     printf("seed %d traffic %d vgabusy %d lat %d: %ld wall columns, %ld drawn, %ld px, %.1f clk per column, engine %.1f, %.2f lines dropped per column, CPU beats %ld bad %ld, wrong pixels %ld, wrong memory %ld, lines not dropped at the end %ld%s\n",
         seed, traffic, vgabusy, lat, cols, drawn, px, double(cyc - c0) / cols, double(ebusy) / cols, double(snoops) / cols, cbeats, bad, d, badm, ns, d || bad || badm || ns ? "  FAIL" : "  ok");
-    return d || bad || badm || ns;
+    printf("fences %ld, lines not told in time %ld\n", fences, fbad);
+    return d || bad || badm || ns || fbad || !fences;
 }

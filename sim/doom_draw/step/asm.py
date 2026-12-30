@@ -7,7 +7,7 @@ instructions later, a load after about three, a product after four, a quotient a
 fills the two places after a branch, which are always executed."""
 OPS = {n: i for i, n in enumerate("nop add sub min max and pk pkb sr12 sr16 clt ld st mul mulu div out br stop".split())}
 RES = dict(M=0, PL=1, PM=2, PH=3, Q=4)
-B8, H16, W32 = 0, 1, 2
+B8, H16, W32, H16I = 0, 1, 2, 3
 
 class Block:
     def __init__(s, name): s.name, s.ins = name, []
@@ -16,10 +16,15 @@ class Prog:
     def __init__(s): s.blocks, s.R, s.K = [], {}, {}
     def r(s, *n):
         for x in n: s.R.setdefault(x, len(s.R))
-        assert len(s.R) <= 32, s.R
+        assert len(set(s.R.values())) <= 32, s.R
     def k(s, *n):
         for x in n: s.K.setdefault(x, len(s.K))
-        assert len(s.K) <= 32, s.K
+        assert len(set(s.K.values())) <= 32, s.K
+    def alias(s, **names):                    # other names for registers
+        for n, o in names.items():
+            t = s.R if o in s.R else s.K
+            assert n not in s.R and n not in s.K, n
+            t[n] = t[o]
     def label(s, n): s.blocks.append(Block(n))
     def __getattr__(s, op):
         if op not in OPS and op != 'cltg': raise AttributeError(op)
@@ -114,7 +119,7 @@ class Prog:
             for m in nx:
                 w = s.info(i)[1]; assert not (w and w[0][0] != '#' and w[0] in s.info(out[m])[0]), (n, i, out[m])
         s.code = out; s.labels = lab
-        assert len(out) <= 256, len(out)
+        assert len(out) <= 512, len(out)
         return [s.bits(i, lab) for i in out]
     def listing(s):
         inv = {v: k for k, v in s.labels.items()}; r = ''

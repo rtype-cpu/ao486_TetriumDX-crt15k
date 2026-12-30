@@ -1,10 +1,13 @@
 // made by doomwall.py: the wall program for the drawing unit's step engine
-#define HWSTEP_LEN 250
+#define HWSTEP_LEN 410
 #define HWP_SOLID 0
 #define HWP_TWO 55
 #define HWP_TOP 136
 #define HWP_PLAIN 203
 #define HWP_COPY 242
+#define HWP_MARK 250
+#define HWP_PLANE 260
+#define HWP_SKY 384
 #define HWR_ZERO 32
 #define HWR_ONE 33
 #define HWR_M1 34
@@ -37,6 +40,20 @@
 #define HWR_I 61
 #define HWR_Y1 62
 #define HWR_CN 63
+#define HWR_T1 37
+#define HWR_B1 38
+#define HWR_T2 39
+#define HWR_B2 40
+#define HWR_COSB 42
+#define HWR_SINB 43
+#define HWR_VX 44
+#define HWR_VY 45
+#define HWR_VA 46
+#define HWR_XE 47
+#define HWR_Y 48
+#define HWR_EN 49
+#define HWR_YB 50
+#define HWR_EB 51
 #define HWK_TOPSTEP 64
 #define HWK_BOTSTEP 65
 #define HWK_SCALESTEP 66
@@ -64,6 +81,12 @@
 #define HWK_MSK 88
 #define HWK_SRC 89
 #define HWK_DST 90
+#define HWK_START 64
+#define HWK_YSLOPE 65
+#define HWK_DSCALE 89
+#define HWK_BXS 76
+#define HWK_BYS 75
+#define HWK_HEIGHT 77
 static const unsigned int hwstep_prog[HWSTEP_LEN] = {
     0x78010700u,
     0x58122300u,
@@ -314,5 +337,165 @@ static const unsigned int hwstep_prog[HWSTEP_LEN] = {
     0x8A0060F2u,
     0x08426002u,
     0x61DA4000u,
+    0x90000000u,
+    0x60120000u,
+    0x60520000u,
+    0x60920000u,
+    0x60D20000u,
+    0x61120000u,
+    0x61520000u,
+    0x61920000u,
+    0x61DA1D00u,
+    0x61D20000u,
+    0x90000000u,
+    0x5801A500u,
+    0x09536001u,
+    0x0962E000u,
+    0x08704000u,
+    0x090B6000u,
+    0x5841A600u,
+    0x0943FFFFu,
+    0x19539500u,
+    0x08804000u,
+    0x194A0600u,
+    0x20529500u,
+    0x091A6000u,
+    0x09746001u,
+    0x09336000u,
+    0x212B8500u,
+    0x0982FFFFu,
+    0x09A1FFFFu,
+    0x500A1600u,
+    0x0F096000u,
+    0x0F19E000u,
+    0x21841800u,
+    0x50189000u,
+    0x09AD1A00u,
+    0x18631800u,
+    0x8A006159u,
+    0x30F01A00u,
+    0x0F2063E7u,
+    0x09A81000u,
+    0x09E86001u,
+    0x589D2000u,
+    0x09AD1A00u,
+    0x50089E00u,
+    0x09D04000u,
+    0x58ED2100u,
+    0x096E9D00u,
+    0x0F19E000u,
+    0x09704000u,
+    0x096B1600u,
+    0x680BAD00u,
+    0x09704200u,
+    0x00000000u,
+    0x680BAC00u,
+    0x41CBE000u,
+    0x09404300u,
+    0x680BAB00u,
+    0x09504300u,
+    0x680E6200u,
+    0x314A9400u,
+    0x09C04200u,
+    0x80601400u,
+    0x19CE60FFu,
+    0x00000000u,
+    0x59DE3100u,
+    0x31C04000u,
+    0x596B3900u,
+    0x81E01C00u,
+    0x680BC000u,
+    0x592B2900u,
+    0x09674000u,
+    0x09704200u,
+    0x700B2A00u,
+    0x09604300u,
+    0x00000000u,
+    0x59A51600u,
+    0x680BC000u,
+    0x59A59600u,
+    0x09864200u,
+    0x680BC000u,
+    0x1196C200u,
+    0x680C6400u,
+    0x09804200u,
+    0x680CE400u,
+    0x09904200u,
+    0x68086200u,
+    0x090F6000u,
+    0x318C9800u,
+    0x09A7C100u,
+    0x0F096000u,
+    0x80501800u,
+    0x0F2063E7u,
+    0x807D1D00u,
+    0x50089000u,
+    0x8C00611Fu,
+    0x00000000u,
+    0x00000000u,
+    0x09546001u,
+    0x0942FFFFu,
+    0x19529500u,
+    0x194A0800u,
+    0x0963E000u,
+    0x091A6000u,
+    0x090B6000u,
+    0x21739500u,
+    0x09836001u,
+    0x09346000u,
+    0x212C1700u,
+    0x500A1600u,
+    0x0F096000u,
+    0x0F19E000u,
+    0x0853E000u,
+    0x50189000u,
+    0x8A006179u,
+    0x08646000u,
+    0x0F2063E7u,
+    0x09E86001u,
+    0x09A81000u,
+    0x090F6000u,
+    0x50089E00u,
+    0x09AD2000u,
+    0x0F096000u,
+    0x0F19E000u,
+    0x0F2063E7u,
+    0x60BD0300u,
+    0x50089000u,
+    0x8C00616Cu,
+    0x00000000u,
+    0x00000000u,
+    0x0831E001u,
+    0x00000000u,
+    0x5011B300u,
+    0x8A006104u,
+    0x00000000u,
+    0x00000000u,
+    0x90000000u,
+    0x5801A500u,
+    0x09A18300u,
+    0x09404000u,
+    0x5841A600u,
+    0x09AD1A00u,
+    0x09504000u,
+    0x592D2900u,
+    0x500A9400u,
+    0x09A74000u,
+    0x00000000u,
+    0x700D6400u,
+    0x09B04300u,
+    0x00000000u,
+    0x29DDAE00u,
+    0x00000000u,
+    0x680EAF00u,
+    0x39DA1500u,
+    0x8016C100u,
+    0x31D19D00u,
+    0x0831E001u,
+    0x84001D00u,
+    0x5011B300u,
+    0x8A006180u,
+    0x00000000u,
+    0x00000000u,
     0x90000000u,
 };

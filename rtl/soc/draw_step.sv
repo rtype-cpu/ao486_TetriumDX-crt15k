@@ -20,6 +20,8 @@
 //  18 stop
 // size: 0 byte, 1 signed 16 bits, 2 32 bits. Load streams: 8 buffers of 32 bytes. Store streams: the
 // CPU drops a line from its caches once its stream goes to another line or everything is done.
+// Store size 3: 16 bits, and the load stream of the same number forgets its buffer (for a table
+// that the program itself writes and reads).
 // D is ready for the instruction after the next one; F and G for the next one.
 module draw_step (
     input  logic        clk,
@@ -59,27 +61,27 @@ module draw_step (
   } op_t;
 
   // ------------------------------------------------------------------ program
-  logic [7:0]  pc, pa;
+  logic [8:0]  pc, pa;
   logic        run, iv;
   logic [31:0] ir;
   logic        go_i, go_x;            // the instruction in the read / execute step moves on
   logic        br;
-  logic [7:0]  br_a;
+  logic [8:0]  br_a;
   logic        stop;
-  (* ramstyle = "M10K, no_rw_check" *) logic [31:0] pm [0:255];
+  (* ramstyle = "M10K, no_rw_check" *) logic [31:0] pm [0:511];
   always_ff @(posedge clk) begin
     if (w_p) pm[pa] <= w_d;
     if (go_i) ir <= pm[pc];
   end
   always_ff @(posedge clk) begin
-    if (w_pa)     pa <= w_d[7:0];
-    else if (w_p) pa <= pa + 8'd1;
+    if (w_pa)     pa <= w_d[8:0];
+    else if (w_p) pa <= pa + 9'd1;
     if (w_go) begin
-      pc  <= w_d[7:0];
+      pc  <= w_d[8:0];
       run <= 1'b1;
     end else begin
       if (br && go_x) pc <= br_a;
-      else if (go_i && run) pc <= pc + 8'd1;
+      else if (go_i && run) pc <= pc + 9'd1;
       if (stop) run <= 1'b0;
     end
     if (stop)      iv <= 1'b0;
@@ -150,7 +152,7 @@ module draw_step (
   wire  [31:0] sum = xa + (xb ^ {32{sub}}) + 32'(sub);
   wire         lt  = (xa[31] != xb[31]) ? xa[31] : sum[31];
   logic        st_v;
-  wire         x_wait = (xop == LD && m_pend) || (xop == ST && st_v) || (xop == OUT && o_v) ||
+  wire         x_wait = (xop == LD && m_pend) || (xop == ST && (st_v || (m_pend && xd[1:0] == 2'd3 && xd[4:2] == ls))) || (xop == OUT && o_v) ||
                         (xop == DIV && q_pend) || (xop == BR && iv && wait_s) || ((xop == MUL || xop == MULU) && p_pend);
   assign       go_x = !(xe && x_wait);
   wire         x_do = xe && !x_wait;
@@ -168,7 +170,7 @@ module draw_step (
       default: d_d = sum;
     endcase
   assign       br   = x_do && (xop == BR);
-  assign       br_a = xb[7:0];
+  assign       br_a = xb[8:0];
   assign       stop = x_do && (xop == STOP);
   always_ff @(posedge clk) begin
     if (x_do && xop == CLT && !xd[0]) flag   <= lt;
@@ -256,6 +258,7 @@ module draw_step (
         sb_v[ls] <= 1'b1;
       end
     end
+    if (x_do && xop == ST && xd[1:0] == 2'd3) sb_v[xd[4:2]] <= 1'b0;
     if (w_go) sb_v <= '0;
     if (reset) begin m_pend <= 1'b0; lf <= 1'b0; lr <= 1'b0; end
   end
@@ -280,8 +283,8 @@ module draw_step (
       st_v <= 1'b1;
       sa   <= xa[27:0];
       ss   <= xd[4:2];
-      m_wd <= (xd[1:0] == 2'd0) ? {4{xb[7:0]}} : (xd[1:0] == 2'd1) ? {2{xb[15:0]}} : xb;
-      m_be <= ((xd[1:0] == 2'd0) ? 8'h01 : (xd[1:0] == 2'd1) ? 8'h03 : 8'h0F) << xa[2:0];
+      m_wd <= (xd[1:0] == 2'd0) ? {4{xb[7:0]}} : xd[0] ? {2{xb[15:0]}} : xb;
+      m_be <= ((xd[1:0] == 2'd0) ? 8'h01 : xd[0] ? 8'h03 : 8'h0F) << xa[2:0];
     end else if (m_ack && m_we) st_v <= 1'b0;
     if (snp_rdy) snp_v <= 1'b0;
     if (dl_o) begin
@@ -292,7 +295,7 @@ module draw_step (
     if (!busy) fi <= fi + 3'(!dl_v[fi]);
     // (a request stays as it is until it is taken)
     if (!m_req || m_ack) begin
-      m_req <= st_go || (lr && !(m_ack && !m_we));
+      m_req <= st_go || (lr && !st_v && !(m_ack && !m_we));
       m_we  <= st_go;
     end
     if (reset) begin st_v <= 1'b0; snp_v <= 1'b0; m_req <= 1'b0; dl_v <= '0; end
