@@ -29,10 +29,16 @@ CPU's caches); drawing may still go on. Port D0D0h bit 0 waits for the drawing t
   what it writes before that.
 - A core without the engine ignores all this: check by running a small copy (see FastDoom's
   `HW_WallInit`).
-- The program store holds 512 instructions. Doom's programs take 410, Build's 51.
+- The program store holds 512 instructions. Doom's programs take 413, Build's 51.
 - To wait for the walls while floors are still being drawn, run `HWP_MARK` after the walls: it makes
   all results so far known to the CPU's caches and then writes a number to memory, which the CPU can
   poll (see FastDoom's `HW_Fence`).
+
+## Floors and skies
+Once per picture: `VA` = viewangle, `VX` = viewx, `VY` = viewyneg, `BXS` / `BYS` = basexscale / baseyscale << 10,
+`START` = spanstart, `YSLOPE`. `TDIST` = a table of 16 bytes per screen column (distscale, cosine and
+sine of that column's angle, one unused), `TCOS` = `TDIST` + 4, `TSIN` = `TDIST` + 8: the game fills it when the view
+turns, so a strip needs one memory read instead of four. Per plane: see FastDoom's `R_DrawPlanesHW`.
 
 ## Build walls (`dukewall.py`)
 Per wall, before the start: unit register 16 (V size and page; U size 0) and 18 = 0, and

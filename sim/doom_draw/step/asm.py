@@ -64,6 +64,7 @@ class Prog:
         elif op in ('ld', 'st', 'out'): D, A, b = a[0], s.R[a[1]], B(a[2])
         elif op == 'br': b = B('@' + a[0])
         return OPS[op] << 27 | {None: 0, 'G': 1, False: 2, True: 3}[w] << 25 | D << 20 | A << 15 | b
+    SLOW = {'tan': 26, 'tdist': 16}              # loads (by base) that often go to the memory
     LAT = {'#F': 1, '#G': 1, '#M': 3, '#P': 3, '#Q': 34, '#S': 1, '#O': 1}
 
     def schedule(s, ins):
@@ -73,7 +74,7 @@ class Prog:
             for i in range(j):
                 ri, wi = I[i]; rj, wj = I[j]; d = None
                 for x in wi:
-                    if x in rj: d = max(d or 0, s.LAT.get(x, 2))
+                    if x in rj: d = max(d or 0, s.SLOW.get(ins[i][1][-1] if ins[i][1][1:2] != ('tan',) else 'tan', 3) if x == '#M' else s.LAT.get(x, 2))
                     if x in wj: d = max(d or 0, 1)
                 for x in ri:
                     if x in wj: d = max(d or 0, 1 if x[0] == '#' and x not in ('#F', '#G') else 0 if x not in ('#F', '#G') else 1, 1)

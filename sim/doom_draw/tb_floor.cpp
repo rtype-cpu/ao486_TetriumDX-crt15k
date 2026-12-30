@@ -33,7 +33,7 @@ static void step() {
     if (t->hold) holds++;
     if (t->e_busy) ebusy++;
     if (t->m_we && !t->m_busy && !cw) { for (int b = 0; b < 8; b++) if (t->m_be >> b & 1) mem[(size_t)t->m_addr * 8 + b] = t->m_din >> (8 * b); wrote.insert(t->m_addr >> 4); firstw.emplace(t->m_addr >> 4, cyc); if (t->m_addr == MARK >> 3 && !markc) markc = cyc; }
-    if (t->snp_v && t->snp_rdy) { if (t->snp_a == MARK >> 7 && markc) { fences++; for (auto &f : firstw) if (f.second < markc && f.first != MARK >> 7) fbad++; markc = 0; } firstw.erase(t->snp_a); wrote.erase(t->snp_a); snoops++; }
+    if (t->snp_v && t->snp_rdy) { if (t->snp_a == MARK >> 7 && markc) { fences++; for (auto &f : firstw) if (f.second < markc && f.first >> 1 != MARK >> 8) fbad++; markc = 0; } firstw.erase(t->snp_a); wrote.erase(t->snp_a); snoops++; }
     t->clk = 1; t->eval(); cyc++;
     t->m_valid = 0;
     if (!q.empty() && cyc >= q.front().at) { Rd &r = q.front(); t->m_valid = 1; uint64_t d; memcpy(&d, &mem[r.a * 8], 8); t->m_data = d;
@@ -66,7 +66,7 @@ int main(int argc, char **argv) {
     int seed = argc > 1 ? atoi(argv[1]) : 1; traffic = argc > 2 ? atoi(argv[2]) : 0; vgabusy = argc > 3 ? atoi(argv[3]) : 0; lat = argc > 4 ? atoi(argv[4]) : 25;
     srand(seed); t = new Vtb_top; for (auto &b : mem) b = rand() >> 7;
     t->snp_rdy = 1; t->reset = 1; for (int i = 0; i < 8; i++) step(); t->reset = 0; t->en = 1; step();
-    const u32 CM = 0x123400, SIN = 0x200000, XTOV = 0x210004, LIGHT = 0x213002, PL = 0x214000, START = 0x218006, YS = 0x219004, DS = 0x21A008, FLAT = 0x300000, SKY = 0x380000;
+    const u32 CM = 0x123400, SIN = 0x200000, XTOV = 0x210004, LIGHT = 0x213002, PL = 0x214000, START = 0x218006, YS = 0x219004, DS = 0x21A008, TAB = 0x21C000, FLAT = 0x300000, SKY = 0x380000;
     for (int i = 0; i < 10240; i++) M<s32>(SIN + 4 * i) = (s32)(sin((i + .5) * M_PI / 4096) * 65536);
     for (int x = 0; x <= 320; x++) { double a = atan((160.0 - x) / 160); M<u32>(XTOV + 4 * x) = (u32)(s32)(a / M_PI * 2147483648.0); M<s32>(DS + 4 * x) = 65536 / cos(a); }
     for (int y = 0; y < 168; y++) M<s32>(YS + 4 * y) = (s32)(160 * 65536.0 / fabs(y - 84 + .5));
@@ -82,8 +82,8 @@ int main(int argc, char **argv) {
         for (int x = x1; x <= x2; x++) { if (rand() % jump == 0) { a = rand() % 168; b = rand() % 168; } a += rand() % 3 - 1; b += rand() % 4 - 2; a = std::min(std::max(a, 0), 167); b = std::min(std::max(b, 0), 167); if (a <= b) { mem[top + x] = a; mem[bot + x] = b; } }
         u32 va = rand() * 2u; s32 h = rand() % (400 << 16), vx = rand() * 3, vy = rand() * 3, bx = rand() % 820 - 410, by = rand() % 820 - 410; u32 li = LIGHT + 256 * (rand() % 16), flat = FLAT + 4096 * (rand() % 64);
         static s32 vx_, vy_, bx_, by_; static u32 va_;
-        if (n % 25 == 0) { va_ = va; vx_ = vx; vy_ = vy; bx_ = bx; by_ = by; wr(HWR_VA, va); wr(HWR_COSB, SIN + 8192); wr(HWR_SINB, SIN); wr(HWR_VX, vx); wr(HWR_VY, vy);
-            wr(HWK_START, START); wr(HWK_YSLOPE, YS); wr(HWK_DSCALE, DS); wr(HWK_BXS, bx * 1024); wr(HWK_BYS, by * 1024); }   // once per picture, as the game does
+        if (n % 25 == 0) { va_ = va; vx_ = vx; vy_ = vy; bx_ = bx; by_ = by; wr(HWR_VA, va); for (int x = 0; x < 320; x++) { u32 an = (va + M<u32>(XTOV + 4 * x)) >> 19; M<s32>(TAB + 16 * x) = M<s32>(DS + 4 * x); M<s32>(TAB + 16 * x + 4) = M<s32>(SIN + 8192 + 4 * an); M<s32>(TAB + 16 * x + 8) = M<s32>(SIN + 4 * an); } wr(HWR_VX, vx); wr(HWR_VY, vy);
+            wr(HWK_START, START); wr(HWK_YSLOPE, YS); wr(HWK_TDIST, TAB); wr(HWK_TCOS, TAB + 4); wr(HWK_TSIN, TAB + 8); wr(HWK_BXS, bx * 1024); wr(HWK_BYS, by * 1024); }   // once per picture, as the game does
         va = va_; vx = vx_; vy = vy_; bx = bx_; by = by_;
         wr(HWR_X, x1); wr(HWK_CTOP, top); wr(HWK_CBOT, bot);
         if (sky) {

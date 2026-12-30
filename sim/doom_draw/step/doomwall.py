@@ -6,7 +6,7 @@ p = Prog()
 p.r('zero', 'one', 'm1', 'x', 'x2', 'topfrac', 'botfrac', 'scale', 'cang', 'tan', 'dist', 'off', 'src1', 'src2', 'pixhigh', 'pixlow')
 p.r('cc1', 'fc1', 'yl', 'yh', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'tc', 'h', 'i', 'y1', 'cn')
 p.k('topstep', 'botstep', 'scalestep', 'cc', 'fc', 'ctop', 'cbot', 'ftop', 'fbot', 'xtov', 'sh15', 'mask1', 'hgt1', 'mid1',
-    'mask2', 'hgt2', 'mid2', 'lights', 'vh', 'stop', 'highstep', 'lowstep', 'ckeep', 'fkeep', 'msk', 'src', 'dst')
+    'mask2', 'hgt2', 'mid2', 'lights', 'vh', 'stop', 'highstep', 'lowstep', 'ckeep', 'fkeep', 'msk', 'src', 'dst', 'tdist', 'tcos', 'tsin')
 
 def clip():                                    # yl, yh and the floor / ceiling marks
     p.ld(0 << 2 | H16, 'x2', 'cc'); p.add('cc1', 'one', 'M')
@@ -22,19 +22,23 @@ def clip():                                    # yl, yh and the floor / ceiling 
 def texture():                                 # texture column, light, step per line
     p.add('g', 'x2', 'x2'); p.ld(2 << 2 | W32, 'g', 'xtov'); p.add('g', 'cang', 'M'); p.mulu('g', 'sh15')
     p.sr12('h', 'scale', 0); p.min('h', 'h', 47); p.add('h', 'h', 'h'); p.ld(4 << 2 | H16, 'h', 'lights'); p.pk('h', 'zero', 'M')
-    p.ld(3 << 2 | W32, 'tan', 'PH')              # (the slowest: last)
-    p.mul('dist', 'M'); p.sr16('tc', 'off', 'PM')
-    p.div('m1', 'scale'); p.add('scale', 'scale', 'scalestep'); p.out(30, 'h', 'Q')
-def tier(n, top, bot):
+    p.ld(3 << 2 | W32, 'tan', 'PH')              # (the slowest: used as late as possible)
+    p.div('m1', 'scale'); p.add('scale', 'scale', 'scalestep')
+def column():
+    p.mul('dist', 'M'); p.sr16('tc', 'off', 'PM'); p.out(30, 'h', 'Q')
+def source(n):
     p.__getattr__('and')('i', 'tc', 'mask%d' % n); p.mul('i', 'hgt%d' % n); p.out(1, 'src%d' % n, 'PL')
+def tier(n, top, bot):
+    source(n)
     p.pkb('i', top, bot); p.pk('i', 'x', 'i')
 def next_(l):
     p.add('x', 'x', 1); p.add('x2', 'x2', 2); p.cltg('x', 'stop'); p.br(l, when='G')
 
 # one-sided wall. Before it: unit register 3 = the texture's position
-p.label('solid'); clip(); texture(); tier(1, 'yl', 'yh')
-p.clt('yh', 'yl'); p.out(0, 'zero', 'i', when=False)
+p.label('solid'); clip(); texture()
 p.add('a', 'x2', 'cc'); p.st(4 << 2 | H16, 'a', 'vh'); p.add('b', 'x2', 'fc'); p.st(5 << 2 | H16, 'b', 'm1')
+column(); tier(1, 'yl', 'yh')
+p.clt('yh', 'yl'); p.out(0, 'zero', 'i', when=False)
 next_('solid'); p.label('e1'); p.stop()
 
 # two-sided: upper and lower part, either may be missing (pixhigh far above, pixlow far below).
@@ -45,16 +49,19 @@ def two(l, tex, bot=True):
     p.min('b', 'cn', 'ckeep'); p.add('d', 'cc1', -1); p.max('cn', 'b', 'd')
     if tex:
         p.sr12('a', 'pixhigh', 0); p.sub('pixhigh', 'pixhigh', 'highstep'); p.min('a', 'a', 'fc1')
-        tier(1, 'yl', 'a'); p.clt('a', 'yl')
-        p.out(3, 'zero', 'mid1', when=False) if bot else 0; p.out(0, 'zero', 'i', when=False); p.add('cn', 'a', 0, when=False)
+        p.pkb('d', 'yl', 'a'); p.pk('d', 'x', 'd'); p.clt('a', 'yl'); p.add('cn', 'a', 0, when=False)
     p.max('e', 'y1', 'fkeep'); p.add('f', 'fc1', 1); p.min('e', 'e', 'f')
-    if tex:
-      if bot:
+    if tex and bot:
         p.sr12('b', 'pixlow', 4095); p.sub('pixlow', 'pixlow', 'lowstep'); p.add('c', 'cn', 1); p.max('b', 'b', 'c')
-        tier(2, 'b', 'yh'); p.clt('yh', 'b')
-        p.out(3, 'zero', 'mid2', when=False); p.out(0, 'zero', 'i', when=False); p.add('e', 'b', 0, when=False)
-      p.add('g', 'x2', 'msk'); p.st(6 << 2 | H16, 'g', 'tc')
-    p.add('a', 'x2', 'cc'); p.st(4 << 2 | H16, 'a', 'cn'); p.add('b', 'x2', 'fc'); p.st(5 << 2 | H16, 'b', 'e')
+        p.pkb('g', 'b', 'yh'); p.pk('g', 'x', 'g'); p.clt('yh', 'b'); p.add('e', 'b', 0, when=False)
+    p.add('f', 'x2', 'cc'); p.st(4 << 2 | H16, 'f', 'cn'); p.add('f', 'x2', 'fc'); p.st(5 << 2 | H16, 'f', 'e')
+    if tex:
+        column(); p.add('f', 'x2', 'msk'); p.st(6 << 2 | H16, 'f', 'tc')
+        source(1); p.clt('a', 'yl')
+        p.out(3, 'zero', 'mid1', when=False) if bot else 0; p.out(0, 'zero', 'd', when=False)
+        if bot:
+            source(2); p.clt('yh', 'b')
+            p.out(3, 'zero', 'mid2', when=False); p.out(0, 'zero', 'g', when=False)
     next_(l); p.label(l + '_e'); p.stop()
 two('two', True); two('top', True, False); two('plain', False)
 
@@ -69,9 +76,9 @@ p.st(7 << 2 | H16, 'a', 'i'); p.st(7 << 2 | H16, 'x2', 'zero'); p.label('mark_e'
 
 # ---- floors and ceilings: R_DrawPlanes, one plane. Unit register 1 = the flat, x = minx, stop = maxx + 2
 # (the column after the last one is empty and closes what is open), t1 = 255, b1 = 0
-p.alias(t1='topfrac', b1='botfrac', t2='scale', b2='cang', cosb='dist', sinb='off', vx='src1', vy='src2', va='pixhigh',
+p.alias(t1='topfrac', b1='botfrac', t2='scale', b2='cang', vx='src1', vy='src2', va='pixhigh',
         xe='pixlow', y='cc1', en='fc1', yb='yl', eb='yh')
-p.alias(start='topstep', yslope='botstep', dscale='src', bxs='hgt1', bys='mask1', height='mid1')
+p.alias(start='topstep', yslope='botstep', bxs='hgt1', bys='mask1', height='mid1')
 def ranges(a1, a2, b1, b2, out):               # rows a1..a2 and b1..b2 one after the other in y..en; none: go to out
     p.add('y', a1, 0); p.add('en', a2, 0); p.clt(a2, a1)
     p.add('y', b1, 0, when=True); p.add('en', b2, 0, when=True); p.add('yb', 'zero', 999, when=True)
@@ -93,11 +100,10 @@ p.add('g', 'y', 'y'); p.ld(2 << 2 | H16, 'g', 'start'); p.add('i', 'zero', 'M') 
 p.add('g', 'g', 'g'); p.ld(3 << 2 | W32, 'g', 'yslope'); p.add('d', 'zero', 'M'); p.mul('d', 'height'); p.add('d', 'zero', 'PM')
 p.mul('d', 'bxs'); p.add('a', 'zero', 'PH'); p.mul('d', 'bys'); p.add('b', 'zero', 'PH'); p.pk('a', 'b', 'a'); p.out(6, 'zero', 'a')
 p.sr12('h', 'd', 0); p.mul('h', 512); p.add('h', 'zero', 'PM'); p.min('h', 'h', 255); p.ld(7 << 2 | H16, 'h', 'lights'); p.pk('h', 'zero', 'M'); p.out(30, 'zero', 'h')
-p.add('c', 'i', 'i'); p.add('c', 'c', 'c')
-p.ld(5 << 2 | W32, 'c', 'dscale'); p.mul('d', 'M'); p.add('d', 'zero', 'PM')         # length
-p.ld(4 << 2 | W32, 'c', 'xtov'); p.add('c', 'va', 'M'); p.mulu('c', 'sh15'); p.add('c', 'zero', 'PH')
-p.ld(6 << 2 | W32, 'cosb', 'c'); p.mul('d', 'M'); p.add('e', 'vx', 'PM')
-p.ld(6 << 2 | W32, 'sinb', 'c'); p.mul('d', 'M'); p.sub('f', 'vy', 'PM')
+p.mul('i', 16); p.add('c', 'zero', 'PL')                                            # a line of the table: distscale, cos, sin
+p.ld(5 << 2 | W32, 'c', 'tdist'); p.mul('d', 'M'); p.add('d', 'zero', 'PM')          # length
+p.ld(5 << 2 | W32, 'c', 'tcos'); p.mul('d', 'M'); p.add('e', 'vx', 'PM')
+p.ld(5 << 2 | W32, 'c', 'tsin'); p.mul('d', 'M'); p.sub('f', 'vy', 'PM')
 p.mul('e', 1024); p.add('e', 'zero', 'PM'); p.mul('f', 1024); p.add('f', 'zero', 'PM'); p.pk('e', 'f', 'e'); p.out(5, 'zero', 'e')
 p.mul('y', 512); p.add('g', 'xe', 'PL'); p.out(7, 'g', 'i')
 nextrow('span')
