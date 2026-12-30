@@ -119,15 +119,16 @@ checksum from that file on `main`, so the script itself doesn't need to change.
 Quartus 17.0 (`theypsilon/quartus-lite-c5:17.0.2` in Docker):
 `quartus_sh --flow compile ao486`.
 
-`ao486.qsf` holds the settings of the 2026-12-19 build
-(`releases/crt15k/ao486_tdx15k_20261219.rbf`, md5 `c0e8f5af7d3599f57189e104f9ca22e4`): seed 11,
+`ao486.qsf` is set up for the TetriumDX 20261220 CPU with the drawing unit: seed 4,
 which passes all timing (CPU at 75 MHz and HDMI included), and the HDMI pixel
-clock PLL counter pinned to X0_Y5, which custom `video_mode` clocks need. The
-chip is about 94% full and only about 1 seed in 12 passes, so expect to sweep
-seeds again after any change to the design. The seed 6 mentioned in `README.md`
-is for the original TetriumDX release, without the 15 kHz output. These seed results
-are for TetriumDX 20261211; they don't carry over to the 20261220 CPU, which this
-tree now uses.
+clock PLL counter pinned to X0_Y5, which custom `video_mode` clocks need. The chip
+is about 89% full. Most seeds pass the CPU clock and many miss only HDMI, so expect
+to sweep a few seeds after a change to the design.
+
+The released 2026-12-19 build (`releases/crt15k/ao486_tdx15k_20261219.rbf`, md5
+`c0e8f5af7d3599f57189e104f9ca22e4`) is TetriumDX 20261211 without the drawing unit,
+seed 11. The seed 6 in `README.md` is for the original TetriumDX release, without
+the 15 kHz output.
 
 ## Simulation
 
