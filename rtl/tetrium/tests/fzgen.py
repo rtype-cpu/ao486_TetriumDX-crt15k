@@ -57,6 +57,9 @@ p('''    mov $0x10, %eax
     add $4, %edi; dec %ecx; jnz 2b
     mov $0x70000, %esi; mov $0x58c0, %ecx; rep movsl
     sti''')
+if R.random() < .5:            # write breakpoints on addresses 0 to 15, as DOS/4G sets them
+    p('''    xor %eax, %eax; mov %eax, %db6; mov %eax, %db0; add $4, %al; mov %eax, %db1; add $4, %al; mov %eax, %db2
+    add $4, %al; mov %eax, %db3; mov $0xdddd03ff, %eax; mov %eax, %db7''')
 for blk in range(R.randrange(50, 70)):
     kind = R.randrange(4)
     col = kind < 2

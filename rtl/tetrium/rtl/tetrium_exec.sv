@@ -440,7 +440,6 @@ module tetrium_exec #(
   logic [31:0] spv, siv, divv, cxv;
   logic        fzq;             // second uop of a fused pixel (siw: EBX, diw: EDX)
   logic [5:0]  fzf;
-  always_ff @(posedge clk) e_fzok <= !tf && (dr7[7:0] == 8'h0);
   logic [31:0] mdat;
   logic        ld32, ld8;
   logic [1:0]  sz;             // operand size of the uop in E: 0 byte, 1 word, 2 dword
@@ -812,6 +811,10 @@ module tetrium_exec #(
       db_en[i] = |dr7[2*i +: 2];
       ib_en[i] = db_en[i] && (dr7[16 + 4*i +: 2] == 2'b00);
     end
+  // fused pixels: not while single stepping or with an instruction breakpoint enabled.  (Data breakpoints
+  //  do not matter: DOS/4G keeps four on the first 16 bytes of memory all the time under EMM386.  One
+  //  that a pixel hits is reported after the pixel.)
+  always_ff @(posedge clk) e_fzok <= !tf && !(|ib_en);
   // (M empty: the architectural EIP, for the breakpoint check of a fetch that faults, see ffbm)
   wire  [31:0] m_ilin = (m_valid ? m_ip_start : ip_arch) + cs_base;
   wire        n_rd   = m_uw[UW_MRD_L] && !m_noacc;

@@ -526,7 +526,7 @@ module tetrium_fetch #(
   logic        tk;
   always_comb begin
     if (redir_v)                       hview = rr_gh[GHW-2:0];    // predecessor = redirecting block
-    else if (tk || (!dv && lsh))       hview = ghist[GHW-1:1];    // predecessor already shifted in
+    else if (tk || ((!dv || q_full) && lsh))       hview = ghist[GHW-1:1];    // predecessor already shifted in
     else                               hview = ghist[GHW-2:0];
   end
   assign ih_rd = fold(hview[GH-1:0]);
@@ -731,10 +731,12 @@ module tetrium_fetch #(
   wire [31:0] bip_rt = (redir_v ? redir_ip : tk_off) - {29'd0, redir_v ? redir_lin[2:0] : tk_lin[2:0]};
 
   // The BRAM always reads the next sequential block when the current data is
-  // valid; if that block is not consumed (miss / queue full) dv drops and the
-  // current address is re-read.  After a predicted-taken push the target is
-  // read in the bubble cycle.  The read address comes only from registers.
-  assign rd_addr = redir_v ? redir_lin : tk ? tk_lin : dv ? seq_lin : f_lin;
+  // valid; if that block is not consumed (miss) dv drops and the current address
+  // is re-read.  With the queue full the current block is read again and stays
+  // valid, so it goes as soon as there is room.  After a predicted-taken push the target is
+  // read in the bubble cycle.  The read address comes only from registers
+  // (q_full: one LUT behind decode's).
+  assign rd_addr = redir_v ? redir_lin : tk ? tk_lin : (dv && !q_full) ? seq_lin : f_lin;
   always_comb begin
     if (redir_v)     f_lin_next = redir_lin;
     else if (tk)     f_lin_next = tk_lin;
@@ -1061,7 +1063,7 @@ module tetrium_fetch #(
     end else begin
       if (inv_all) ia_pend <= 1'b1;
       f_lin <= f_lin_next;
-      dv    <= redir_v || tk || (dv && q_push) || !dv;
+      dv    <= redir_v || tk || (dv && (q_push || q_full)) || !dv;
       tk    <= !redir_v && !stop && q_push && pred_taken;
       tk_fcs <= far_sel;
       tk_ip  <= tc_use ? tcr[31:0] : tgt_ip;
