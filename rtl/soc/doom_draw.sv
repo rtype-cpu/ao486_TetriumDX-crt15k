@@ -15,6 +15,11 @@
 //   7 draw a span: x1 [8:0], line [16:9], x2 [25:17]
 //   8 view origin in a VGA plane [15:0]          9 view's middle line
 //  10 load 32 colour maps from this address     11 drop the cached textures
+// Build engine (Duke Nukem 3D), chained 320 x 200 pages:
+//  16 texture size and page: log2 of the width [3:0] and height [7:4] (up to 8), VGA page [9:8]
+//   5, 6 V position and step, 17, 18 U position and step (0.32 of the texture each)
+//  19 draw a run: first pixel's offset in the page [15:0], pixels - 1 [24:16], colour map [29:25],
+//     downwards [30], colour 255 is transparent [31]. Textures are stored by columns (U:V).
 //
 // Clocks: clk is the CPU / DDR3 clock, the VGA memory runs on clk / 2; sys_ce is high in the
 // clk cycles that end with a VGA clock edge. A column takes one VGA clock per pixel, a span
@@ -59,17 +64,17 @@ module doom_draw (
     s_hi <= (cpu_be[3:0] == 4'd0);
     s_d  <= cpu_data;
   end
-  wire         q_push = s_v && (s_a[28:3] == WIN[28:3]);
+  wire         q_push = s_v && (s_a[28:4] == WIN[28:4]);
 
-  (* ramstyle = "M10K, no_rw_check" *) logic [35:0] q_mem [0:255];
+  (* ramstyle = "M10K, no_rw_check" *) logic [36:0] q_mem [0:255];
   logic [7:0]  q_wp, q_rp;
-  logic [35:0] q_out;
+  logic [36:0] q_out;
   logic        q_v;
   wire         q_pop;
   wire  [7:0]  q_rn = q_rp + 8'(q_pop);
   wire  [7:0]  q_n  = q_wp - q_rp;
   always_ff @(posedge clk) begin
-    if (q_push) q_mem[q_wp] <= {s_a[2:0], s_hi, s_hi ? s_d[63:32] : s_d[31:0]};
+    if (q_push) q_mem[q_wp] <= {s_a[3:0], s_hi, s_hi ? s_d[63:32] : s_d[31:0]};
     q_out <= q_mem[q_rn];
     if (reset) begin
       q_wp <= '0; q_rp <= '0; q_v <= 1'b0; hold <= 1'b0;
@@ -80,7 +85,7 @@ module doom_draw (
       hold <= (q_n >= 8'd240);
     end
   end
-  wire  [3:0]  c_r = q_out[35:32];
+  wire  [4:0]  c_r = q_out[36:32];
   wire  [31:0] c_d = q_out[31:0];
 
   // ------------------------------------------------------------------ registers, front end
@@ -91,10 +96,16 @@ module doom_draw (
   logic [31:0] r_frac, r_step;
   logic [15:0] r_base;
   logic [8:0]  r_centery;
+  logic [31:0] r_u, r_du;
+  logic [3:0]  r_xb, r_yb;
+  logic [1:0]  r_page;
 
   typedef enum logic [2:0] {F_IDLE, F_SET1, F_SET2, F_RUN, F_CMAP, F_CMAPW} f_t;
   f_t          fs;
-  logic        w_col;
+  logic        w_col, w_dk, w_mask;
+  logic [31:0] w_u, w_du;
+  logic [3:0]  w_xs, w_ys;            // 8 - log2 of the size
+  logic [1:0]  w_page;
   logic [27:0] w_src;
   logic [4:0]  w_cmap;
   logic [31:0] w_frac, w_step;        // columns: [22:0]
@@ -107,14 +118,15 @@ module doom_draw (
   logic [6:0]  w_xb;
 
   wire         adv;                   // the pipeline takes the front end's pixel
-  wire         p_empty;
-  wire         is_go   = (c_r == 4'd0) || (c_r == 4'd7);
-  wire         is_sync = (c_r == 4'd10) || (c_r == 4'd11);
-  assign       q_pop = q_v && ((fs == F_IDLE) ? (!is_sync || p_empty)
+  wire         p_empty, p0_free;
+  wire         is_go   = (c_r == 5'd0) || (c_r == 5'd7) || (c_r == 5'd19);
+  wire         is_sync = (c_r == 5'd10) || (c_r == 5'd11);
+  assign       q_pop = q_v && ((fs == F_IDLE) ? ((!is_sync || p_empty) && (!is_go || p0_free))
                                               : (fs == F_RUN && !is_go && !is_sync));
-  wire         go_col  = q_pop && (c_r == 4'd0) && (c_d[23:16] <= c_d[31:24]);
-  wire         go_span = q_pop && (c_r == 4'd7) && (c_d[8:0] <= c_d[25:17]);
-  wire         inval   = q_pop && (c_r == 4'd11);
+  wire         go_col  = q_pop && (c_r == 5'd0) && (c_d[23:16] <= c_d[31:24]);
+  wire         go_span = q_pop && (c_r == 5'd7) && (c_d[8:0] <= c_d[25:17]);
+  wire         go_dk   = q_pop && (c_r == 5'd19);
+  wire         inval   = q_pop && (c_r == 5'd11);
   wire         f_last  = (w_n == 9'd0);
   logic [5:0]  cm_n;                  // colour map load: line number
   wire         fl_done;
@@ -122,21 +134,43 @@ module doom_draw (
   always_ff @(posedge clk) begin
     if (q_pop)
       case (c_r)
-        4'd1:  r_src     <= c_d[27:0];
-        4'd2:  r_iscale  <= c_d[22:0];
-        4'd3:  r_texmid  <= c_d[22:0];
-        4'd4:  r_cmap    <= c_d[12:8] - r_cmbase[4:0];
-        4'd5:  r_frac    <= c_d;
-        4'd6:  r_step    <= c_d;
-        4'd8:  r_base    <= c_d[15:0];
-        4'd9:  r_centery <= c_d[8:0];
-        4'd10: r_cmbase  <= c_d[31:8];
+        5'd1:  r_src     <= c_d[27:0];
+        5'd2:  r_iscale  <= c_d[22:0];
+        5'd3:  r_texmid  <= c_d[22:0];
+        5'd4:  r_cmap    <= c_d[12:8] - r_cmbase[4:0];
+        5'd5:  r_frac    <= c_d;
+        5'd6:  r_step    <= c_d;
+        5'd8:  r_base    <= c_d[15:0];
+        5'd9:  r_centery <= c_d[8:0];
+        5'd16: {r_page, r_yb, r_xb} <= c_d[9:0];
+        5'd17: r_u       <= c_d;
+        5'd18: r_du      <= c_d;
+        5'd10: r_cmbase  <= c_d[31:8];
         default: ;
       endcase
 
     case (fs)
       F_IDLE:
-        if (go_col || go_span) begin
+        if (go_dk) begin
+          fs     <= F_RUN;
+          w_col  <= c_d[30];
+          w_dk   <= 1'b1;
+          w_mask <= c_d[31];
+          w_src  <= r_src;
+          w_cmap <= c_d[29:25];
+          w_frac <= r_frac;
+          w_step <= r_step;
+          w_u    <= r_u;
+          w_du   <= r_du;
+          w_xs   <= 4'd8 - r_xb;
+          w_ys   <= 4'd8 - r_yb;
+          w_page <= r_page;
+          w_lane <= c_d[1:0];
+          w_dst  <= {2'b00, c_d[15:2]};
+          w_n    <= c_d[24:16];
+        end else if (go_col || go_span) begin
+          w_dk   <= 1'b0;
+          w_mask <= 1'b0;
           fs     <= F_SET1;
           w_col  <= go_col;
           w_src  <= r_src;
@@ -148,7 +182,7 @@ module doom_draw (
           w_y    <= go_col ? c_d[23:16] : c_d[16:9];
           w_n    <= go_col ? {1'b0, c_d[31:24]} - {1'b0, c_d[23:16]} : c_d[25:17] - c_d[8:0];
           w_dy   <= $signed({2'b00, c_d[23:16]}) - $signed({1'b0, r_centery});
-        end else if (q_pop && c_r == 4'd10) begin
+        end else if (q_pop && c_r == 5'd10) begin
           fs   <= F_CMAP;
           cm_n <= '0;
         end
@@ -165,6 +199,7 @@ module doom_draw (
       F_RUN:
         if (adv) begin
           w_frac <= w_frac + w_step;
+          w_u    <= w_u + w_du;
           w_n    <= w_n - 9'd1;
           if (w_col) w_dst <= w_dst + 16'd80;
           else begin
@@ -185,21 +220,27 @@ module doom_draw (
   end
 
   // texel offset: a column's 7 bits, a flat's {y, x}
-  wire  [11:0] f_idx = w_col ? {5'd0, w_frac[22:16]} : {w_frac[15:10], w_frac[31:26]};
+  // (Build: U and V cut to the texture's size, V in the low bits)
+  wire  [7:0]  f_v   = w_frac[31:24] >> w_ys;
+  wire  [7:0]  f_u   = w_u[31:24] >> w_xs;
+  wire  [15:0] f_idx = w_dk  ? (({f_u, 8'd0} >> w_ys) | {8'd0, f_v}) :
+                       w_col ? {9'd0, w_frac[22:16]} : {4'd0, w_frac[15:10], w_frac[31:26]};
 
   // ------------------------------------------------------------------ pipeline
-  // P1 texture address: tag check, a miss holds P1 until the line is in; P2 texture data;
+  // P0 offset in the texture; P1 texture address: tag check, a miss holds P1 until the line is in; P2 texture data;
   // P3 colour map data; then the four planes' bytes are put together for one write
   typedef struct packed {
     logic [4:0]  cmap;
     logic [15:0] dst;
     logic [1:0]  lane;
     logic        emit;
+    logic        mask;
   } px_t;
-  logic        p1_v, p2_v, p3_v;
+  logic        p0_v, p1_v, p2_v, p3_v, p3_skip;
+  logic [15:0] p0_i;
   logic [27:0] p1_a;
   logic [2:0]  p2_b, p3_b;
-  px_t         p1, p2, p3;
+  px_t         p0, p1, p2, p3;
   logic [63:0] tx_q, cm_q;
 
   // texture cache: 4 KB, 32 lines of 128 bytes, direct mapped (a flat fits exactly)
@@ -209,18 +250,27 @@ module doom_draw (
   wire         hit  = t_v[p1_a[11:7]] && (t_q == p1_a[27:12]);
   wire         ce;                    // P2, P3 and the output step
   wire         p1_go = p1_v && hit && ce;
-  assign       adv   = (fs == F_RUN) && (!p1_v || p1_go);
-  assign       p_empty = !(p1_v || p2_v || p3_v);
+  wire         p0_go = p0_v && (!p1_v || p1_go);
+  assign       p0_free = !p0_v || p0_go;
+  assign       adv   = (fs == F_RUN) && p0_free;
+  assign       p_empty = !(p0_v || p1_v || p2_v || p3_v);
 
   always_ff @(posedge clk) begin
     if (adv) begin
-      p1_a    <= w_src + {16'd0, f_idx};
-      p1.cmap <= w_cmap;
-      p1.dst  <= w_dst;
-      p1.lane <= w_lane;
-      p1.emit <= w_col || f_last || (w_lane == 2'd3);
+      p0_i    <= f_idx;
+      p0.cmap <= w_cmap;
+      p0.dst  <= w_dk ? {w_dst[13:0], w_page} : w_dst;
+      p0.lane <= w_lane;
+      p0.emit <= w_col || f_last || (w_lane == 2'd3);
+      p0.mask <= w_mask;
     end
-    if (adv)        p1_v <= 1'b1;
+    if (adv)        p0_v <= 1'b1;
+    else if (p0_go) p0_v <= 1'b0;
+    if (p0_go) begin                  // (w_src changes only once P0 is free)
+      p1_a <= w_src + {12'd0, p0_i};
+      p1   <= p0;
+    end
+    if (p0_go)      p1_v <= 1'b1;
     else if (p1_go) p1_v <= 1'b0;
     if (ce) begin
       p2_v <= p1_v && hit;
@@ -229,8 +279,9 @@ module doom_draw (
       p3_v <= p2_v;
       p3   <= p2;
       p3_b <= tx_q[{p2_b, 3'b000} +: 3];
+      p3_skip <= p2.mask && (tx_q[{p2_b, 3'b000} +: 8] == 8'hFF);
     end
-    if (reset) begin p1_v <= 1'b0; p2_v <= 1'b0; p3_v <= 1'b0; end
+    if (reset) begin p0_v <= 1'b0; p1_v <= 1'b0; p2_v <= 1'b0; p3_v <= 1'b0; end
   end
 
   // ------------------------------------------------------------------ line fetch (textures, colour maps)
@@ -282,20 +333,21 @@ module doom_draw (
   logic [31:0] a_d;
   logic [3:0]  a_m;
   wire  [7:0]  pix  = cm_q[{p3_b, 3'b000} +: 8];
+  wire  [3:0]  o_m  = a_m | (p3_skip ? 4'd0 : (4'd1 << p3.lane));
   wire         o_ok = !vga_we || (sys_ce && vga_ready);
   assign       ce   = !(p3_v && p3.emit) || o_ok;
   always_ff @(posedge clk) begin
     if (sys_ce && vga_ready) vga_we <= 1'b0;
     if (ce && p3_v) begin
       a_d[{p3.lane, 3'b000} +: 8] <= pix;
-      a_m[p3.lane] <= 1'b1;
+      if (!p3_skip) a_m[p3.lane] <= 1'b1;
       if (p3.emit) begin
         a_m      <= 4'd0;
-        vga_we   <= 1'b1;
+        vga_we   <= |o_m;
         vga_addr <= p3.dst;
         vga_data <= a_d;
         vga_data[{p3.lane, 3'b000} +: 8] <= pix;
-        vga_mask <= a_m | (4'd1 << p3.lane);
+        vga_mask <= o_m;
       end
     end
     if (reset) begin vga_we <= 1'b0; a_m <= 4'd0; end

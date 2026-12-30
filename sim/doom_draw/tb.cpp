@@ -50,19 +50,32 @@ static void idle() { for (int i = 0; i < 3; i++) step(); long n = 0; while (t->b
 int main(int argc, char **argv) {
     int seed = argc > 1 ? atoi(argv[1]) : 1; traffic = argc > 2 ? atoi(argv[2]) : 0; vgabusy = argc > 3 ? atoi(argv[3]) : 0; lat = argc > 4 ? atoi(argv[4]) : 25;
     srand(seed); t = new Vtb_top;
-    for (auto &b : mem) b = rand() >> 7;
+    for (auto &b : mem) b = rand() % 5 ? rand() >> 7 : 255;
     t->reset = 1; for (int i = 0; i < 8; i++) step(); t->reset = 0;
     const u32 CM = 0x123400;
     wr(3, 1); idle();                          // off: ignored
     t->en = 1; step();
-    wr(10, CM); long px = 0, cols = 0, spans = 0; uint64_t c0 = 0;
+    wr(10, CM); long px = 0, cols = 0, spans = 0, builds = 0; uint64_t c0 = 0;
     int cy = 84; u32 base = 0x4000; wr(8, base); wr(9, cy); idle(); c0 = cyc;
     for (int k = 0; k < 4000; k++) {
         u32 cm = CM + 256 * (rand() & 31), src = rand() & 0x1FFFFFF & ~(rand() & 1 ? 0xFFF : 0);
         if (src > (1 << 25) - 8192) src -= 8192;
         if (k % 500 == 499) { idle(); int tr = traffic; traffic = 0; for (int i = 0; i < 200; i++) step(); traffic = tr; for (int i = 0; i < 100000; i++) mem[(1 << 20) * 2 + (rand() & 0xFFFFF)] = rand(); wr(11, 0); }
         if (k % 700 == 699) { base = (rand() % 3) * 0x4000 + rand() % 200; cy = rand() % 100; wr(8, base); wr(9, cy); }
-        if (rand() & 1) {
+        if (rand() % 3 == 0) {                 // Build engine runs (Duke Nukem 3D)
+            int xb = rand() % 9, yb = rand() % 9, page = rand() & 3, mask = rand() & 1, down = rand() & 1, sh = (cm - CM) >> 8;
+            int x = rand() % 320, y = rand() % 200, n = down ? 1 + rand() % (200 - y) : 1 + rand() % (320 - x);
+            u32 u = rand() * 7u, v = rand() * 5u, du = rand() * 3u >> (rand() % 12), dv = rand() * 3u >> (rand() % 12), L = y * 320 + x;
+            if (rand() & 1) du = -du; if (rand() & 1) dv = -dv; if (rand() & 1) { du = 0; xb = 0; }
+            if (src > (1 << 25) - 65536) src -= 65536;
+            wr(16, xb | yb << 4 | page << 8); wr(1, src); wr(5, v); wr(6, dv); wr(17, u); wr(18, du);
+            wr(19, L | (n - 1) << 16 | sh << 25 | (u32)down << 30 | (u32)mask << 31);
+            for (; n; n--, u += du, v += dv, L += down ? 320 : 1, px++) {
+                uint8_t t8 = mem[src + ((xb ? u >> (32 - xb) : 0) << yb | (yb ? v >> (32 - yb) : 0))];
+                if (!mask || t8 != 255) ref[L & 3][(L & 0xFFFC) | page] = mem[cm + t8];
+            }
+            builds++;
+        } else if (rand() & 1) {
             int x = rand() % 320, yl = rand() % 200, yh = rand() % 220 - 10; if (yh < 0) yh = 0; if (yh > 199) yh = 199;
             u32 st = rand() % 0x40000, tm = rand() * 5u;
             wr(1, src); wr(2, st); wr(3, tm); wr(4, cm); wr(0, x | yl << 16 | yh << 24);
@@ -79,7 +92,7 @@ int main(int argc, char **argv) {
     }
     idle();
     long d = 0; for (int p = 0; p < 4; p++) for (int a = 0; a < 65536; a++) d += vga[p][a] != ref[p][a];
-    printf("seed %d traffic %d vgabusy %d lat %d: %ld columns %ld spans %ld px, %.2f clk/px, hold %ld, CPU beats %ld bad %ld, wrong pixels %ld%s\n",
-           seed, traffic, vgabusy, lat, cols, spans, px, double(cyc - c0) / px, holds, cbeats, bad, d, d || bad ? "  FAIL" : "  ok");
+    printf("seed %d traffic %d vgabusy %d lat %d: %ld columns %ld spans %ld Build runs %ld px, %.2f clk/px, hold %ld, CPU beats %ld bad %ld, wrong pixels %ld%s\n",
+           seed, traffic, vgabusy, lat, cols, spans, builds, px, double(cyc - c0) / px, holds, cbeats, bad, d, d || bad ? "  FAIL" : "  ok");
     return d || bad;
 }
