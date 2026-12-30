@@ -1,0 +1,201 @@
+--- a/d_init.c
++++ b/d_init.c
+@@ -21,6 +21,7 @@
+ 
+ #include "quakedef.h"
+ #include "d_local.h"
++#include "hwdraw.h"
+ 
+ #define NUM_MIPS	4
+ 
+@@ -155,6 +156,10 @@
+ #endif
+ 
+ 	d_aflatcolor = 0;
++
++	hw_use = !r_dowarp && (hw_on || hw_soft);
++	if (hw_use)
++		HW_BeginFrame ();
+ }
+ 
+ 
+--- a/d_edge.c
++++ b/d_edge.c
+@@ -21,6 +21,7 @@
+ 
+ #include "quakedef.h"
+ #include "d_local.h"
++#include "hwdraw.h"
+ 
+ static int	miplevel;
+ 
+@@ -304,9 +305,17 @@
+ 
+ 				D_CalcGradients (pface);
+ 
+-				(*d_drawspans) (s->spans);
++				if (hw_use)
++				{
++					pcurrentcache->height = hw_frame;	// in use by the drawing unit
++					HW_Spans (s->spans);
++				}
++				if (!hw_use || hw_soft)
++				{
++					(*d_drawspans) (s->spans);
+ 
+-				D_DrawZSpans (s->spans);
++					D_DrawZSpans (s->spans);
++				}
+ 
+ 				if (s->insubmodel)
+ 				{
+--- a/d_surf.c
++++ b/d_surf.c
+@@ -21,6 +21,7 @@
+ 
+ #include "quakedef.h"
+ #include "d_local.h"
++#include "hwdraw.h"
+ #include "r_local.h"
+ 
+ float           surfscale;
+@@ -157,6 +158,7 @@
+ 		
+ // colect and free surfcache_t blocks until the rover block is large enough
+ 	new = sc_rover;
++	HW_USED (new);
+ 	if (sc_rover->owner)
+ 		*sc_rover->owner = NULL;
+ 	
+@@ -166,6 +168,7 @@
+ 		sc_rover = sc_rover->next;
+ 		if (!sc_rover)
+ 			Sys_Error ("D_SCAlloc: hit the end of memory");
++		HW_USED (sc_rover);
+ 		if (sc_rover->owner)
+ 			*sc_rover->owner = NULL;
+ 			
+@@ -180,6 +183,7 @@
+ 		sc_rover->size = new->size - size;
+ 		sc_rover->next = new->next;
+ 		sc_rover->width = 0;
++		sc_rover->height = 0;
+ 		sc_rover->owner = NULL;
+ 		new->next = sc_rover;
+ 		new->size = size;
+@@ -190,7 +194,7 @@
+ 	new->width = width;
+ // DEBUG
+ 	if (width > 0)
+-		new->height = (size - sizeof(*new) + sizeof(new->data)) / width;
++		new->height = 0;
+ 
+ 	new->owner = NULL;              // should be set properly after return
+ 
+@@ -290,6 +294,8 @@
+ //
+ // determine shape of surface
+ //
++	if (cache)
++		HW_USED (cache);
+ 	surfscale = 1.0 / (1<<miplevel);
+ 	r_drawsurf.surfmip = miplevel;
+ 	r_drawsurf.surfwidth = surface->extents[0] >> miplevel;
+--- a/r_alias.c
++++ b/r_alias.c
+@@ -21,7 +21,8 @@
+ 
+ #include "quakedef.h"
+ #include "r_local.h"
+-#include "d_local.h"	// FIXME: shouldn't be needed (is needed for patch
++#include "d_local.h"
++#include "hwdraw.h"	// FIXME: shouldn't be needed (is needed for patch
+ 						// right now, but that should move)
+ 
+ #define LIGHT_MIN	5		// lowest light value we'll allow, to avoid the
+@@ -319,7 +320,8 @@
+ 		{	// totally unclipped
+ 			r_affinetridesc.pfinalverts = pfinalverts;
+ 			r_affinetridesc.ptriangles = ptri;
+-			D_PolysetDraw ();
++			HW_SYNC ();
++		D_PolysetDraw ();
+ 		}
+ 		else		
+ 		{	// partially clipped
+@@ -543,14 +545,18 @@
+ 	R_AliasTransformAndProjectFinalVerts (fv, pstverts);
+ 
+ 	if (r_affinetridesc.drawtype)
++	{
++		HW_SYNC ();
+ 		D_PolysetDrawFinalVerts (fv, r_anumverts);
++	}
+ 
+ 	r_affinetridesc.pfinalverts = pfinalverts;
+ 	r_affinetridesc.ptriangles = (mtriangle_t *)
+ 			((byte *)paliashdr + paliashdr->triangles);
+ 	r_affinetridesc.numtriangles = pmdl->numtris;
+ 
+-	D_PolysetDraw ();
++	HW_SYNC ();
++		D_PolysetDraw ();
+ }
+ 
+ /*
+--- a/r_aclip.c
++++ b/r_aclip.c
+@@ -22,6 +22,7 @@
+ #include "quakedef.h"
+ #include "r_local.h"
+ #include "d_local.h"
++#include "hwdraw.h"
+ 
+ static finalvert_t		fv[2][8];
+ static auxvert_t		av[8];
+@@ -344,6 +345,7 @@
+ 	{
+ 		mtri.vertindex[1] = i;
+ 		mtri.vertindex[2] = i+1;
++		HW_SYNC ();
+ 		D_PolysetDraw ();
+ 	}
+ }
+--- a/r_sprite.c
++++ b/r_sprite.c
+@@ -21,6 +21,8 @@
+ 
+ #include "quakedef.h"
+ #include "r_local.h"
++#include "d_local.h"
++#include "hwdraw.h"
+ 
+ static int				clip_current;
+ static vec5_t			clip_verts[2][MAXWORKINGVERTS];
+@@ -224,6 +226,7 @@
+ // draw it
+ 	r_spritedesc.nump = nump;
+ 	r_spritedesc.pverts = outverts;
++	HW_SYNC ();
+ 	D_DrawSprite ();
+ }
+ 
+--- a/r_main.c
++++ b/r_main.c
+@@ -21,6 +21,8 @@
+ 
+ #include "quakedef.h"
+ #include "r_local.h"
++#include "d_local.h"
++#include "hwdraw.h"
+ 
+ //define	PASSAGES
+ 
+@@ -1014,6 +1016,7 @@
+ 		dp_time1 = Sys_FloatTime ();
+ 	}
+ 
++	HW_SYNC ();
+ 	R_DrawParticles ();
+ 
+ 	if (r_dspeeds.value)

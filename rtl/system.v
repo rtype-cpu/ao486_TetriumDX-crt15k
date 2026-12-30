@@ -314,10 +314,26 @@ wire [24:0] dd_rd_addr;
 wire        ram_rd, ram_we, ram_busy, ram_ready;
 wire [24:0] ram_addr;
 wire  [7:0] ram_burstcnt;
+wire [63:0] ram_din;
+wire  [7:0] ram_be;
+wire        core_rd, core_we, core_busy, core_ready;
+wire [24:0] core_addr;
+wire  [7:0] core_burstcnt;
+reg         qd_cs, qd_en, qd_busy_s;
+wire        qd_busy, qd_req, qd_we, qd_more, qd_ack, qd_valid;
+wire [24:0] qd_addr;
+wire  [7:0] qd_burst, qd_be;
+wire [63:0] qd_din;
+wire        qd_snp_v, qd_snp_rdy;
+wire [27:7] qd_snp_a;
 
 always @(posedge clk_sys) begin
 	dd_cs     <= (iobus_address == 16'hD0D0);
 	dd_busy_s <= dd_busy;
+	qd_cs     <= (iobus_address == 16'hD0D4);
+	qd_busy_s <= qd_busy;
+	if (reset) qd_en <= 1'b0;
+	else if (iobus_write && qd_cs) qd_en <= iobus_writedata[0];
 	if (reset) dd_en <= 1'b0;
 	else if (iobus_write && dd_cs) dd_en <= iobus_writedata[0];
 end
@@ -360,10 +376,68 @@ doom_ddr_arb doom_ddr_arb
 	.u_addr            (dd_rd_addr),
 	.u_ack             (dd_rd_ack),
 	.u_valid           (dd_rd_valid),
+	.m_rd              (core_rd),
+	.m_we              (core_we),
+	.m_addr            (core_addr),
+	.m_burst           (core_burstcnt),
+	.m_busy            (core_busy),
+	.m_valid           (core_ready)
+);
+
+//------------------------------------------------------------------------------ Quake drawing unit
+// (quake_draw.sv: off until a patched Quake switches it on at I/O port D0D4h)
+quake_draw quake_draw
+(
+	.clk               (clk_cpu),
+	.reset             (reset),
+	.en                (qd_en),
+	.cpu_we            (mem_write & mem_idle & ~mem_waitrequest),
+	.cpu_addr          (mem_address),
+	.cpu_be            (mem_byteenable),
+	.cpu_data          (mem_writedata),
+	.busy              (qd_busy),
+	.u_req             (qd_req),
+	.u_we              (qd_we),
+	.u_addr            (qd_addr),
+	.u_burst           (qd_burst),
+	.u_din             (qd_din),
+	.u_be              (qd_be),
+	.u_more            (qd_more),
+	.u_ack             (qd_ack),
+	.u_valid           (qd_valid),
+	.u_data            (DDRAM_DOUT),
+	.snp_v             (qd_snp_v),
+	.snp_a             (qd_snp_a),
+	.snp_rdy           (qd_snp_rdy)
+);
+
+quake_ddr_arb quake_ddr_arb
+(
+	.clk               (clk_cpu),
+	.reset             (reset),
+	.c_rd              (core_rd),
+	.c_we              (core_we),
+	.c_addr            (core_addr),
+	.c_burst           (core_burstcnt),
+	.c_din             (ram_din),
+	.c_be              (ram_be),
+	.c_busy            (core_busy),
+	.c_valid           (core_ready),
+	.u_req             (qd_req),
+	.u_we              (qd_we),
+	.u_addr            (qd_addr),
+	.u_burst           (qd_burst),
+	.u_din             (qd_din),
+	.u_be              (qd_be),
+	.u_more            (qd_more),
+	.u_ack             (qd_ack),
+	.u_valid           (qd_valid),
 	.m_rd              (DDRAM_RD),
 	.m_we              (DDRAM_WE),
 	.m_addr            (DDRAM_ADDR),
 	.m_burst           (DDRAM_BURSTCNT),
+	.m_din             (DDRAM_DIN),
+	.m_be              (DDRAM_BE),
 	.m_busy            (DDRAM_BUSY),
 	.m_valid           (DDRAM_DOUT_READY)
 );
@@ -389,10 +463,10 @@ ram_direct cache
 	.CPU_WE            (mem_write),
 
 	.DDRAM_ADDR        (ram_addr),
-	.DDRAM_DIN         (DDRAM_DIN),
+	.DDRAM_DIN         (ram_din),
 	.DDRAM_DOUT        (DDRAM_DOUT),
 	.DDRAM_DOUT_READY  (ram_ready),
-	.DDRAM_BE          (DDRAM_BE),
+	.DDRAM_BE          (ram_be),
 	.DDRAM_BURSTCNT    (ram_burstcnt),
 	.DDRAM_BUSY        (ram_busy),
 	.DDRAM_RD          (ram_rd),
@@ -417,6 +491,9 @@ tetrium_ao486 ao486
 	.clk               (clk_sys),
 	.clk_cpu           (clk_cpu),
 	.sys_ph            (sys_ph),
+	.dd_snp_v          (qd_snp_v),
+	.dd_snp_a          (qd_snp_a),
+	.dd_snp_rdy        (qd_snp_rdy),
 	.rst_n             (~reset),
 	.clk_div           (cpu_clk_div),
 
@@ -521,6 +598,7 @@ wire [7:0] iobus_readdata8 =
 	( vga_b_cs|vga_c_cs|vga_d_cs             ) ? vga_io_readdata   :
 	( joy_cs                                 ) ? joystick_readdata :
 	( dd_cs                                  ) ? { 7'h2D, dd_busy_s } :
+	( qd_cs                                  ) ? { 7'h28, qd_busy_s } :
 	                                             8'hFF;
 
 iobus iobus
