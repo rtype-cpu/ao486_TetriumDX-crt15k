@@ -86,6 +86,9 @@ EA3    EA + 8 (x87 80-bit operands: their last word); never among the first two 
        (registered from EA2's displacement)
 TAH    offset = T0 + aoff, segment as for EA, aoff halved with a 16-bit operand size (x87: the
        environment fields of FLDENV / FNSTENV / FRSTOR / FNSAVE, aoff from the 32-bit layout)
+FZ     fused texture pixel, second uop: DS:{EAX[31:8], T0[7:0]}; with it the secondary address
+       (sec STDI) is DS:EDI + imm32, and A steps the pixel's registers: EBX with EDX (c_op 10:
+       column) or ECX (c_op 12: span)
 ''')
 SEC = Enum('sec', '''
 NONE   no secondary (store) address
@@ -233,6 +236,7 @@ FPP     x87: R = pointer item rfix[1:0] of FNSTENV / FNSAVE (0 FIP, 1 FCS / opco
 FPL     x87: pointer item rfix[1:0] (as FPP) from MEM (FLDENV / FRSTOR)
 RFT     no operation, then refetch at the next IP (the x87 freeze: inject entry FWZ, whose next IP is
         the waiting instruction's own first byte)
+FZ      fused texture pixel: R = B, flags of the pixel's last arithmetic instruction (from A)
 ''')
 SRC = Enum('sa / sb', '''
 ZERO   0

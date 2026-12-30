@@ -186,6 +186,8 @@ module tetrium_core #(
   logic [3:0]  m_l20;
   logic m_spw, m_siw, m_diw, m_cxw;
   logic [31:0] m_spv, m_siv, m_div, m_cxv;
+  logic [5:0]  m_fzf;
+  logic        e_fzok;
   logic [1:0]  m_sz, m_msz;
   logic [15:0] m_dmask, e_dmask;
   logic [7:0]  m_ldm, e_dm_e, e_byp_m, e_dm_a, e_byp_ma;
@@ -488,7 +490,7 @@ module tetrium_core #(
       .inv_all, .inv_busy(ic_ibusy), .cs_o(f_cs));
 
   tetrium_decode #(.HAS_FPU(HAS_FPU)) u_dec (
-      .clk, .rst, .cs_d(e_csd), .pm(e_pm), .fpnm(e_cr0[2] || e_cr0[3]), .iochk(e_iochk),
+      .clk, .rst, .cs_d(e_csd), .pm(e_pm), .fpnm(e_cr0[2] || e_cr0[3]), .fzok(e_fzok), .iochk(e_iochk),
       .q_push, .q_data, .q_pd, .q_s, .q_e, .q_pt, .q_ptgt, .q_ip, .q_bid, .q_full,
       .flush_front(d_flush), .kill_a(d_kill),
       .inject(d_inject), .inject_id(rd_injid), .inject_imm(rd_imm), .inject_ips(rd_ips), .inject_ipn(rd_ipn),
@@ -517,7 +519,7 @@ module tetrium_core #(
       .ac_row, .ac_row1, .ac_w2,
       .m_valid, .m_uw, .m_last, .m_bnd, .m_w, .m_sz, .m_msz, .m_op, .m_pg, .m_modrm, .m_imm, .m_disp, .m_ip_start,
       .m_ip_next, .m_sreg, .m_rep, .m_os32, .m_as32, .m_lock, .m_pt, .m_ptgt, .m_bid, .m_inj, .m_abr, .m_lin, .m_lin4, .m_tset0, .m_tset1, .m_off,
-      .m_slin, .m_slin4, .m_l20, .m_spw, .m_spv, .m_siw, .m_siv, .m_diw, .m_div, .m_cxw, .m_cxv,
+      .m_slin, .m_slin4, .m_l20, .m_spw, .m_spv, .m_siw, .m_siv, .m_diw, .m_div, .m_fzf, .m_cxw, .m_cxv,
       .m_tgt, .m_teq, .m_tbad, .m_brlin, .m_cxnz, .m_ataken, .m_aex, .m_dmask, .m_amis, .m_xc, .m_xs,
       .pg(e_pgq), .wp(e_cr0[16]), .e_cpl, .dt_v, .dt_e, .dt_lo, .dt_we, .dt_wa, .dt_wd, .dt_tv, .dt_tsw,
       .dl_a, .dl_req, .dl_gnt, .dl_hit, .dl_e, .l2_clr, .dl_user, .dl_wr, .dl_okp, .dl_okw, .m_rp, .x_act, .mlp_p_ld, .mlp_s_ld, .mlp_vpn,
@@ -545,7 +547,7 @@ module tetrium_core #(
       .init_gpr, .init_seg, .init_csbase, .init_cr0, .init_ip, .init_flags,
       .m_adv, .m_valid, .m_uw, .m_last, .m_bnd, .m_w, .m_sz, .m_msz, .m_op, .m_pg, .m_modrm, .m_imm, .m_disp, .m_ip_start,
       .m_ip_next, .m_sreg, .m_rep, .m_as32, .m_os32, .m_pt, .m_ptgt, .m_bid, .m_inj, .m_abr, .m_off,
-      .m_spw, .m_spv, .m_siw, .m_siv, .m_diw, .m_div, .m_cxw, .m_cxv,
+      .m_spw, .m_spv, .m_siw, .m_siv, .m_diw, .m_div, .m_fzf, .e_fzok, .m_cxw, .m_cxv,
       .m_tgt, .m_teq, .m_tbad, .m_brlin, .m_cxnz, .m_ataken, .m_aex, .m_dmask, .m_ldm, .m_ld32, .m_ld8, .m_ldt0, .m_amis, .m_xc, .m_xs, .m_data, .m_ldwait, .m_fwd,
       .m_lin, .m_lin4, .m_slin, .m_slin4, .m_l20,
       .m_pppn, .m_pok, .m_ppcd, .m_sppn, .m_sok, .m_ucpl, .e_st_xp, .e_st_fx,

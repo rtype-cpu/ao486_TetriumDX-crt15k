@@ -57,6 +57,8 @@ module tetrium_exec #(
     input  logic        m_spw, input logic [31:0] m_spv,
     input  logic        m_siw, input logic [31:0] m_siv,
     input  logic        m_diw, input logic [31:0] m_div,
+    input  logic [5:0]  m_fzf,
+    output logic        e_fzok,
     input  logic        m_cxw, input logic [31:0] m_cxv,
     input  logic [31:0] m_tgt,
     input  logic        m_teq,          // m_tgt == m_ptgt (from A)
@@ -432,6 +434,9 @@ module tetrium_exec #(
   logic        tbad;
   logic [31:0] imm;
   logic [31:0] spv, siv, divv, cxv;
+  logic        fzq;             // second uop of a fused pixel (siw: EBX, diw: EDX)
+  logic [5:0]  fzf;
+  always_ff @(posedge clk) e_fzok <= !tf && (dr7[7:0] == 8'h0);
   logic [31:0] mdat;
   logic        ld32, ld8;
   logic [1:0]  sz;             // operand size of the uop in E: 0 byte, 1 word, 2 dword
@@ -535,8 +540,10 @@ module tetrium_exec #(
   always_comb begin
     for (int i = 0; i < 8; i++) ge[i] = gm[i];
     if (v && spw) ge[4] = spv;
-    if (v && siw) ge[6] = siv;
-    if (v && diw) ge[7] = divv;
+    if (v && siw && !fzq) ge[6] = siv;
+    if (v && diw && !fzq) ge[7] = divv;
+    if (v && siw && fzq) ge[3] = siv;
+    if (v && diw && fzq) ge[2] = divv;
     if (v && cxw) ge[1] = cxv;
   end
 
@@ -886,6 +893,7 @@ module tetrium_exec #(
       spw <= m_spw; spv <= m_spv; siw <= m_siw; siv <= m_siv; diw <= m_diw;
       divv <= m_div; cxw <= m_cxw; cxv <= m_cxv; tgt <= m_tgt; tbad <= m_tbad; brlin <= m_brlin;
       tgteq <= m_teq;
+      fzq <= (m_eop == E_FZ); fzf <= m_fzf;
       cxnz <= m_cxnz; ataken <= m_ataken; dmask <= m_dmask; aex <= m_aex; xc <= m_xc; amis <= m_amis;
       ld32 <= m_ld32; ld8 <= m_ld8;
       e_off <= m_off;
@@ -1868,6 +1876,7 @@ module tetrium_exec #(
       E_ADD, E_SUB, E_NEG, E_XADD: begin {n_cf, n_af, n_of} = ar[2:0]; f_we = 9'b1_0000_0101; sres = 1'b1; end
       E_CMP: begin {n_cf, n_af, n_of} = ar[2:0]; f_we = 9'b1_0000_0101; sres = 1'b1; fsv = ar[34:3]; end
       E_BT:  begin n_cf = A[bt_iq]; f_we = 9'b0_0000_0001; end
+      E_FZ:  begin {n_of, n_sf, n_zf, n_af, n_pf, n_cf} = fzf; f_we = 9'b1_0001_1111; end
       E_BSF: begin n_zf = bs_zero; f_we = 9'b0_0000_1000; end
       E_INC, E_DEC: begin {n_af, n_of} = ar[1:0]; f_we = 9'b1_0000_0100; sres = 1'b1; end
       E_SHIFT, E_SHXD: begin
@@ -3034,8 +3043,10 @@ module tetrium_exec #(
     for (int i = 0; i < 8; i++) gn[i] = gm[i];
     // (a conditional branch writes only (E)CX: LOOPcc)
     if (wcommit_x && spw) gn[4] = spv;
-    if (wcommit_x && siw) gn[6] = siv;
-    if (wcommit_x && diw) gn[7] = divv;
+    if (wcommit_x && siw && !fzq) gn[6] = siv;
+    if (wcommit_x && diw && !fzq) gn[7] = divv;
+    if (wcommit_x && siw && fzq) gn[3] = siv;
+    if (wcommit_x && diw && fzq) gn[2] = divv;
     // a fault undoes the stack pointer changes of the instruction's earlier uops
     if (complete && fault_x) begin
       gn[4] = first ? gm[4] : esp0;

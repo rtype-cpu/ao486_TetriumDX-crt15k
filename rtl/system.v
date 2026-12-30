@@ -293,6 +293,9 @@ wire  [7:0] vga_readdata;
 wire  [7:0] vga_writedata;
 wire        vga_read;
 wire        vga_write;
+wire        vga_wide_ok, vga_wide_we;
+wire  [3:0] vga_wide_be;
+wire [31:0] vga_wide_data;
 wire  [2:0] vga_memmode;
 wire  [5:0] video_wr_seg;
 wire  [5:0] video_rd_seg;
@@ -436,6 +439,10 @@ ram_direct cache
 	.VGA_DOUT          (vga_writedata),
 	.VGA_RD            (vga_read),
 	.VGA_WE            (vga_write),
+	.VGA_WOK           (vga_wide_ok),
+	.VGA_WWE           (vga_wide_we),
+	.VGA_WBE           (vga_wide_be),
+	.VGA_WDATA         (vga_wide_data),
 	.VGA_MODE          (vga_memmode),
 
 	.VGA_WR_SEG        (video_wr_seg),
@@ -1017,6 +1024,10 @@ vga vga
 	.mem_readdata      (vga_readdata),
 	.mem_write         (vga_write),
 	.mem_writedata     (vga_writedata),
+	.mem_wide_ok       (vga_wide_ok),
+	.mem_wide_we       (vga_wide_we),
+	.mem_wide_be       (vga_wide_be),
+	.mem_wide_data     (vga_wide_data),
 	.dd_we             (dd_vga_we),
 	.dd_address        (dd_vga_addr),
 	.dd_data           (dd_vga_data),

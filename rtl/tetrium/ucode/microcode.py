@@ -96,6 +96,14 @@ def UD():
     return [U(e='UD')]
 
 
+# A texture pixel of the Doom family's column / span loops, taken by the decoder as one
+# instruction (tetrium_decode.sv, "fused pixels"): the texel [ESI+EBX] into T0, then the colour
+# [EAX[31:8]:T0] into AL and to [EDI+imm32].  The registers (EBX, EDX / ECX) are stepped in A by
+# the second uop, so nothing is written before the last access has passed its checks.
+FZ_SEQ = [U(a='EA', mrd=1, e='PASSB', sb='MEM', d1='T0'),
+          U(a='FZ', mrd=1, sec='STDI', e='FZ', sb='MEM', d1='ACC', wr='SEC')]
+
+
 # ================================================================= one-byte opcodes
 ALU_OPS = [0x00, 0x08, 0x10, 0x18, 0x20, 0x28, 0x30, 0x38]
 

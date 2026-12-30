@@ -148,6 +148,7 @@ module tetrium_agu #(
     output logic        m_spw, output logic [31:0] m_spv,
     output logic        m_siw, output logic [31:0] m_siv,
     output logic        m_diw, output logic [31:0] m_div,
+    output logic [5:0]  m_fzf,         // fused pixel: its flags {OF SF ZF AF PF CF}
     output logic        m_cxw, output logic [31:0] m_cxv,
     output logic [31:0] m_tgt,
     output logic        m_teq,         // m_tgt == m_ptgt (the predicted target is the direct one)
@@ -266,6 +267,8 @@ module tetrium_agu #(
 
   // ---------------------------------------------------------------- fields
   wire [4:0] amode  = a_af[AF_AMODE_L +: AF_AMODE_W];
+  wire       a_fz   = (amode == AM_FZ);            // second uop of a fused pixel (microcode FZ_SEQ)
+  wire       fz_sp  = c_op[1];                     // of a span, else a column
   wire [6:0] aoff0  = a_af[AF_AOFF_L +: AF_AOFF_W];
   // (a 286 TSS: the SS:SP slots are at half the 386 offsets; TAH (x87 environment fields): half
   //  with a 16-bit operand size, the 16-bit layout)
@@ -406,6 +409,7 @@ module tetrium_agu #(
     bv = rsel[0]; iv0 = rsel[1];
     // T0 (bit-string / ENTER / system addresses, a selector) takes the base register's place
     if (is_ta) bv = bv | t0v;
+    if (a_fz) bv[7:0] = t0v[7:0];
     if (dscm) bv = bv & 32'h0000_FFF8;
     // XLAT: AL as the index
     if (isel[8]) iv0 = {24'h0, iv0[7:0]};
@@ -439,6 +443,7 @@ module tetrium_agu #(
   // secondary (store) address offset: PUSH (SP - size) or (E)DI; segment SS / ES
   wire        s_push = (sec == SEC_PUSH);
   wire        s_dsca = (sec == SEC_DSCA);
+  wire        s_fz   = a_fz;                  // DS:EDI + imm32
   // selector of a descriptor access (DSC* modes): its TI picks the GDT or LDT; the
   // secondary address of DSCA is its access byte
   wire [15:0] dsc_sel = (amode == AM_DSCI) ? c_imm[15:0] : (amode == AM_DSCT) ? t0v[15:0] : rsel[0][15:0];
@@ -450,7 +455,7 @@ module tetrium_agu #(
   wire [31:0] sp_d32 = sp_s32;
   wire [31:0] sp_dec = st32 ? sp_d32 : {ga[4][31:16], sp_d32[15:0]};
   wire [31:0] soff   = s_dsca ? {16'h0, dsc_sel[15:3], 3'b101} :
-                       s_push ? (st32 ? sp_d32 : {16'h0, sp_d32[15:0]}) : (c_as32 ? ga[7] : {16'h0, ga[7][15:0]});
+                       s_push ? (st32 ? sp_d32 : {16'h0, sp_d32[15:0]}) : (c_as32 ? ga[7] + (s_fz ? c_imm : 32'd0) : {16'h0, ga[7][15:0]});
 
   // ---------------------------------------------------------------- segment limit / rights
   // An access [offset, offset + n] (n = size - 1) outside the segment faults: #SS(0)
@@ -466,7 +471,7 @@ module tetrium_agu #(
   wire [1:0]  psz    = um16 ? 2'd1 : (eop == E_MOVX) ? {1'b0, c_op[0]} : (eop == E_DHI) ? 2'd2 : sz;
   wire        pchk   = (u_mrd || (u_wr == WR_PRI)) &&
                        ((amode == AM_EA) || (amode == AM_EA2) || (amode == AM_EA3) || (amode == AM_TA) || (amode == AM_TAH) || (amode == AM_TAS) || is_stk ||
-                        (amode == AM_SI) || (amode == AM_DI));
+                        (amode == AM_SI) || (amode == AM_DI) || a_fz);
   logic        q_pchk, q_pss, q_schk, q_sss, q_ud;     // (M stage, from mp)
   // the limit / rights fault of each access, found in A2 (lfa) and registered
   // (the extent checked: size - 1 of the whole operand for an x87 ESC memory form's EA uop (up to 107: FNSAVE), else of the access)
@@ -521,13 +526,21 @@ module tetrium_agu #(
     // (16-bit address size: the low half of the same sum, the upper half kept)
     sis  = ga[6] + step;
     dis  = ga[7] + step;
-    cxs  = g[1] - 32'd1;
+    cxs  = (a_fz ? gb[1] : g[1]) + (a_fz ? gb[2] : 32'hFFFF_FFFF);
     siw  = (amode == AM_SI);
     siv  = {c_as32 ? sis[31:16] : ga[6][31:16], sis[15:0]};
     diw  = (amode == AM_DI) || (sec == SEC_STDI);
     div_ = {c_as32 ? dis[31:16] : ga[7][31:16], dis[15:0]};
     cxw  = (repchk && rep) || (abr == ABR_LOOP) || (abr == ABR_LOOPZ) || (abr == ABR_LOOPNZ);
     cxv  = {c_as32 ? cxs[31:16] : g[1][31:16], cxs[15:0]};
+    // fused pixel: column EDX += ECX, EBX = EDX >> 25; span EBX = {EBX, ECX} by the two SHLD, AND EBP, ECX += EDX
+    if (a_fz) begin
+      cxw  = fz_sp;
+      diw  = !fz_sp;
+      siw  = 1'b1;
+      div_ = cxs;
+      siv  = fz_sp ? {gb[3][3:0], gb[1][31:10], gb[1][31:26]} & gb[5] : {25'd0, cxs[31:25]};
+    end
   end
 
   // ---------------------------------------------------------------- scoreboard
@@ -552,11 +565,12 @@ module tetrium_agu #(
     if (s_push) begin srcg[4] = 1'b1; srcs[2] = 1'b1; end
     // stack uops use SS.B here (stack address size): wait for a pending SS write
     if (is_stk || s_push || amode == AM_TAS) srco[10] = 1'b1;
-    if (sec == SEC_STDI) begin srcg[7] = 1'b1; srcs[0] = 1'b1; srco[14] = 1'b1; end
+    if (sec == SEC_STDI) begin srcg[7] = 1'b1; srcs[0] = !a_fz; srco[14] = !a_fz; end
+    if (a_fz) srco[15] = 1'b1;
     if (cxw || abr == ABR_JCXZ || (repchk && rep)) srcg[1] = 1'b1;
     if (abr == ABR_JMPD || abr == ABR_LOOP || abr == ABR_JCXZ || (abr == ABR_NONE && c_pt))
       srco[9] = 1'b1;   // CS for redirect / BTB address
-    dsta = {diw, siw, 1'b0, spw, 2'b00, cxw, 1'b0};
+    dsta = a_fz ? 8'b0010_1110 : {diw, siw, 1'b0, spw, 2'b00, cxw, 1'b0};
   end
   // destinations of the older uops in A2 / M / E (+ pending)
   logic        b_valid;
@@ -710,6 +724,8 @@ module tetrium_agu #(
     logic        siw;  logic [31:0] siv;
     logic        diw;  logic [31:0] dvv;
     logic        cxw;  logic [31:0] cxv;
+    logic        fz, fzs;            // fused pixel (span)
+    logic [3:0]  fza;                // its addition's operands: bits 31 and 4
     logic [31:0] tgt;
     logic        teq;
     logic [31:0] brlin;
@@ -785,6 +801,7 @@ module tetrium_agu #(
     a1p.siw      = siw && !killrep;  a1p.siv = siv;
     a1p.diw      = diw && !killrep;  a1p.dvv = div_;
     a1p.cxw      = cxw && !killrep;  a1p.cxv = cxv;
+    a1p.fz       = a_fz;  a1p.fzs = fz_sp;  a1p.fza = {gb[1][31], gb[2][31], gb[1][4], gb[2][4]};
     a1p.tgt      = tgt;
     a1p.teq      = t_eq;
     a1p.brlin    = brlin;
@@ -820,7 +837,7 @@ module tetrium_agu #(
   logic [31:0] b_sbase, b_ssb;   // its primary / secondary segment base, selected a cycle ahead
   logic        e_ldtw_q, e_ldtw_q2;   // an LDTR load left E one / two cycles ago (the LDT base is new after two)
   logic [5:0]  b_srcs;
-  logic        b_spush, b_sdsc, b_dti;
+  logic        b_spush, b_sdsc, b_dti, b_sfz;
   // (a descriptor access through the LDT waits for an older LDTR load in M / E)
   wire  seg_stall = b_valid && (|(b_srcs & (m_dmask_in[13:8] | e_dmask_in[13:8])) ||
                                 ((b_ssel[7] || (b_sdsc && b_dti)) && ((m_valid && mp.ldtw) || e_ldtw || e_ldtw_q || e_ldtw_q2)));
@@ -856,6 +873,7 @@ module tetrium_agu #(
       b_srcs  <= srcs;
       b_spush <= s_push;
       b_sdsc  <= s_dsca;
+      b_sfz   <= s_fz;
       b_dti   <= dsc_ti;
       b_setcs <= setcs;
     end
@@ -876,10 +894,10 @@ module tetrium_agu #(
       pnul  = pnul  | (b_ssel[i] & sn[i]);
     end
     // secondary (store) address: SS (push) or ES (string destination)
-    slim_s = b_spush ? sl[2] : sl[0];
-    sacc   = b_spush ? sa[2] : sa[0];
-    sdb    = b_spush ? sd[2] : sd[0];
-    snul   = b_spush ? sn[2] : sn[0];
+    slim_s = b_spush ? sl[2] : b_sfz ? sl[3] : sl[0];
+    sacc   = b_spush ? sa[2] : b_sfz ? sa[3] : sa[0];
+    sdb    = b_spush ? sd[2] : b_sfz ? sd[3] : sd[0];
+    snul   = b_spush ? sn[2] : b_sfz ? sn[3] : sn[0];
   end
   // (the next word's sums take the offset + 4, formed from the register in parallel with the
   //  base select: no adder behind the other)
@@ -930,6 +948,20 @@ module tetrium_agu #(
   wire [3:0] n_sf = lfa(bp.soff, NXW'(bp.snb1), slim_s, sacc, sdb, snul, 1'b0, 1'b1, e_pm);
   // direct branch target beyond the code segment limit
   wire  n_tbad = (bp.tgt > sl[1]);
+
+  // flags of a fused pixel, as its last arithmetic instruction leaves them: SHR EBX, 25 (OF is 0,
+  // AF stays that of the ADD EDX, ECX before it) / ADD ECX, EDX
+  logic [5:0] n_fzf, q_fzf;
+  always_comb begin
+    logic [31:0] r;
+    r = bp.fzs ? bp.cxv : bp.siv;
+    n_fzf[4] = r[31];
+    n_fzf[3] = (r == 32'd0);
+    n_fzf[1] = ~^r[7:0];
+    n_fzf[2] = bp.fza[1] ^ bp.fza[0] ^ (bp.fzs ? bp.cxv[4] : bp.dvv[4]);
+    n_fzf[0] = bp.fzs ? (bp.fza[3] && bp.fza[2]) || ((bp.fza[3] || bp.fza[2]) && !r[31]) : bp.dvv[24];
+    n_fzf[5] = bp.fzs && (bp.fza[3] == bp.fza[2]) && (r[31] != bp.fza[3]);
+  end
 
   // ---------------------------------------------------------------- paging: D-TLB check
   // The page of each access is looked up in the D-TLB (set linear[12 +: DTLB_SB]); the
@@ -1249,6 +1281,7 @@ module tetrium_agu #(
   always_ff @(posedge clk) begin
     if (!hold_m) begin
       mp      <= bp;
+      q_fzf   <= n_fzf;
       q_pf    <= n_pf;
       q_sf    <= n_sf;
       q_pn    <= bp.pal;
@@ -1324,6 +1357,7 @@ module tetrium_agu #(
   assign m_inj = mp.inj;     assign m_abr = mp.abr;       assign m_off = mp.off;
   assign m_spw = mp.spw;     assign m_spv = mp.spv;       assign m_siw = mp.siw;
   assign m_siv = mp.siv;     assign m_diw = mp.diw;       assign m_div = mp.dvv;
+  assign m_fzf = q_fzf;
   assign m_cxw = mp.cxw;     assign m_cxv = mp.cxv;       assign m_tgt = mp.tgt;     assign m_teq = mp.teq;
   assign m_brlin = mp.brlin;   assign m_cxnz = mp.cxnz;
   assign m_ataken = mp.ataken; assign m_aex = mp.aex;     assign m_dmask = mp.dmask;
@@ -1339,8 +1373,10 @@ module tetrium_agu #(
     for (int i = 0; i < 8; i++) gn[i] = gb[i];
     if (adv && !killrep) begin
       if (spw && !uskip) gn[4] = spv;
-      if (siw) gn[6] = siv;
-      if (diw) gn[7] = div_;
+      if (siw && !a_fz) gn[6] = siv;
+      if (diw && !a_fz) gn[7] = div_;
+      if (siw && a_fz) gn[3] = siv;
+      if (diw && a_fz) gn[2] = div_;
       if (cxw) gn[1] = cxv;
     end
   end
@@ -1436,8 +1472,8 @@ module tetrium_agu #(
   end
   // (keep: both alternatives as nodes, hold_a2 the last select; Quartus folded it into the select terms, 2-3 LUTs
   //  after hold_a2: the agu end of the hold chain in the MiSTer 90 MHz fits)
-  (* keep *) wire [31:0] ssb_na = s_dsca ? (dsc_ti ? e_ldtb : e_gdtb) : s_push ? sb_n[2] : sb_n[0];
-  (* keep *) wire [31:0] ssb_nb = b_sdsc ? (b_dti ? e_ldtb : e_gdtb) : b_spush ? sb_n[2] : sb_n[0];
+  (* keep *) wire [31:0] ssb_na = s_dsca ? (dsc_ti ? e_ldtb : e_gdtb) : s_push ? sb_n[2] : s_fz ? sb_n[3] : sb_n[0];
+  (* keep *) wire [31:0] ssb_nb = b_sdsc ? (b_dti ? e_ldtb : e_gdtb) : b_spush ? sb_n[2] : b_sfz ? sb_n[3] : sb_n[0];
   always_ff @(posedge clk) begin
     b_sbase  <= hold_a2 ? sbn_b : sbn_a;
     b_ssb    <= hold_a2 ? ssb_nb : ssb_na;
@@ -1450,7 +1486,7 @@ module tetrium_agu #(
     sbase_r = ({32{b_ssel[6]}} & e_gdtb) | ({32{b_ssel[7]}} & e_ldtb) | ({32{b_ssel[8]}} & e_idtb) | ({32{b_ssel[9]}} & e_trb);
     for (int i = 0; i < 6; i++) sbase_r = sbase_r | ({32{b_ssel[i]}} & ((i == 1) ? csb_b : sb[i]));
   end
-  wire [31:0] ssb_r = b_sdsc ? (b_dti ? e_ldtb : e_gdtb) : b_spush ? sb[2] : sb[0];
+  wire [31:0] ssb_r = b_sdsc ? (b_dti ? e_ldtb : e_gdtb) : b_spush ? sb[2] : b_sfz ? sb[3] : sb[0];
   always_ff @(posedge clk)
     if (!rst && b_valid && !flush_e && !seg_stall && (b_sbase != sbase_r || b_ssb != ssb_r))
       $fatal(1, "agu: registered segment base differs (sel %b: %08x / %08x, secondary %08x / %08x)",

@@ -807,6 +807,7 @@ struct RefWr { uint32_t addr; uint8_t val; long grp; long npg; };
 // setting its accessed bit; the DUT walks a code page only when it fetches from it.  Such
 // a PTE write is matched loosely, earlier or later: the SDM allows either.)
 
+static long n_fused = 0, n_unf = 0;
 static void run_lock(Sim &S, const std::string &fn, int lat, int rnd, long irq) {
     std::string name = fn.substr(fn.find_last_of('/') + 1);
     FILE *f = fopen(fn.c_str(), "rb");
@@ -1086,6 +1087,22 @@ static void run_lock(Sim &S, const std::string &fn, int lat, int rnd, long irq) 
                 if (!inj) um = undef_flags(ib);
                 um |= um_ss;
                 r = ref_step();
+                // a fused pixel (tetrium_decode.sv): the core retires six to eight instructions as one
+                {
+                    static const uint8_t P[4][8] = {{0x01,0xCA,0x8A,0x04,0x1E,0x89,0xD3,0x8A}, {0x8A,0x04,0x1E,0x03,0xD1,0x8A,0x00,0x8B},
+                                                    {0x8A,0x04,0x1E,0x0F,0xA4,0xCB,0x16,0x8A}, {0x8A,0x04,0x1E,0x0F,0xA4,0xCB,0x16,0x0F}};
+                    static const int NS[4] = {6, 6, 7, 7};
+                    ref_state_t q; ref_get(&q);
+                    for (int p = 0; p < 4 && !inj; p++)
+                        if (!memcmp(ib, P[p], 8) && q.eip == dip) { n_unf++; if (getenv("UNF")) printf("unfused %d %08x c=%ld\n", p, pre.eip, S.cyc); }
+                    for (int p = 0; p < 4 && !inj; p++)
+                        if (!memcmp(ib, P[p], 8) && q.eip != dip && dip - pre.eip >= 18 && dip - pre.eip <= 23) {
+                            for (int k = 1; k < NS[p]; k++) r |= ref_step();
+                            um |= p < 2 ? 0x810 : 0;
+                            n_fused++;
+                            break;
+                        }
+                }
                 if (inj && S.top->dbg_ret_dbt) { model_ahead = true; skip = true; }
             }
             ins++;
@@ -1410,7 +1427,7 @@ static void run_lock(Sim &S, const std::string &fn, int lat, int rnd, long irq) 
         nmis++;
     }
     if (!nmis && done && !md)
-        printf("%-12s LOCK OK insns=%ld cycles=%ld ipc=%.3f ref486=%llu%s\n", name.c_str(), ins, S.cyc, (double)ins / S.cyc,
+        printf("%-12s LOCK OK fused=%ld/%ld insns=%ld cycles=%ld ipc=%.3f ref486=%llu%s\n", name.c_str(), n_fused, n_fused + n_unf, ins, S.cyc, (double)ins / S.cyc,
                (unsigned long long)(ref_cycles() - ref_cyc0), (std::string(irq ? " irqs=" + std::to_string(S.n_inta) : "") + (S.nmi_per ? " nmis=" + std::to_string(S.n_nmi) : "") +
                (ustop ? " (stopped at an undefined 16-bit SHLD / SHRD)" : nwstop ? " (stopped at paging with CR0.NW = 1)" : smcstop ? " (stopped at code written since the last jump)" : a20stop ? " (stopped at A20 masked in protected mode)" : "")).c_str());
     else {

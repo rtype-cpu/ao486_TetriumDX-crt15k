@@ -45,6 +45,10 @@ module vga
 	output      [7:0]   mem_readdata,
 	input               mem_write,
 	input       [7:0]   mem_writedata,
+	output reg          mem_wide_ok,     // chain 4, bytes stored as they are: up to four neighbouring bytes in one write
+	input               mem_wide_we,
+	input       [3:0]   mem_wide_be,
+	input      [31:0]   mem_wide_data,
 
 	//drawing unit (doom_draw): a byte per plane, only in cycles the CPU leaves free
 	input               dd_we,
@@ -856,7 +860,7 @@ wire host_memory_out_of_bounds = |((mem_address[16:15] ^ graph_system_memory) & 
 wire [16:0] host_address_reduced = { ~host_memory_out_of_bounds_mask & mem_address[16:15], mem_address[14:0] };
 
 wire [15:0] host_address =
-	(seq_access_chain4)             ? { host_address_reduced[15:2], host_write ? seg_wr[1:0] : seg_rd[1:0] } : // segment select allows bank switching (4 banks) when 4 x 64kb plane RAM is active (used by e.g. Alien Carnage)
+	(seq_access_chain4)             ? { host_address_reduced[15:2], (host_write || wide_write) ? seg_wr[1:0] : seg_rd[1:0] } : // segment select allows bank switching (4 banks) when 4 x 64kb plane RAM is active (used by e.g. Alien Carnage)
 	(~seq_access_odd_even_disabled) ? { host_address_reduced[15:1], ~general_odd_even_page } :                 // general_odd_even_page selects the 1=upper/0=lower 64kb page of memory when in odd/even mode
 	                                  host_address_reduced[15:0];
 
@@ -980,6 +984,10 @@ generate
 endgenerate
 
 wire host_write = mem_write && ~(host_memory_out_of_bounds);
+wire wide_write = mem_wide_we && ~(host_memory_out_of_bounds);
+always @(posedge clk_sys)
+	mem_wide_ok <= seq_access_chain4 && (graph_write_mode == 2'd0) && (graph_write_function == 2'd0) && (graph_write_rotate == 3'd0) &&
+	               (graph_write_mask == 8'hFF) && (graph_write_enable_map == 4'd0);
 
 wire [3:0] host_write_plane_mask =
 	(seq_access_chain4)             ? seq_map_write_enable & (4'b0001 << host_address_reduced[1:0]) : // chain4: single plane selected by A1:A0
@@ -1109,7 +1117,7 @@ wire        txt_odd_read            = tv_squeeze && memory_load_step_b;
 
 //------------------------------------------------------------------------------ plane ram (4 * 64kb)
 
-assign dd_ready = ~mem_read && ~mem_write;
+assign dd_ready = ~mem_read && ~mem_write && ~mem_wide_we;
 wire        dd_go         = dd_we && dd_ready;
 wire [15:0] ram_address_a = dd_go ? dd_address : host_address;
 
@@ -1117,8 +1125,8 @@ dpram_difclk #(16,8,16,8) plane_ram_0
 (
 	.clk_a          (clk_sys),
 	.address_a      (ram_address_a),
-	.data_a         (dd_go ? dd_data[7:0] : host_writedata[0]),
-	.wren_a         (dd_go ? dd_mask[0] : (general_enable_ram && host_write && host_write_plane_mask[0])),
+	.data_a         (dd_go ? dd_data[7:0] : mem_wide_we ? mem_wide_data[7:0] : host_writedata[0]),
+	.wren_a         (dd_go ? dd_mask[0] : (general_enable_ram && (mem_wide_we ? (wide_write && mem_wide_be[0] && seq_map_write_enable[0]) : (host_write && host_write_plane_mask[0])))),
 	.q_a            (host_ram_q[0]),
 
 	.clk_b          (clk_vga),
@@ -1131,8 +1139,8 @@ dpram_difclk #(16,8,16,8) plane_ram_1
 (
 	.clk_a          (clk_sys),
 	.address_a      (ram_address_a),
-	.data_a         (dd_go ? dd_data[15:8] : host_writedata[1]),
-	.wren_a         (dd_go ? dd_mask[1] : (general_enable_ram && host_write && host_write_plane_mask[1])),
+	.data_a         (dd_go ? dd_data[15:8] : mem_wide_we ? mem_wide_data[15:8] : host_writedata[1]),
+	.wren_a         (dd_go ? dd_mask[1] : (general_enable_ram && (mem_wide_we ? (wide_write && mem_wide_be[1] && seq_map_write_enable[1]) : (host_write && host_write_plane_mask[1])))),
 	.q_a            (host_ram_q[1]),
 
 	.clk_b          (clk_vga),
@@ -1145,8 +1153,8 @@ dpram_difclk #(16,8,16,8) plane_ram_2
 (
 	.clk_a          (clk_sys),
 	.address_a      (ram_address_a),
-	.data_a         (dd_go ? dd_data[23:16] : host_writedata[2]),
-	.wren_a         (dd_go ? dd_mask[2] : (general_enable_ram && host_write && host_write_plane_mask[2])),
+	.data_a         (dd_go ? dd_data[23:16] : mem_wide_we ? mem_wide_data[23:16] : host_writedata[2]),
+	.wren_a         (dd_go ? dd_mask[2] : (general_enable_ram && (mem_wide_we ? (wide_write && mem_wide_be[2] && seq_map_write_enable[2]) : (host_write && host_write_plane_mask[2])))),
 	.q_a            (host_ram_q[2]),
 
 	.clk_b          (clk_vga),
@@ -1159,8 +1167,8 @@ dpram_difclk #(16,8,16,8) plane_ram_3
 (
 	.clk_a          (clk_sys),
 	.address_a      (ram_address_a),
-	.data_a         (dd_go ? dd_data[31:24] : host_writedata[3]),
-	.wren_a         (dd_go ? dd_mask[3] : (general_enable_ram && host_write && host_write_plane_mask[3])),
+	.data_a         (dd_go ? dd_data[31:24] : mem_wide_we ? mem_wide_data[31:24] : host_writedata[3]),
+	.wren_a         (dd_go ? dd_mask[3] : (general_enable_ram && (mem_wide_we ? (wide_write && mem_wide_be[3] && seq_map_write_enable[3]) : (host_write && host_write_plane_mask[3])))),
 	.q_a            (host_ram_q[3]),
 
 	.clk_b          (clk_vga),

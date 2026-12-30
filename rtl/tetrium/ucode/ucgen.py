@@ -138,6 +138,7 @@ def assemble():
     for idx in sorted(mc.disp_pm):
         img.place(mc.disp_pm[idx], org='pm ' + didx_name(idx))
         img.pm_ent[idx] = mc.disp_pm[idx][0]
+    img.place(mc.FZ_SEQ, org='fused pixel')
     for n, sq in mc.INJ:
         img.place(sq, org='inject ' + n)
         img.inj_addr[n] = sq[0].addr
@@ -267,7 +268,8 @@ def outputs(img, log=print):
         pm, pg, op, m = a >> 10, (a >> 9) & 1, (a >> 1) & 0xFF, a & 1
         if pg and (op >> 6) == 1:
             g, r = (op >> 3) & 7, op & 7
-            if g == 7:
+            if g == 7:                      # the fused pixel (not an opcode)
+                ents[a] = (mc.FZ_SEQ[0].addr, af_val(mc.FZ_SEQ[0]))
                 continue
             k = GROUP_BASE + g * 16 + r * 2 + m
         elif (pg, op) in mc.GROUPS:

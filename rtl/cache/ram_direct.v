@@ -55,6 +55,10 @@ module ram_direct #(parameter ADDRBITS = 24,
 	input   [2:0] VGA_MODE,
 	output        VGA_RD,
 	output        VGA_WE,
+	input         VGA_WOK,       // chain-4 mode with plain writes (mode 13h): a CPU write goes to all four planes at once
+	output        VGA_WWE,       // ... its byte enables and data (VGA_ADDR: the first byte's)
+	output  [3:0] VGA_WBE,
+	output [31:0] VGA_WDATA,
 
 	input   [5:0] VGA_WR_SEG,
 	input   [5:0] VGA_RD_SEG,
@@ -70,7 +74,8 @@ localparam [3:0]
 	VGAREAD       = 6,
 	VGAWAIT       = 7,
 	VGABYTECHECK  = 8,
-	VGAWRITE      = 9;
+	VGAWRITE      = 9,
+	VGAWIDE       = 10;
 
 reg   [3:0] state;
 
@@ -96,6 +101,7 @@ reg   [2:0] vga_bcnt;
 reg   [1:0] vga_ba;
 reg         vga_wr;
 reg         vga_re;
+reg         vga_wide;
 reg  [14:0] vga_wa;
 reg   [1:0] vga_mask;
 reg   [1:0] vga_cmp;
@@ -122,6 +128,9 @@ assign VGA_DOUT       = vga_data[7:0];
 assign VGA_WE         = vga_wr & vga_be[0];
 assign VGA_RD         = vga_re & vga_be[0];
 assign VGA_ADDR       = {vga_wa, vga_ba};
+assign VGA_WWE        = vga_wide;
+assign VGA_WBE        = vga_next_be;
+assign VGA_WDATA      = vga_next_data;
 
 always @(posedge CLK) begin
 	case (VGA_MODE)
@@ -153,6 +162,7 @@ always @(posedge CLK) begin
 		ram_we     <= 1'b0;
 		vga_wr     <= 1'b0;
 		vga_re     <= 1'b0;
+		vga_wide   <= 1'b0;
 		vga_ram    <= 1'b0;
 		shr_rgn_en <= 1'b0;
 		wp_pend    <= 1'b0;
@@ -207,7 +217,10 @@ always @(posedge CLK) begin
 							end
 						end
 						else if (CPU_WE & (~rom_rgn | shr_rgn) & ram_rgn) begin
-							if (vga_rgn & ~VGA_FB_EN) state <= VGABYTECHECK;
+							if (vga_rgn & ~VGA_FB_EN) begin
+								state    <= VGA_WOK ? VGAWIDE : VGABYTECHECK;
+								vga_wide <= VGA_WOK;
+							end
 							else begin
 								ram_we <= 1'b1;
 								if (vga_rgn) ram_addr[24:13] <= {6'b111110, VGA_WR_SEG};
@@ -289,6 +302,12 @@ always @(posedge CLK) begin
 						vga_be   <= vga_next_be;
 						vga_ba   <= 2'b00;
 					end
+				end
+
+			VGAWIDE:       // (held up to the next system clock edge, which writes it)
+				if (SYS_CE) begin
+					vga_wide <= 1'b0;
+					state    <= IDLE;
 				end
 
 			VGAWRITE:
