@@ -58,9 +58,12 @@ localparam CONF_STR =
 	"S2,VHD,IDE 0-0;",
 	"S3,VHD,IDE 0-1;",
 	"-;",
+`ifdef QUAKE_DRAW
+`else
 	"S4,VHDISOCUECHD,IDE 1-0;",
 	"S5,VHDISOCUECHD,IDE 1-1;",
 	"-;",
+`endif
 	"D2O[126:125],CPU Clock,75MHz,37MHz,19MHz,9.4MHz;",
 	"-;",
 	"P1,Audio & Video;",
@@ -82,32 +85,46 @@ localparam CONF_STR =
 	"H6P1O[75],TV picture,Normal,Fill;",
 	"P1-;",
 	"P1O3,FM mode,OPL2,OPL3;",
+`ifdef QUAKE_DRAW
+`else
 	"P1OH,C/MS,Disable,Enable;",
+`endif
 	"P1OIJ,PC Speaker Volume,1,2,3,4;",
 	"P1OKL,Audio Boost,No,2x,4x;",
 	"P1oBC,Stereo Mix,none,25%,50%,100%;",
 	"P1oO,SB Swap L/R,Off,On;",
+`ifdef QUAKE_DRAW
+`else
 	"P1OP,MT32 Volume Ctl,MIDI,Line-In;",
+`endif
 
 	"P2,Hardware;",
 	"P2o01,Boot 1st,Floppy/Hard Disk,Floppy,Hard Disk,CD-ROM;",
 	"P2o23,Boot 2nd,NONE,Floppy,Hard Disk,CD-ROM;",
 	"P2o45,Boot 3rd,NONE,Floppy,Hard Disk,CD-ROM;",
+`ifdef QUAKE_DRAW
+`else
 	"P2-;",
 	"P2o6,IDE 1-0 CD Hot-Swap,Yes,No;",
 	"P2o7,IDE 1-1 CD Hot-Swap,No,Yes;",
+`endif
 	"P2-;",
 	"P2OB,RAM Size,256MB,16MB;",
 	"P2oP,D0000h-EFFFFh RAM,Off,On;",
 	"P2-;",
+`ifdef QUAKE_DRAW
+`else
 	"P2OA,USER I/O,MIDI,COM2;",
 	"P2-;",
+`endif
 	"P2OCE,Joystick Type,2 Buttons,4 Buttons,Gravis Pro,None,CH Flightst.,Thrustmaster;",
 	"P2oFG,Joystick Mode,2 Joysticks,2 Sticks,2 Wheels,4-axes Wheel;",
 	"P2oQR,Joystick Axes,Timed,Count 8+141,Count 0+256,Count 6+256;",
 	"P2oH,Joystick 1,Enabled,Disabled;",
 	"P2oI,Joystick 2,Enabled,Disabled;",
 
+`ifdef QUAKE_DRAW
+`else
 	"h3P3,MT32-pi;",
 	"h3P3-;",
 	"h3P3OO,Use MT32-pi,Yes,No;",
@@ -119,10 +136,13 @@ localparam CONF_STR =
 	"h3P3OTV,SoundFont,0,1,2,3,4,5,6,7;",
 	"h3P3-;",
 	"h3P3r8,Reset Hanging Notes;",
+`endif
 	"-;",
 	"R0,Reset and apply HDD;",
 	"J,Button 1,Button 2,Button 3,Button 4,Start,Select,R1,L1,R2,L2;",
 	"jn,A,B,X,Y,Start,Select,R,L;",
+`ifdef QUAKE_DRAW
+`else
 	"I,",
 	"MT32-pi: SoundFont #0,",
 	"MT32-pi: SoundFont #1,",
@@ -136,6 +156,7 @@ localparam CONF_STR =
 	"MT32-pi: MT-32 v2,",
 	"MT32-pi: CM-32L,",
 	"MT32-pi: Unknown mode;",
+`endif
 	"V,v",`BUILD_DATE
 };
 
@@ -789,6 +810,14 @@ wire mt32_use  = mt32_available & ~mt32_disable;
 wire mt32_mute = mt32_available &  mt32_disable;
 
 wire [6:0] mt32_out;
+`ifdef QUAKE_DRAW
+// (the Quake build has no room for this)
+assign mt32_out           = 7'h7F;
+assign midi_rx            = 1'b1;
+assign {mt32_i2s_r, mt32_i2s_l} = 32'd0;
+assign {mt32_mode, mt32_rom, mt32_sf} = 24'd0;
+assign {mt32_available, mt32_newmode, mt32_lcd_en, mt32_lcd_pix, mt32_lcd_update} = 5'd0;
+`else
 mt32pi mt32pi
 (
 	.*,
@@ -797,6 +826,7 @@ mt32pi mt32pi
 	.USER_OUT(mt32_out),
 	.midi_tx(mpu_tx | mt32_mute)
 );
+`endif
 
 reg mt32_info_req;
 reg [3:0] mt32_info_disp;
@@ -862,6 +892,10 @@ wire [31:0] cdda_dout;
 wire        cdda_req;
 wire        cdda_wr;
 
+`ifdef QUAKE_DRAW
+assign cdda_req = 1'b0;
+assign {cdda_l, cdda_r} = 32'd0;
+`else
 cdda #(24576000) cdda
 (
 	.CLK(clk_sys),
@@ -876,6 +910,7 @@ cdda #(24576000) cdda
 	.AUDIO_L(cdda_l),
 	.AUDIO_R(cdda_r)
 );
+`endif
 
 wire  [8:0] cms_out_l, cms_out_r;
 wire [15:0] sb_out_l,  sb_out_r;

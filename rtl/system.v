@@ -303,7 +303,18 @@ wire        sys_ph;
 
 //------------------------------------------------------------------------------ drawing unit
 // (doom_draw.sv: off until a patched game switches it on at I/O port D0D0h)
-reg         dd_cs, dd_en, dd_busy_s;
+// (QUAKE_DRAW: the Quake units, rtl/soc/quake, are in its place, at I/O port D0D4h)
+`ifdef QUAKE_DRAW
+localparam [15:0] DD_PORT = 16'hD0D4;
+`else
+localparam [15:0] DD_PORT = 16'hD0D0;
+`endif
+reg         dd_cs, dd_en, dd_busy_s, dd_busy2_s;
+wire        dd_busy2;
+wire [63:0] ram_din;
+wire  [7:0] ram_be;
+wire        dd_snp_v, dd_snp_rdy;
+wire [27:7] dd_snp_a;
 wire        dd_hold, dd_busy;
 wire        dd_vga_we, dd_vga_ready;
 wire [15:0] dd_vga_addr;
@@ -316,12 +327,62 @@ wire [24:0] ram_addr;
 wire  [7:0] ram_burstcnt;
 
 always @(posedge clk_sys) begin
-	dd_cs     <= (iobus_address == 16'hD0D0);
+	dd_cs     <= (iobus_address == DD_PORT);
 	dd_busy_s <= dd_busy;
+	dd_busy2_s <= dd_busy2;
 	if (reset) dd_en <= 1'b0;
 	else if (iobus_write && dd_cs) dd_en <= iobus_writedata[0];
 end
 
+`ifdef QUAKE_DRAW
+assign dd_hold = 1'b0;
+quake_port quake_port
+(
+	.clk               (clk_cpu),
+	.sys_ce            (sys_ph),
+	.reset             (reset),
+	.en                (dd_en),
+	.d_busy            (dd_busy),
+	.g_busy            (dd_busy2),
+	.cpu_we            (mem_write & mem_idle & ~mem_waitrequest),
+	.cpu_fill          (mem_read & mem_idle & ~mem_waitrequest & (mem_burstcount != 5'd1)),
+	.cpu_n             (mem_burstcount),
+	.cpu_slow          (cpu_clk_div != 2'd0),
+	.cpu_addr          (mem_address),
+	.cpu_be            (mem_byteenable),
+	.cpu_data          (mem_writedata),
+	.c_rd              (ram_rd),
+	.c_we              (ram_we),
+	.c_addr            (ram_addr),
+	.c_burst           (ram_burstcnt),
+	.c_din             (ram_din),
+	.c_be              (ram_be),
+	.c_busy            (ram_busy),
+	.c_valid           (ram_ready),
+	.m_rd              (DDRAM_RD),
+	.m_we              (DDRAM_WE),
+	.m_addr            (DDRAM_ADDR),
+	.m_burst           (DDRAM_BURSTCNT),
+	.m_din             (DDRAM_DIN),
+	.m_be              (DDRAM_BE),
+	.m_busy            (DDRAM_BUSY),
+	.m_valid           (DDRAM_DOUT_READY),
+	.m_data            (DDRAM_DOUT),
+	.snp_v             (dd_snp_v),
+	.snp_a             (dd_snp_a),
+	.snp_rdy           (dd_snp_rdy),
+	.vga_we            (dd_vga_we),
+	.vga_addr          (dd_vga_addr),
+	.vga_data          (dd_vga_data),
+	.vga_mask          (dd_vga_mask),
+	.vga_ready         (dd_vga_ready)
+);
+`else
+assign dd_busy2  = 1'b0;
+assign dd_snp_v  = 1'b0;
+assign dd_snp_a  = 21'd0;
+assign DDRAM_DIN = ram_din;
+assign DDRAM_BE  = ram_be;
 doom_draw doom_draw
 (
 	.clk               (clk_cpu),
@@ -367,6 +428,7 @@ doom_ddr_arb doom_ddr_arb
 	.m_busy            (DDRAM_BUSY),
 	.m_valid           (DDRAM_DOUT_READY)
 );
+`endif
 
 ram_direct cache
 (
@@ -389,10 +451,10 @@ ram_direct cache
 	.CPU_WE            (mem_write),
 
 	.DDRAM_ADDR        (ram_addr),
-	.DDRAM_DIN         (DDRAM_DIN),
+	.DDRAM_DIN         (ram_din),
 	.DDRAM_DOUT        (DDRAM_DOUT),
 	.DDRAM_DOUT_READY  (ram_ready),
-	.DDRAM_BE          (DDRAM_BE),
+	.DDRAM_BE          (ram_be),
 	.DDRAM_BURSTCNT    (ram_burstcnt),
 	.DDRAM_BUSY        (ram_busy),
 	.DDRAM_RD          (ram_rd),
@@ -417,6 +479,9 @@ tetrium_ao486 ao486
 	.clk               (clk_sys),
 	.clk_cpu           (clk_cpu),
 	.sys_ph            (sys_ph),
+	.dd_snp_v          (dd_snp_v),
+	.dd_snp_a          (dd_snp_a),
+	.dd_snp_rdy        (dd_snp_rdy),
 	.rst_n             (~reset),
 	.clk_div           (cpu_clk_div),
 
@@ -520,7 +585,12 @@ wire [7:0] iobus_readdata8 =
 	( mpu_cs                                 ) ? mpu_readdata      :
 	( vga_b_cs|vga_c_cs|vga_d_cs             ) ? vga_io_readdata   :
 	( joy_cs                                 ) ? joystick_readdata :
-	( dd_cs                                  ) ? { 7'h2D, dd_busy_s } :
+	( dd_cs                                  ) ?
+`ifdef QUAKE_DRAW
+	                                             { 6'h17, dd_busy2_s, dd_busy_s } :
+`else
+	                                             { 7'h2D, dd_busy_s } :
+`endif
 	                                             8'hFF;
 
 iobus iobus
@@ -671,6 +741,14 @@ always @(posedge clk_sys) begin
 	if(~ide1_nodata) ide1_wait <= 0;
 end
 
+`ifdef QUAKE_DRAW
+// (the Quake build has no room for this)
+assign ide1_readdata      = 32'hFFFFFFFF;
+assign ide1_nodata        = 1'b0;
+assign mgmt_ide1_readdata = 16'd0;
+assign ide1_request       = 3'd0;
+assign irq[15]            = 1'b0;
+`else
 ide ide1
 (
 	.clk               (clk_sys),
@@ -695,6 +773,7 @@ ide ide1
 	.request           (ide1_request),
 	.irq               (irq[15])
 );
+`endif
 
 joystick joystick
 (
@@ -840,6 +919,20 @@ sound sound
 	.irq_10_en         (sb_irq_10_en)
 );
 
+`ifdef QUAKE_DRAW
+assign gus_readdata       = 8'hFF;
+assign gus_wait           = 1'b0;
+assign dma_gus_req        = 1'b0;
+assign dma_gus_writedata  = 16'd0;
+assign sample_gus_l       = 16'd0;
+assign sample_gus_r       = 16'd0;
+assign gus_irq            = 1'b0;
+assign SDRAM_DQ           = 16'hZZZZ;
+assign SDRAM_A            = 13'd0;
+assign SDRAM_BA           = 2'd0;
+assign {SDRAM_DQML, SDRAM_DQMH, SDRAM_nCS, SDRAM_nWE, SDRAM_nRAS, SDRAM_nCAS} = 6'h3F;
+assign {SDRAM_CLK, SDRAM_CKE} = 2'b00;
+`else
 gus gus
 (
 	.clk               (clk_sys),
@@ -882,6 +975,7 @@ gus gus
 	.SDRAM_CKE         (SDRAM_CKE)
 
 );
+`endif
 
 // GUS uses IRQ5 if SB doesn't occupy it, otherwise IRQ7
 assign irq[5]  = (sb_irq_5_en & sb_irq) | (~sb_irq_5_en & gus_irq);
@@ -913,6 +1007,13 @@ uart uart1
 	.irq               (irq[4])
 );
 
+`ifdef QUAKE_DRAW
+assign uart2_readdata     = 8'hFF;
+assign uart2_tx           = 1'b1;
+assign uart2_rts_n        = 1'b1;
+assign uart2_dtr_n        = 1'b1;
+assign irq[3]             = 1'b0;
+`else
 uart uart2
 (
 	.clk               (clk_sys),
@@ -937,7 +1038,13 @@ uart uart2
 
 	.irq               (irq[3])
 );
+`endif
 
+`ifdef QUAKE_DRAW
+assign mpu_readdata       = 8'hFF;
+assign mpu_tx             = 1'b1;
+assign irq[9]             = 1'b0;
+`else
 mpu mpu
 (
 	.clk               (clk_sys),
@@ -957,6 +1064,7 @@ mpu mpu
 	.double_rate       (1),
 	.irq               (irq[9])
 );
+`endif
 
 vga vga
 (

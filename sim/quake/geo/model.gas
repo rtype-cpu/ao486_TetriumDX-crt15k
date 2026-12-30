@@ -1,0 +1,635 @@
+
+; ---------------------------------------------------------------- a model: 34 words
+; 0 hdr clip << 16, 1 corners | triangles << 16, 2 frame, 3 s and t, 4 triangles, 5 skin, 6 its width, 7 seam, 8 matrix,
+; 20 1/z scale, 21 centre x, y, 23 near z, 24 ambient, shade, 26 light vector, 29 x | y << 16, right | bottom << 16,
+; 31 list of triangles left to the CPU, 32 normals
+.def NRMT   0x1100       ; 162 normals
+.def TVB    0x1500       ; 8 corners of the frame
+.def STB    0x1540       ; their s, t
+.def TRB    0x15C0       ; 4 triangles
+.def SECB   0x200        ; from here to the second half of the three buffers (in VC, which isn't in use now)
+.def PAR    0x1600
+.def TBO    0x1678       ; the half that the triangles are in
+.def NRM    0x1680       ; the normals are here
+.def K23    0x4B000000
+.def KF     0x4B400000   ; int to float: add, fsub
+; x y z in, corner loop
+.reg m9=35 m10=36 m11=37 xc=16 yc=17 zs=18 nz=19 amb=20 shd=21 lx=22 ly=23 lz=24 k23=25 clip=56 nv=3 tv=4 sv=5 vp=6 tva=7 sva=8 cnt=10 nof=11 bo=9 vlr=42
+.reg x=12 y=13 z=14 n=15 a=38 b=39 c=41 d=48 e=49 f=50 g=51 h=52 kk=53 X=54 Y=55 Z=57 fl=58 cx0=59 cy0=60 cx1=61 cy1=62 bias=63 emask=43 s=45 t=46 zi=47
+model:  sll t1, rp, 2
+        add t1, t1, base
+        li t2, PAR
+        mrd t1, t2, 8
+        addi t1, t1, 64
+        addi t2, t2, 32
+        mrd t1, t2, 8
+        addi t1, t1, 64
+        addi t2, t2, 32
+        mrd t1, t2, 1
+        addi rp, rp, 34
+        ld t0, r0, NRM
+        li t3, 1
+        beq t0, t3, mo_n
+; the normals
+        mwait
+        st t3, r0, NRM
+        ld t1, r0, PAR+64
+        srl nof, t1, 2
+        ext nof, nof, 0, 1
+        sll nof, nof, 1
+        st nof, r0, NRM+2
+        rot t1, t1, 0, 3, 31
+        li t2, NRMT
+        li t3, NRMT+31*32
+mo_l:   mrd t1, t2, 8
+        addi t1, t1, 64
+        addi t2, t2, 32
+        bne.l t2, t3, mo_l
+mo_n:   mwait
+        ld t0, r0, PAR+10
+        out 0, t0
+        ld t0, r0, PAR+12
+        out 1, t0
+        ld nof, r0, NRM+2
+        ld t0, r0, PAR
+        ext clip, t0, 16, 1
+        ld nv, r0, PAR+2
+        ext nv, nv, 0, 16
+        ld tva, r0, PAR+4
+        ld sva, r0, PAR+6
+        ld m0, r0, PAR+16
+        ld m1, r0, PAR+18
+        ld m2, r0, PAR+20
+        ld m3, r0, PAR+22
+        ld m4, r0, PAR+24
+        ld m5, r0, PAR+26
+        ld m6, r0, PAR+28
+        ld m7, r0, PAR+30
+        ld m8, r0, PAR+32
+        ld m9, r0, PAR+34
+        ld m10, r0, PAR+36
+        ld m11, r0, PAR+38
+        ld zs, r0, PAR+40
+        ld xc, r0, PAR+42
+        ld yc, r0, PAR+44
+        ld nz, r0, PAR+46
+        ld amb, r0, PAR+48
+        ld shd, r0, PAR+50
+        ld lx, r0, PAR+52
+        ld ly, r0, PAR+54
+        ld lz, r0, PAR+56
+        ldh cx0, r0, PAR+58
+        ldh cy0, r0, PAR+59
+        ldh cx1, r0, PAR+60
+        ldh cy1, r0, PAR+61
+        addi nof, nof, NRMT
+        li k23, K23
+        li bias, REXP
+        li emask, 0x7F800000
+        li vp, 0
+        li bo, 0
+        jal v_req
+; 8 corners at a time. The next ones (at the end the first triangles) are read meanwhile, into the other
+; half of the buffers
+v_blk:  ext tv, tva, 2, 3
+        sll tv, tv, 1
+        ext sv, sva, 2, 3
+        sll sv, sv, 1
+        addi tva, tva, 32
+        addi sva, sva, 96
+        addi tv, tv, TVB
+        addi sv, sv, STB
+        add tv, tv, bo
+        add sv, sv, bo
+        li cnt, 8
+        mwait
+        blt cnt, nv, v_more
+        ld a, r0, PAR+8
+        li b, TRB
+        rot a, a, 0, 5, 31
+        mrd a, b, 8+ST
+        addi a, a, 64
+        addi b, b, 32
+        mrd a, b, 4+ST
+        j v_loop
+v_req:  rot a, tva, 0, 5, 31
+        addi b, bo, TVB
+        mrd a, b, 8+ST
+        rot a, sva, 0, 5, 31
+        addi b, bo, STB
+        mrd a, b, 8+ST
+        addi a, a, 64
+        addi b, b, 32
+        mrd a, b, 8+ST
+        link vlr
+        jr vlr
+v_more: li a, SECB
+        xor bo, bo, a
+        jal v_req
+v_loop: ld kk, tv, 0
+        addi tv, tv, 2
+        ext x, kk, 0, 8
+        ext y, kk, 8, 8
+        ext z, kk, 16, 8
+        srl n, kk, 24
+        or x, x, k23
+        or y, y, k23
+        or z, z, k23
+        fsub x, x, k23
+        fsub y, y, k23
+        fsub z, z, k23
+        sll kk, n, 1
+        sll n, n, 2
+        ldh s, sv, 3
+        ldh t, sv, 5
+        fmul a, x, m8
+        fmul b, y, m9
+        fmul c, z, m10
+        fmul d, x, m0
+        fmul e, y, m1
+        fmul f, z, m2
+        fadd a, a, b
+        fmul g, x, m4
+        fadd c, c, m11
+        fmul h, y, m5
+        add n, n, kk
+        fmul kk, z, m6
+        add n, n, nof
+        ldh fl, sv, 0
+        fadd Z, a, c
+        fadd d, d, e
+        fadd f, f, m3
+        fadd g, g, h
+        fadd kk, kk, m7
+        sth s, vp, 2
+        sth t, vp, 3
+        fadd X, d, f
+        bge nz, Z, v_near
+v_1:    fadd Y, g, kk
+; 1 / z, with the light in between
+        ext a, Z, 14, 9
+        and b, Z, emask
+        ldh a, a, RTAB
+        ld d, n, 0
+        sub b, bias, b
+        ld e, n, 2
+        ld f, n, 4
+        rot a, a, 25, 7, 22
+        fmul d, d, lx
+        add a, a, b
+        fmul e, e, ly
+        fmul b, Z, a
+        fmul f, f, lz
+        addi sv, sv, 6
+        addi cnt, cnt, -1
+        fadd d, d, e
+        fsub b, two, b
+        addi nv, nv, -1
+        fmul a, a, b
+        fadd d, d, f
+        fmul b, Z, a
+        mov kk, amb
+        bge d, r0, v_lit
+        fmul d, d, shd
+        fsub b, two, b
+        ftrunc d, d, 0
+        fmul zi, a, b
+        add kk, kk, d
+        max kk, kk, r0
+        j v_2
+v_lit:  fsub b, two, b
+        fmul zi, a, b
+v_2:    sth kk, vp, 4
+        fmul X, X, zi
+        fmul Y, Y, zi
+        fmul zi, zi, zs
+        fadd X, X, xc
+        fadd Y, Y, yc
+        ftrunc X, X, 0
+        st zi, vp, 6
+        ftrunc Y, Y, 0
+        sth X, vp, 0
+        sth Y, vp, 1
+        bne clip, r0, v_clip
+v_3:    sth fl, vp, 5
+        addi vp, vp, 8
+        beq nv, r0, tris
+        bne.l cnt, r0, v_loop
+        j v_blk
+v_near: beq clip, r0, v_1
+        addi sv, sv, 6
+        addi cnt, cnt, -1
+        addi nv, nv, -1
+        li t0, 16
+        or fl, fl, t0
+        j v_3
+v_clip: bge.l X, cx0, v_c1
+        addi fl, fl, 1
+v_c1:   bge.l Y, cy0, v_c2
+        addi fl, fl, 2
+v_c2:   bge.l cx1, X, v_c3
+        addi fl, fl, 4
+v_c3:   bge.l cy1, Y, v_3
+        addi fl, fl, 8
+        j v_3
+
+; ---------------------------------------------------------------- its triangles
+.reg nt=3 tp=4 ti=5 lf=6 seam=7 kf=8 pit=10 tn=11 mo=25 v0=12 v1=13 v2=14 ff=15
+.reg u0=16 u1=17 u2=18 y0=19 y1=20 y2=21 p00=22 p01=23 p10=24 p11=26 den=27 inv=28
+.reg sx=29 tx=30 gx=31 zx=32 sy=33 ty=34 gy=35 zy=36 fzx=37
+.reg l0=16 l1=17 l2=18 r0_=19 r1_=20 r2_=21 hl=22 hr=23 ul=24 ue=26 ub=27 um=28 uh=57
+.reg ur=33 re=34 rb=35 rm=36 rh=38 ss=39 st_=41 sl=48 sz=49 as=50 at=51 al=52 az_=53 xl=54 row=55 v=58
+.reg zy2=9 sy2=12 ty2=13 gy2=14 cf=63 ebp_=2 dbias=43 emk=62
+tris:   ld nt, r0, PAR+2
+        srl nt, nt, 16
+        ld tp, r0, PAR+8
+        ld lf, r0, PAR+62
+        li ti, 0
+        li kf, KF
+        li pit, 320
+        li mo, -1
+        li emk, 0x7F800000
+        li ebp_, EB
+        st r0, r0, TBO
+t_blk:  ld t3, r0, TBO           ; 4 triangles, the next ones are read meanwhile
+        ext tn, tp, 2, 3
+        sll tn, tn, 1
+        add tn, tn, t3
+        addi tn, tn, TRB
+        addi tp, tp, 64
+        addi t2, ti, 4
+        mwait
+        bge t2, nt, t_loop
+        li t2, SECB
+        xor t3, t3, t2
+        st t3, r0, TBO
+        rot t0, tp, 0, 5, 31
+        addi t1, t3, TRB
+        mrd t0, t1, 8+ST
+        addi t0, t0, 64
+        addi t1, t1, 32
+        mrd t0, t1, 4+ST
+t_loop: beq ti, nt, t_end
+        ld v0, tn, 2
+        ld v1, tn, 4
+        ld v2, tn, 6
+        ld ff, tn, 0
+        sll v0, v0, 3
+        sll v1, v1, 3
+        sll v2, v2, 3
+        li cf, 0
+        bne clip, r0, t_clip
+t_1:    ldh u2, v2, 0
+        ldh u0, v0, 0
+        ldh u1, v1, 0
+        ldh y2, v2, 1
+        ldh y0, v0, 1
+        ldh y1, v1, 1
+        sub p00, u0, u2
+        sub p10, u1, u2
+        sub p01, y0, y2
+        sub p11, y1, y2
+        imul t1, p00, p11
+        imul t0, p10, p01
+        addi ti, ti, 1
+        addi tn, tn, 8
+        sub den, t1, t0          ; -d
+        blt r0, den, tri
+t_nx:   li t0, 3
+        and t0, t0, ti
+        bne.l t0, r0, t_loop
+        beq ti, nt, t_end
+        j t_blk
+t_end:  beq clip, r0, t_e2
+        st mo, ebp_, 0
+        st mo, ebp_, 2
+        mwr lf, ebp_, 1
+        mwait
+t_e2:   ring base
+        j next
+
+t_clip: ldh t0, v0, 5
+        ldh t1, v1, 5
+        ldh t2, v2, 5
+        and t3, t0, t1
+        or cf, t0, t1
+        and t3, t3, t2
+        or cf, cf, t2
+        ext t3, t3, 0, 5
+        ext t0, cf, 4, 1
+        ext cf, cf, 0, 4
+        bne t3, r0, t_out
+        beq.l t0, r0, t_1
+        st ti, ebp_, 0           ; crosses the near plane
+        st r0, ebp_, 2
+        mwr lf, ebp_, 1
+        addi lf, lf, 8
+        mwait
+t_out:  addi ti, ti, 1
+        addi tn, tn, 8
+        j t_nx
+
+; steps along a line (x) and down (y): (t0 p11 - t1 p01) / den, (t1 p00 - t0 p10) / den
+tri:    add p00, p00, kf
+        add p01, p01, kf
+        add p10, p10, kf
+        add p11, p11, kf
+        add t0, den, kf
+        fsub p00, p00, kf
+        fsub p01, p01, kf
+        fsub p10, p10, kf
+        fsub p11, p11, kf
+        fsub t0, t0, kf
+        ldh sx, v0, 2
+        ldh tx, v1, 2
+        ldh gx, v2, 2
+        li seam, 0
+        bne.l ff, r0, tr_s
+        ld seam, r0, PAR+14
+        ldh t1, v0, 5
+        ldh t2, v1, 5
+        ldh t3, v2, 5
+        ext t1, t1, 5, 1
+        ext t2, t2, 5, 1
+        ext t3, t3, 5, 1
+        beq t1, r0, tr_s1
+        add sx, sx, seam
+tr_s1:  beq t2, r0, tr_s2
+        add tx, tx, seam
+tr_s2:  beq t3, r0, tr_s
+        add gx, gx, seam
+tr_s:   mov zy, t0
+        jal rcp
+        fmul t1, zy, t0          ; one more step: these steps are added up to 320 times
+        fsub t1, two, t1
+        fmul inv, t0, t1
+        sub sx, sx, gx           ; s
+        sub tx, tx, gx
+        add sx, sx, kf
+        add tx, tx, kf
+        ldh gx, v0, 3            ; t
+        ldh gy, v1, 3
+        ldh zy, v2, 3
+        fsub sx, sx, kf
+        fsub tx, tx, kf
+        sub gx, gx, zy
+        sub gy, gy, zy
+        fmul t0, sx, p11
+        fmul t1, tx, p01
+        fmul t2, tx, p00
+        fmul t3, sx, p10
+        add gx, gx, kf
+        add gy, gy, kf
+        fsub sx, t0, t1
+        fsub gx, gx, kf
+        fsub sy, t2, t3
+        fsub gy, gy, kf
+        fmul sx, sx, inv
+        fmul t0, gx, p11
+        fmul sy, sy, inv
+        fmul t1, gy, p01
+        fmul t2, gy, p00
+        fmul t3, gx, p10
+        ftrunc sx, sx, 16
+        fsub tx, t0, t1
+        ftrunc sy, sy, 16
+        fsub ty, t2, t3
+        ldh gx, v0, 4            ; light
+        ldh gy, v1, 4
+        ldh zy, v2, 4
+        fmul tx, tx, inv
+        fmul ty, ty, inv
+        sub gx, gx, zy
+        sub gy, gy, zy
+        add gx, gx, kf
+        add gy, gy, kf
+        fsub gx, gx, kf
+        fsub gy, gy, kf
+        ftrunc tx, tx, 16
+        ftrunc ty, ty, 16
+        ld zx, v0, 6             ; 1/z
+        fmul t0, gx, p11
+        fmul t1, gy, p01
+        fmul t2, gy, p00
+        fmul t3, gx, p10
+        ld zy, v1, 6
+        ld fzx, v2, 6
+        out 2, sx
+        fsub gx, t0, t1
+        fsub gy, t2, t3
+        out 3, tx
+        fsub zx, zx, fzx
+        fsub zy, zy, fzx
+        fmul gx, gx, inv
+        fmul gy, gy, inv
+        fmul t0, zx, p11
+        fmul t1, zy, p01
+        fmul t2, zy, p00
+        fmul t3, zx, p10
+        ceil gx, gx, 0
+        ceil gy, gy, 0
+        fsub fzx, t0, t1
+        fsub zy, t2, t3
+        out 4, gx
+        fmul fzx, fzx, inv
+        fmul zy, zy, inv
+; the top corner first (its number: l2 is the next one, l1 the one before)
+        blt y1, y0, to_12
+        blt y2, y0, to_2
+        mov l0, v0
+        mov l1, v2
+        mov l2, v1
+        j to_ok
+to_12:  blt y2, y1, to_2
+        mov l0, v1
+        mov l1, v0
+        mov l2, v2
+        j to_ok
+to_2:   mov l0, v2
+        mov l1, v1
+        mov l2, v0
+to_ok:  mov sy2, sy
+        mov ty2, ty
+        mov gy2, gy
+        ftrunc zx, fzx, 0
+        ftrunc zy2, zy, 0
+        mov r0_, l0
+        mov r1_, l2
+        mov r2_, l1
+        ldh v, l0, 1
+        out 5, zx
+        li hl, 0
+        li hr, 0
+        imul row, v, pit
+; a line; first the edges that begin here
+ln:     beq hl, r0, ledge
+ln_r:   beq hr, r0, redge
+ln_go:  bne cf, r0, ln_cl
+        sub t1, ur, ul
+        add t2, row, ul
+        bge r0, t1, ln_st
+ln_out: out 8, ss
+        out 9, st_
+        sll t1, t1, 18
+        out 10, sl
+        or t1, t1, t2
+        out 11, sz
+        out 12, t1
+ln_st:  addi hl, hl, -1
+        addi hr, hr, -1
+        add row, row, pit
+        add ss, ss, as
+        add st_, st_, at
+        add sl, sl, al
+        add sz, sz, az_
+        add ul, ul, ub
+        add ue, ue, um
+        blt.l ue, r0, ln_1
+        sub ue, ue, uh
+        addi ul, ul, 1
+        add ss, ss, sx
+        add st_, st_, tx
+        add sl, sl, xl
+        add sz, sz, zx
+ln_1:   add ur, ur, rb
+        add re, re, rm
+        blt.l re, r0, ln
+        sub re, re, rh
+        addi ur, ur, 1
+        j ln
+; clipped to the picture
+ln_cl:  ldh t3, r0, PAR+61
+        ldh t0, r0, PAR+59
+        imul t3, t3, pit
+        mov t1, ur
+        bge row, t3, t_nx
+        imul t3, t0, pit
+        min t1, t1, cx1
+        blt row, t3, ln_st
+        blt ul, cx0, ln_cx
+        sub t1, t1, ul
+        add t2, row, ul
+        bge r0, t1, ln_st
+        j ln_out
+ln_cx:  sub t3, cx0, ul
+        sub t1, t1, cx0
+        add t2, row, cx0
+        bge r0, t1, ln_st
+        imul t0, sx, t3
+        sll t1, t1, 18
+        or t1, t1, t2
+        imul t2, tx, t3
+        add t0, t0, ss
+        out 8, t0
+        add t2, t2, st_
+        out 9, t2
+        imul t0, gx, t3
+        add t3, t3, kf
+        fsub t3, t3, kf
+        add t0, t0, sl
+        out 10, t0
+        fmul t3, fzx, t3
+        ftrunc t3, t3, 0
+        add t3, t3, sz
+        out 11, t3
+        out 12, t1
+        j ln_st
+
+; the next left edge
+ledge:  blt l1, r0, t_nx
+        ldh t2, l0, 1
+        ldh t3, l1, 1
+        ldh ul, l0, 0
+        ldh t1, l1, 0
+        sub hl, t3, t2
+        mov t2, l0
+        mov l0, l1
+        mov l1, l2
+        li l2, -1
+        blt hl, r0, t_nx
+        beq hl, r0, ledge
+        ldh ss, t2, 2
+        ldh st_, t2, 3
+        ldh sl, t2, 4
+        ldh t3, t2, 5
+        ld sz, t2, 6
+        ext t3, t3, 5, 1
+        sll st_, st_, 16
+        beq.l t3, r0, le_1
+        add ss, ss, seam
+le_1:   sll ss, ss, 16
+        ftrunc sz, sz, 0
+        li t0, 1
+        mov uh, hl
+        beq hl, t0, ln_r
+        sub t1, t1, ul
+        mov t2, hl
+        jal div
+        mov ub, t1
+        mov um, t2
+        li ue, -1
+        mov xl, gx
+        bge ub, r0, le_2
+        addi xl, xl, -1
+le_2:   imul as, sx, ub
+        imul at, tx, ub
+        imul al, xl, ub
+        add t0, ub, kf
+        fsub t0, t0, kf
+        add as, as, sy2
+        add at, at, ty2
+        add al, al, gy2
+        fmul t0, fzx, t0
+        ftrunc az_, t0, 0
+        add az_, az_, zy2
+        j ln_r
+
+redge:  blt r1_, r0, t_nx
+        ldh t2, r0_, 1
+        ldh t3, r1_, 1
+        ldh ur, r0_, 0
+        ldh t1, r1_, 0
+        sub hr, t3, t2
+        mov r0_, r1_
+        mov r1_, r2_
+        li r2_, -1
+        blt hr, r0, t_nx
+        beq hr, r0, redge
+        li t0, 1
+        mov rh, hr
+        beq hr, t0, ln_go
+        sub t1, t1, ur
+        mov t2, hr
+        jal div
+        mov rb, t1
+        mov rm, t2
+        li re, -1
+        j ln_go
+
+; t1 = floor (t1 / t2), t2 = the rest; t2 > 0
+div:    add t0, t2, kf
+        fsub t0, t0, kf
+        add t3, t1, kf
+        fsub t3, t3, kf
+        ext v, t0, 14, 9
+        ldh v, v, RTAB
+        and t0, t0, emk
+        sub t0, dbias, t0
+        rot v, v, 25, 7, 22
+        add v, v, t0
+        fmul t3, t3, v
+        ftoi t3, t3, 0
+        imul v, t3, t2
+        sub t1, t1, v            ; rest
+dv_1:   blt.l t1, r0, dv_n
+        blt.l t1, t2, dv_ok
+        sub t1, t1, t2
+        addi t3, t3, 1
+        beq.l r0, r0, dv_1       ; (j would lose the return address)
+dv_n:   add t1, t1, t2
+        addi t3, t3, -1
+        blt t1, r0, dv_n
+dv_ok:  mov t2, t1
+        mov t1, t3
+        link v
+        jr v

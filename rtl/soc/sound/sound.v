@@ -203,6 +203,9 @@ always @(posedge clk) begin
 	end
 end
 
+`ifdef QUAKE_DRAW
+wire [7:0] saa1_l = 8'd0, saa1_r = 8'd0, saa2_l = 8'd0, saa2_r = 8'd0;   // (no room)
+`else
 wire [7:0] saa1_l,saa1_r;
 saa1099 ssa1
 (
@@ -230,6 +233,7 @@ saa1099 ssa2
 	.out_l(saa2_l),
 	.out_r(saa2_r)
 );
+`endif
 
 wire [8:0] cms_l = {1'b0, saa1_l} + {1'b0, saa2_l};
 wire [8:0] cms_r = {1'b0, saa1_r} + {1'b0, saa2_r};

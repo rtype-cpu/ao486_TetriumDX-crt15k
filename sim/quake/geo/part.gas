@@ -1,0 +1,189 @@
+; Quake: particles. Each one is drawn as a small square of one colour, then moved and aged (R_DrawParticles).
+; Command 10: 84 words, see hwmob.c. The ones still alive are written back without
+; gaps, and their number at the end.
+.def PPR    0x1100       ; the command: 84 words
+.def PTY    PPR+56       ; per type: ramp speed, x y speed's growth, z speed's growth, gravity
+.def PRM    PTY+64-48    ; ramps of types 3 to 5, floats, < 0: gone
+.def PBF    0x1700       ; a particle, 48 bytes; the next one is 32 further
+.reg pp=3 cnt=4 idx=5 hi=6 cb=7 pox=10 poy=11 poz=12 prx=13 pry=14 prz=15 pux=16 puy=17 puz=18 pnx=19 pny=20 pnz=21
+.reg pxc=22 pyc=23 pft=24 now=25 zmin=26 pxl=27 pxr=28 pyt=29 pyb=30 pmin=31 pmax=32 k320=33
+.reg x=34 y=35 z=36 vx=37 vy=38 vz=39 ra=48 pc=49 ty=50 pt=51 dx=52 dy=53 dz=54 qa=55 qb=56 qc=57 qd=58 one=59 k8=61 res=62 k32=63 wp=8 alive=51
+part:   sll t1, rp, 2
+        add t1, t1, base
+        li t2, PPR
+        li t3, PPR+5*32
+pa_h:   mrd t1, t2, 8
+        addi t1, t1, 64
+        addi t2, t2, 32
+        bne.l t2, t3, pa_h
+        mrd t1, t2, 2
+        addi rp, rp, 84
+        li cb, PBF
+        li idx, 0
+        li hi, 0
+        li one, 1
+        li k8, 8
+        li k320, 320
+        li k32, 32
+        mwait
+        st r0, r0, NRM           ; the normals are gone
+        ld t0, r0, PPR
+        ld pp, r0, PPR+2
+        ld wp, r0, PPR+2
+        ext cnt, t0, 0, 16
+        mrd pp, cb, 6
+        ld pox, r0, PPR+4
+        ld poy, r0, PPR+6
+        ld poz, r0, PPR+8
+        ld prx, r0, PPR+10
+        ld pry, r0, PPR+12
+        ld prz, r0, PPR+14
+        ld pux, r0, PPR+16
+        ld puy, r0, PPR+18
+        ld puz, r0, PPR+20
+        ld pnx, r0, PPR+22
+        ld pny, r0, PPR+24
+        ld pnz, r0, PPR+26
+        ld pxc, r0, PPR+28
+        ld pyc, r0, PPR+30
+        ld pft, r0, PPR+32
+        ld now, r0, PPR+34
+        ld zmin, r0, PPR+36
+        ld pxl, r0, PPR+38
+        ld pxr, r0, PPR+40
+        ld pyt, r0, PPR+42
+        ld pyb, r0, PPR+44
+        ld pmin, r0, PPR+46
+        ld pmax, r0, PPR+48
+        ld t0, r0, PPR+50
+        out 0, t0                ; colours as a texture
+        li t0, 256
+        out 1, t0
+        out 2, r0                ; all steps are 0
+        out 3, r0
+        out 4, r0
+        out 5, r0
+        out 9, r0
+        ld t0, r0, PPR+52
+        out 10, t0
+        ld res, r0, PPR+54
+pa_l:   mwait
+        addi t0, pp, 48
+        xor t1, cb, k32          ; the other buffer
+        ld t2, cb, 18
+        ld x, cb, 0
+        mrd t0, t1, 6            ; the next one meanwhile
+        fsub t2, t2, now
+        ld y, cb, 2
+        ld z, cb, 4
+        blt t2, r0, pa_nx        ; not alive
+        ld vx, cb, 10
+        ld vy, cb, 12
+        ld vz, cb, 14
+        ld ty, cb, 20
+        fsub dx, x, pox
+        fsub dy, y, poy
+        fsub dz, z, poz
+        fmul qa, vx, pft
+        fmul qb, vy, pft
+        fmul qc, vz, pft
+        sll pt, ty, 3
+        ld ra, cb, 16
+        fadd x, x, qa
+        fadd y, y, qb
+        fadd z, z, qc
+        ld qa, pt, PTY+2
+        ld qb, pt, PTY+4
+        ld qc, pt, PTY+6
+        ld qd, pt, PTY
+        li alive, 1
+        st x, cb, 0
+        fmul x, vx, qa
+        st y, cb, 2
+        fmul y, vy, qa
+        st z, cb, 4
+        fmul z, vz, qb
+        fadd ra, ra, qd
+        fadd vx, vx, x
+        fadd vy, vy, y
+        fadd vz, vz, z
+        ld pc, cb, 6
+        st vx, cb, 10
+        st vy, cb, 12
+        fadd vz, vz, qc
+        beq qd, r0, pa_s         ; no ramp
+        st ra, cb, 16
+        ftrunc t2, ra, 0
+        sll t3, ty, 4
+        bge.l t2, k8, pa_d
+        sll t2, t2, 1
+        add t3, t3, t2
+        ld t2, t3, PRM
+        blt.l t2, r0, pa_d
+        st t2, cb, 6
+        j pa_s
+pa_d:   li alive, 0
+pa_s:   st vz, cb, 14
+        fmul t0, dx, pnx
+        fmul t1, dy, pny
+        fmul t2, dz, pnz
+        fmul qa, dx, prx
+        fmul qb, dy, pry
+        beq alive, r0, pa_g
+        mwr wp, cb, 6
+        addi wp, wp, 48
+        addi hi, hi, 1
+pa_g:
+        fadd t0, t0, t1
+        fmul qc, dz, prz
+        fmul x, dx, pux
+        fmul y, dy, puy
+        fadd t0, t0, t2
+        fmul z, dz, puz
+        fadd qa, qa, qb
+        fsub t1, t0, zmin
+        fadd x, x, y
+        blt t1, r0, pa_nx
+        jal rcp
+        fadd qa, qa, qc
+        fadd x, x, z
+        ftrunc t3, t0, 15
+        fmul qa, qa, t0
+        fmul x, x, t0
+        ftrunc pc, pc, 16
+        fadd qa, qa, pxc
+        fsub x, pyc, x
+        srl t1, t3, 7
+        max t1, t1, pmin
+        ftrunc qa, qa, 0         ; x on the screen
+        ftrunc x, x, 0           ; y
+        min t1, t1, pmax         ; size
+        blt qa, pxl, pa_nx
+        blt pxr, qa, pa_nx
+        blt x, pyt, pa_nx
+        blt pyb, x, pa_nx
+        sll t2, x, 8
+        sll x, x, 6
+        add t2, t2, qa
+        add t2, t2, x
+        sll qa, t1, 18
+        add t2, t2, qa
+        sll t3, t3, 16
+        out 8, pc
+        out 11, t3
+pa_r:   out 12, t2
+        sub t1, t1, one
+        add t2, t2, k320
+        bne.l t1, r0, pa_r
+pa_nx:  addi idx, idx, 1
+        addi pp, pp, 48
+        xor cb, cb, k32
+        bne.l idx, cnt, pa_l
+        mwait
+        li t0, 0x10000
+        add hi, hi, t0
+        st hi, r0, PBF
+        st r0, r0, PBF+2
+        li t0, PBF
+        mwr res, t0, 1
+        j next

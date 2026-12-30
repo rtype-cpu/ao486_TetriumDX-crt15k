@@ -1,0 +1,953 @@
+; Quake: edges and visible spans (see quake_geo.sv for the processor, hwedge.c for the commands)
+; local memory (16-bit units)
+.def SURF   0            ; 1024 surfaces: next, prev, key, state << 13 | first span
+.def HEAD   0x1000       ; per screen line: first new edge
+.def ACT    0x1100       ; 2 x 160 active edges: u, step, w2, -
+.def ACTN   0x500
+.def ACTF   0x4F0        ; the last place of a list of active edges
+.def NEWL   0x1B00       ; new edges of a line, sorted: as above
+.def VC     0x1700       ; 64 vertices: number, x, y, z, 1/z, u, v, outside of planes. Lost in a scan (ACT)
+.def VS     0x1F00       ; 32 words for other things
+.def RTAB   0x1D00       ; 512 x first guess of 1 / m, 16 bits after the point
+; two surfaces with the same key: 1/z of the last ones (8 x surface, 1/z at (0, 0), its steps in x, y)
+.def FCA    0x1F40
+.def EB     0x1F80       ; 8 words out, a ring of 8
+.def CMD    0x1FC0       ; 4 words
+.def FEB    0x16C0       ; 8 corners of a face, a ring: edge | vertex << 16 | direction << 31, x, y, z
+.def VXB    0x1FDC       ; a vertex, or two
+.def CVB    0x1FE8       ; left enter; exit at + 6 (3 words each)
+.def FLG    0x1FF4       ; left, right clipped
+.def LRS    0x1FF6
+.def NRM    0x1680       ; model.gas: the normals are here
+; mrd with + ST: data that never changes. The game keeps it out of L1 when it has been loaded
+.def ST     16
+.def TBL    0x1FFA       ; the table is there
+.def ETG    0x1500       ; edges done lately, by number: number << 13 | its direction << 12 | place in the edge list, 0: none
+.def EZN    0x1BE0       ; their largest 1/z
+.def EDX    0x1CE0       ; the next edge
+.def CCH    0x1CE4       ; 1: the edge isn't cut
+.def CIX    0x1CE6       ; its place in ETG
+.def CNO    0x1CE8       ; its number, direction
+.def CNE    0x1CEA       ; edges before it
+.def CNZ    0x1CEC       ; 1/z before it
+.def RETF   0x1FFC       ; 1: faces come from walk.gas
+.def CVR    0x1B00       ; right enter, exit (in NEWL, not in use then)
+.def KTAB   0x1B10       ; 4 clip planes
+.def MAXE   4095
+; while edges are collected
+.reg rp=1 base=2 ns=3 ne=4 nsp=5 ebp=6 sfb=7 resn=8 r1a=9 spb=10 edb=11 ax2=12 ay2=13 az2=14 dd=15
+.reg xc=16 yc=17 xs=18 ys=19 uminf=20 umaxf=21 vminf=22 vmaxf=23 umin=24 umax=25
+.reg m0=26 m1=27 m2=28 m3=29 m4=30 m5=31 m6=32 m7=33 m8=34 ox=35 oy=36 oz=37 vb=38 eb=39
+.reg two=40 near=41 r1b=42 r1c=43
+.reg t0=44 t1=45 t2=46 t3=47 ax=48 ay=49 az=50 bx=51 by=52 bz=53 pa=54 pb=55 clip=56 sw=57 nzi=58 k=59 lr=60 i=61 se=62 lr2=63
+.def SAV    0x1B18       ; kept for the scan: y, x, first list of spans
+.def REXP 0x7E800000       ; exponent of 0.5 + that of 1
+
+start:  ring base
+        st r0, r0, RETF
+        li two, f(2.0)
+        li near, f(0.01)
+        li rp, 0
+        li i, 0
+; table of 1 / 1.m by four Newton steps, only once
+        li t2, 0x5A17AB1E
+        ld t0, r0, TBL
+        beq t0, t2, next
+        st t2, r0, TBL
+tab:    sll t0, i, 14
+        li t1, 0x3F802000
+        add t0, t0, t1           ; 1 + (i + 0.5) / 512
+        li t1, 0x7EF311C3
+        sub t1, t1, t0
+        li k, 4
+tab1:   fmul t2, t0, t1
+        fsub t2, two, t2
+        fmul t1, t1, t2
+        addi k, k, -1
+        bne.l k, r0, tab1
+        srl t1, t1, 7
+        addi t2, i, RTAB
+        sth t1, t2, 0
+        addi i, i, 1
+        li t2, 512
+        bne.l i, t2, tab
+
+; ---------------------------------------------------------------- commands
+next:   mwait
+        done rp
+idle:   wp t0
+        beq.l t0, rp, idle
+        sll t1, rp, 2
+        add t1, t1, base
+        li t2, CMD
+        mrd t1, t2, 2
+        mwait
+        ld t0, r0, CMD
+        srl t2, t0, 24
+        li t3, 3
+        beq t2, t3, face
+        li t3, 4
+        beq t2, t3, bface
+        li t3, 5
+        beq t2, t3, scan
+        li t3, 6
+        beq t2, t3, model
+        li t3, 7
+        beq t2, t3, copy
+        li t3, 8
+        beq t2, t3, walk
+        li t3, 9
+        beq t2, t3, flag
+        li t3, 10
+        beq t2, t3, part
+        li t3, 2
+        beq t2, t3, viewc
+        li t3, 1
+        bne t2, t3, bad
+; begin a frame: 20 words
+        li t2, VS
+        mrd t1, t2, 8
+        addi t1, t1, 64
+        addi t2, t2, 32
+        mrd t1, t2, 4
+        addi rp, rp, 22
+        mwait
+        ld t0, r0, VS+2
+        ld t1, r0, VS+4
+        ld t2, r0, VS+38
+        st t0, r0, SAV
+        st t1, r0, SAV+2
+        st t2, r0, SAV+4
+        ld umin, r0, VS+6
+        ld umax, r0, VS+8
+        ld t0, r0, VS+10
+        ld t1, r0, VS+12
+        ld t2, r0, VS+14
+        ld t3, r0, VS+16
+        st t0, r0, KTAB
+        st t1, r0, KTAB+2
+        st t2, r0, KTAB+4
+        st t3, r0, KTAB+6
+        ld xc, r0, VS+18
+        ld yc, r0, VS+20
+        ld xs, r0, VS+22
+        ld ys, r0, VS+24
+        ld uminf, r0, VS+26
+        ld umaxf, r0, VS+28
+        ld vminf, r0, VS+30
+        ld vmaxf, r0, VS+32
+        fkey uminf, uminf
+        fkey umaxf, umaxf
+        fkey vminf, vminf
+        fkey vmaxf, vmaxf
+        ld sfb, r0, VS+34
+        ld resn, r0, VS+36
+        ld spb, r0, VS+40
+        ld edb, r0, VS+42
+        li ne, 1
+        li ns, 2
+        li nsp, 0
+        li ebp, EB
+        li t0, 0x7FFF
+        sth t0, r0, SURF+4+2     ; the background, surface 1
+        sth r0, r0, SURF+4+3
+        li t0, HEAD
+        li t1, HEAD+256
+clrh:   st r0, t0, 0
+        st r0, t0, 2
+        addi t0, t0, 4
+        bne.l t0, t1, clrh
+        j next
+; copy memory (the picture to the screen): from, to (64-byte aligned), 64-byte pieces
+copy:   ld t1, r0, CMD+2
+        ld t2, r0, CMD+4
+        ld t3, r0, CMD+6
+        li t0, VS
+copy1:  mrd t1, t0, 8
+        mwr t2, t0, 8
+        addi t1, t1, 64
+        addi t2, t2, 64
+        addi t3, t3, -1
+        bne.l t3, r0, copy1
+        addi rp, rp, 4
+        j next
+; say that all before this is done: address (physical)
+flag:   ld t1, r0, CMD+2
+        li ebp, EB               ; (model.gas uses the register)
+        li t0, 1
+        st t0, ebp, 0
+        st r0, ebp, 2
+        mwr t1, ebp, 1
+        jal ebnext
+        addi rp, rp, 2
+        j next
+bad:    li rp, 0
+        j bad
+
+; ---------------------------------------------------------------- view: 16 words
+viewc:  li t2, VC
+        mrd t1, t2, 8
+        addi rp, rp, 16
+        mwait
+        ld m0, r0, VC+2
+        ld m1, r0, VC+4
+        ld m2, r0, VC+6
+        ld m3, r0, VC+8
+        ld m4, r0, VC+10
+        ld m5, r0, VC+12
+        ld m6, r0, VC+14
+        ld m7, r0, VC+16
+        ld m8, r0, VC+18
+        ld ox, r0, VC+20
+        ld oy, r0, VC+22
+        ld oz, r0, VC+24
+        li t0, VC
+        li t1, VC+1024
+        li t2, -1
+clrv:   st t2, t0, 0
+        addi t0, t0, 16
+        bne.l t0, t1, clrv
+        li t0, ETG
+        li t1, ETG+256
+clre:   st t2, t0, 0
+        st t2, t0, 2
+        addi t0, t0, 4
+        bne.l t0, t1, clre
+        j next
+
+; ---------------------------------------------------------------- a face of the world or an unclipped model
+face:   addi rp, rp, 4
+face2:  jal fbegin
+        ld se, r0, CMD+4         ; the face's corners in memory: as in FEB, the first one again at the end
+        ext clip, t0, 16, 4
+        ext i, t0, 0, 16
+        ld t2, r0, RETF
+        li eb, 0                 ; the corner in use
+        addi vb, i, -3           ; more than 4 of them?
+        bne.l t2, r0, f_nw       ; walk.gas has asked for the first 4
+        li t2, FEB
+        mrd se, t2, 8+ST
+f_nw:   bge.l r0, vb, f_edge
+f_more: li t2, FEB+32            ; the other half of FEB
+        sub t2, t2, eb
+        addi se, se, 64
+        addi vb, vb, -4
+        mrd se, t2, 8+ST
+f_edge: mwait
+        ld t0, eb, FEB
+        addi t2, eb, 8
+        ext pa, t0, 0, 16
+        ext sw, t0, 31, 1        ; 1: the edge goes the other way
+        rot t1, pa, 31, 1, 7
+        ld t3, t1, ETG
+        ext t2, t2, 0, 6
+        srl t0, t3, 13
+        beq t0, pa, f_hit
+        addi t2, t2, FEB
+        sll pa, pa, 1
+        or pa, pa, sw
+        st t1, r0, CIX
+        addi t1, eb, FEB
+        st pa, r0, CNO
+        st ne, r0, CNE
+        st nzi, r0, CNZ
+        li nzi, 0
+        li t3, 1
+        st t3, r0, CCH
+        beq sw, r0, f_dir
+        mov t1, t2
+        addi t2, eb, FEB
+f_dir:
+        jal vert
+        mov pa, t0
+        mov t1, t2
+        ld ax, pa, 2
+        ld ay, pa, 4
+        ld az, pa, 6
+        jal vert
+        bne.l t0, pa, f_two
+        mov pa, r0               ; both in the same place
+f_two:  mov pb, t0
+        ld bx, pb, 2
+        ld by, pb, 4
+        ld bz, pb, 6
+        li k, 0
+        li lr2, 0
+        beq pa, r0, f_sl
+        ld t0, pa, 14            ; outside of which clip planes
+        ld t1, pb, 14
+        and t0, t0, clip
+        and t1, t1, clip
+        or t2, t0, t1
+        beq t2, r0, f_all        ; none
+        beq t0, t1, f_af         ; both outside of the same
+f_sl:   jal edge
+f_af:   ld t0, r0, CCH
+        ld t1, r0, CNZ
+        beq t0, r0, f_nc
+        ld t2, r0, CIX
+        ld t3, r0, CNO
+        ld t0, r0, CNE
+        sll t3, t3, 12
+        st nzi, t2, EZN
+        beq t0, ne, f_c0
+        or t3, t3, t0
+f_c0:   st t3, t2, ETG
+f_nc:   max nzi, nzi, t1
+f_nx:   addi i, i, -1
+        beq i, r0, f_end
+        addi eb, eb, 8
+        ext eb, eb, 0, 6
+        ext t0, eb, 0, 5
+        bne.l t0, r0, f_edge
+        bge.l r0, vb, f_edge
+        j f_more                 ; a half is done
+
+; the edge was done for the face on its other side
+f_hit:  mov t2, t3
+        ld t3, t1, EZN
+        ext t0, t2, 0, 12
+        ext t1, t2, 12, 1
+        max nzi, nzi, t3
+        beq t0, r0, f_nx
+        sll t0, t0, 4
+        add t0, t0, edb
+        li t3, VXB
+        mrd t0, t3, 2
+        xor sw, sw, t1           ; 1: the other way round
+        mwait
+        ld t0, r0, VXB+6
+        ld t2, r0, VXB+4
+        srl pb, t0, 16
+        srl t1, t2, 31
+        xor sw, sw, t1
+        ext t1, t2, 16, 12
+        sll t2, sw, 31
+        sll t1, t1, 16
+        sll t3, ns, 2
+        or t2, t2, t1
+        ld t0, r0, VXB
+        ld t1, r0, VXB+2
+        or t2, t2, t3
+        jal emit
+        j f_nx
+emit:   link lr
+        st lr, r0, LRS
+        j e_em
+
+fbegin: ld t1, r0, CMD+2
+        sll t2, ns, 2
+        sth t1, t2, SURF+2
+        sth r0, t2, SURF+3
+        li nzi, 0
+        st r0, r0, FLG         ; left, right clipped
+        link lr
+        jr lr
+
+; all edges done: the clipped sides
+f_end:  li sw, 0
+        li pa, 0
+        li pb, 0
+        ld t0, r0, FLG
+        beq.l t0, r0, f_out
+        ext t1, t0, 0, 1
+        beq t1, r0, f_right
+        ld ax, r0, CVB+6
+        ld ay, r0, CVB+8
+        ld az, r0, CVB+10
+        ld bx, r0, CVB
+        ld by, r0, CVB+2
+        ld bz, r0, CVB+4
+        li k, 1
+        li lr2, 0
+        jal edge
+        ld t0, r0, FLG
+f_right: ext t1, t0, 1, 1
+        beq t1, r0, f_out
+        ld ax, r0, CVR+6
+        ld ay, r0, CVR+8
+        ld az, r0, CVR+10
+        ld bx, r0, CVR
+        ld by, r0, CVR+2
+        ld bz, r0, CVR+4
+        li k, 2
+        li lr2, 1                ; only its 1/z
+        jal edge
+f_out:  st nzi, ebp, 0
+        sll t0, ns, 3
+        add t0, t0, resn
+        mwr t0, ebp, 1
+        jal ebnext
+        li t0, 1023
+        ld t1, r0, RETF
+        beq ns, t0, f_ful
+        addi ns, ns, 1
+f_ful:  beq t1, r0, next
+        j w_ret
+
+ebnext: addi ebp, ebp, 8
+        li t0, EB+64
+        link lr
+        beq ebp, t0, ebwrap
+        jr lr
+ebwrap: li ebp, EB
+        jr lr
+
+; ---------------------------------------------------------------- a clipped model's face: points in the list
+bface:  jal fbegin
+        ext clip, t0, 16, 4
+        ext i, t0, 0, 16
+        sll se, rp, 2
+        add se, se, base
+        addi se, se, 8
+        addi rp, rp, 2
+b_edge: addi rp, rp, 6
+        li t2, VXB
+        mrd se, t2, 3
+        addi se, se, 24
+        mwait
+        ld t0, r0, VXB
+        ld t1, r0, VXB+2
+        ld t2, r0, VXB+4
+        jal view
+        mov ax, t0
+        mov ay, t1
+        mov az, t2
+        ld t0, r0, VXB+6
+        ld t1, r0, VXB+8
+        ld t2, r0, VXB+10
+        jal view
+        mov bx, t0
+        mov by, t1
+        mov bz, t2
+        li pa, 0
+        li pb, 0
+        li sw, 0
+        li k, 0
+        li lr2, 0
+        jal edge
+        addi i, i, -1
+        bne.l i, r0, b_edge
+        j f_end
+
+; view: (t0, t1, t2) to view space
+view:   fsub t0, t0, ox
+        fsub t1, t1, oy
+        fsub t2, t2, oz
+        fmul ax2, t0, m0
+        fmul ay2, t0, m3
+        fmul az2, t0, m6
+        fmul t0, t1, m1
+        fmul t3, t1, m4
+        fmul t1, t1, m7
+        fadd ax2, ax2, t0
+        fadd ay2, ay2, t3
+        fadd az2, az2, t1
+        fmul t0, t2, m2
+        fmul t1, t2, m5
+        fmul t2, t2, m8
+        link lr
+        fadd t0, ax2, t0
+        fadd t1, ay2, t1
+        fadd t2, az2, t2
+        jr lr
+; the corner at t1: t0 = its place in VC. Keeps t2
+vert:   ld t3, t1, 0
+        rot t0, t3, 12, 4, 9
+        ext t3, t3, 16, 15       ; vertex number
+        addi t0, t0, VC
+        ld by, t0, 0
+        beq.l by, t3, v_ret
+        st t3, t0, 0
+        st r0, t0, 8
+        mov pb, t0
+        mov by, t2
+        link bz
+        ld t0, t1, 2
+        ld t2, t1, 6
+        ld t1, t1, 4
+        jal view
+        st t0, pb, 2
+        ld t3, r0, KTAB
+        st t1, pb, 4
+        ld ax2, r0, KTAB+2
+        st t2, pb, 6
+        ld ay2, r0, KTAB+4
+        ld az2, r0, KTAB+6
+        fmul t3, t0, t3
+        fmul ax2, t0, ax2
+        fmul ay2, t1, ay2
+        fmul az2, t1, az2
+        mov t0, pb
+        fadd t3, t3, t2
+        fadd ax2, ax2, t2
+        fadd ay2, ay2, t2
+        fadd az2, az2, t2
+        rot t3, t3, 31, 0, 0
+        rot ax2, ax2, 30, 1, 1
+        rot ay2, ay2, 29, 2, 2
+        rot az2, az2, 28, 3, 3
+        or t3, t3, ax2
+        or ay2, ay2, az2
+        or t3, t3, ay2
+        st t3, pb, 14
+        mov t2, by
+        jr bz
+v_ret:  link lr
+        jr lr
+
+; ---------------------------------------------------------------- an edge from (ax ay az) to (bx by bz)
+; pa, pb: place in VC or 0. k: first plane. sw: b comes first in the winding. lr2: only for 1/z
+f_all:  jal edge0
+        j f_af
+edge0:  link lr
+        st lr, r0, LRS
+        j e_in
+edge:   link lr
+        st lr, r0, LRS
+        beq.l clip, r0, e_in
+e_pl:   li t0, 4
+        beq k, t0, e_in
+        addi t0, k, 0
+        li t1, 1
+        beq t0, r0, e_k0
+        beq t0, t1, e_k1
+        li t1, 2
+        beq t0, t1, e_k2
+        ext t2, clip, 3, 1
+        j e_ky
+e_k2:   ext t2, clip, 2, 1
+e_ky:   beq t2, r0, e_pn
+        ld t3, r0, KTAB+4
+        beq t0, t1, e_ky2
+        ld t3, r0, KTAB+6
+e_ky2:  fmul t0, ay, t3
+        fmul t1, by, t3
+        j e_d
+e_k0:   ext t2, clip, 0, 1
+        beq t2, r0, e_pn
+        ld t3, r0, KTAB
+        j e_kx
+e_k1:   ext t2, clip, 1, 1
+        beq t2, r0, e_pn
+        ld t3, r0, KTAB+2
+e_kx:   fmul t0, ax, t3
+        fmul t1, bx, t3
+e_d:    fadd t0, t0, az
+        fadd t1, t1, bz
+        or t2, t0, t1
+        bge.l t2, r0, e_pn       ; both inside
+        and t2, t0, t1
+        blt.l t2, r0, e_ret      ; both outside
+        mov dd, t0
+        fsub t0, t0, t1
+        rot t0, t0, 0, 0, 30
+        jal rcp
+        rot t1, dd, 0, 0, 30
+        fmul t0, t0, t1
+        fsub t1, bx, ax
+        fsub t2, by, ay
+        fsub t3, bz, az
+        fmul t1, t1, t0
+        fmul t2, t2, t0
+        fmul t3, t3, t0
+        fadd t1, t1, ax
+        fadd t2, t2, ay
+        fadd t3, t3, az
+        srl t0, dd, 31           ; 0: a was inside, the edge leaves
+        beq t0, r0, e_cb
+        mov ax, t1
+        mov ay, t2
+        mov az, t3
+        li pa, 0
+        j e_cs
+e_cb:   mov bx, t1
+        mov by, t2
+        mov bz, t3
+        li pb, 0
+e_cs:   xor t0, t0, sw           ; 0: exit
+        st r0, r0, CCH
+        li dd, 1
+        bltu dd, k, e_pn
+        beq k, dd, e_cr
+        li dd, CVB
+        j e_cw
+e_cr:   li dd, CVR
+e_cw:   bne t0, r0, e_ce
+        addi dd, dd, 6
+e_ce:   st t1, dd, 0
+        st t2, dd, 2
+        st t3, dd, 4
+        ld t0, r0, FLG
+        addi t1, k, 1            ; bit 0 left, bit 1 right
+        or t0, t0, t1
+        st t0, r0, FLG
+e_pn:   addi k, k, 1
+        j e_pl
+
+; projection
+e_in:   beq pa, r0, e_pa
+        ld t0, pa, 8
+        ld ax, pa, 10
+        ld ay, pa, 12
+        bne.l t0, r0, e_pad
+        ld ax, pa, 2
+        ld ay, pa, 4
+e_pa:   max t0, az, near
+        jal rcp
+        fmul t1, xs, t0
+        fmul t2, ys, t0
+        fmul t1, t1, ax
+        fmul t2, t2, ay
+        fadd t1, t1, xc
+        fadd t2, t2, yc
+        jal clamp
+        mov ax, t1
+        mov ay, t2
+        beq pa, r0, e_pad
+        st t0, pa, 8
+        st ax, pa, 10
+        st ay, pa, 12
+e_pad:  max nzi, nzi, t0
+        beq pb, r0, e_pb
+        ld t0, pb, 8
+        ld bx, pb, 10
+        ld by, pb, 12
+        bne.l t0, r0, e_pbd
+        ld bx, pb, 2
+        ld by, pb, 4
+e_pb:   max t0, bz, near
+        jal rcp
+        fmul t1, xs, t0
+        fmul t2, ys, t0
+        fmul t1, t1, bx
+        fmul t2, t2, by
+        fadd t1, t1, xc
+        fadd t2, t2, yc
+        jal clamp
+        mov bx, t1
+        mov by, t2
+        beq pb, r0, e_pbd
+        st t0, pb, 8
+        st bx, pb, 10
+        st by, pb, 12
+e_pbd:  max nzi, nzi, t0
+        bne lr2, r0, e_ret
+        ceil t2, ay, 0
+        ceil t3, by, 0
+        beq t2, t3, e_ret
+        li t0, MAXE
+        beq ne, t0, e_ret
+        blt.l t2, t3, e_down
+        mov t0, ax
+        mov ax, bx
+        mov bx, t0
+        mov t0, ay
+        mov ay, by
+        mov by, t0
+        mov t0, t2
+        mov t2, t3
+        mov t3, t0
+        addi t0, r0, 1
+        xor sw, sw, t0
+e_down: fsub t0, by, ay
+        fsub bz, bx, ax
+        addi az, t3, -1          ; last line
+        mov pb, t2               ; first line
+        li t1, 0x4B400000        ; integer to float
+        add t3, pb, t1
+        ext r1a, t0, 14, 9       ; rcp, with other things in between
+        fsub t3, t3, t1
+        li r1c, 0x7F800000
+        ldh r1b, r1a, RTAB
+        and r1a, t0, r1c
+        li r1c, REXP
+        rot r1b, r1b, 25, 7, 22
+        sub r1a, r1c, r1a
+        add r1b, r1b, r1a
+        fsub t3, t3, ay
+        fmul r1a, t0, r1b
+        sll t2, sw, 31           ; 1: leading
+        sll t1, ns, 2            ; its place in SURF
+        sll az, az, 16
+        or t2, t2, t1
+        or t2, t2, az
+        fsub r1a, two, r1a
+        fmul t0, r1b, r1a
+        fmul bz, bz, t0          ; step
+        fmul t0, t3, bz
+        ftoi t1, bz, 20
+        li t3, 0xFFFFF
+        fadd t0, t0, ax
+        ftoi t0, t0, 20
+        add t0, t0, t3
+        max t0, t0, umin
+        min t0, t0, umax
+e_em:   ldh t3, pb, HEAD
+        sth ne, pb, HEAD
+        sll az, pb, 16
+        or t3, t3, az
+        st t0, ebp, 0
+        st t1, ebp, 2
+        st t2, ebp, 4
+        st t3, ebp, 6
+        sll t0, ne, 4
+        add t0, t0, edb
+        mwr t0, ebp, 2
+        addi ne, ne, 1
+        jal ebnext
+e_ret:  ld lr, r0, LRS
+        jr lr
+
+; t0 = 1 / t0 (positive)
+rcp:    ext r1a, t0, 14, 9
+        li r1c, 0x7F800000
+        ldh r1b, r1a, RTAB
+        and r1a, t0, r1c
+        li r1c, REXP
+        rot r1b, r1b, 25, 7, 22
+        sub r1a, r1c, r1a
+        add r1b, r1b, r1a
+        fmul r1a, t0, r1b
+        link lr
+        fsub r1a, two, r1a
+        fmul t0, r1b, r1a
+        jr lr
+clamp:  link lr
+        fkey t1, t1
+        fkey t2, t2
+        max t1, t1, uminf
+        max t2, t2, vminf
+        min t1, t1, umaxf
+        min t2, t2, vmaxf
+        fkey t1, t1
+        fkey t2, t2
+        jr lr
+
+; ---------------------------------------------------------------- the visible spans of all lines
+.reg v=16 vend=17 ia=18 ua=19 in=20 un=21 io=22 pu=23 iob=24 lim=25 top=26 last=27 ib=28 u=29 st=30 w2=31 s=32 q=33 iu=34 nx=35 pv=36
+.reg key=37 kt=38 t=39 tk=42 vt=48 vl=49 vq=50 k16=51 spa=52 c2=43 maxi=61 v2=58 e=59 xr=57 bg=56 q2=55 q3=54 newl=53
+scan:   addi rp, rp, 2
+        mwait
+        ld t0, r0, SAV
+        ld t1, r0, SAV+2
+        ext v, t0, 0, 16
+        srl vend, t0, 16
+        srl xr, t1, 16
+        li maxi, 0x7FFFFFFF
+        li ib, ACT
+        li t2, ACT+ACTN
+        st maxi, ib, 0
+        li newl, NEWL
+        ld t3, r0, SAV+4
+        st t3, r0, VS+34         ; (NEWL is overwritten)
+        ld t3, r0, CMD+2
+        st t3, r0, VS+36         ; where to say that the spans are there
+        sll t2, t2, 16
+        or t2, t2, ib
+        addi spa, spb, 8
+        scw 3, t2
+        scw 0, v
+        scw 1, t1
+        scw 2, spa
+        li lim, 8000
+        li ia, ACT               ; the active edges of this line (quake_scan.sv swaps the two lists)
+        li io, ACT+ACT+ACTN
+        li un, NEWL+0x1F0        ; end of the room for new edges
+        st r0, ia, ACTF          ; see l_wt
+        st r0, ia, ACTF+ACTN
+        st r0, r0, FCA+0
+        st r0, r0, FCA+8
+        st r0, r0, FCA+16
+        st r0, r0, FCA+24
+        st r0, r0, FCA+32
+        st r0, r0, FCA+40
+        st r0, r0, FCA+48
+        st r0, r0, FCA+56
+line:   ldh e, v, HEAD
+        mov in, newl
+        beq.l e, r0, l_go
+; new edges, sorted by 2 u + (1 if trailing)
+        sll t0, e, 4
+        add t0, t0, edb
+        li t1, VS
+        mrd t0, t1, 2
+l_new:  mwait
+        ldh e, r0, VS+6
+        ld u, r0, VS
+        ld w2, r0, VS+4
+        ld st, r0, VS+2
+        sll t0, e, 4
+        beq e, r0, l_n1
+        add t0, t0, edb
+        li t1, VS
+        mrd t0, t1, 2            ; the next one meanwhile
+l_n1:
+        srl t0, w2, 31
+        sll t1, u, 1
+        li t2, 1
+        xor t0, t0, t2
+        add t1, t1, t0
+        sub t0, t1, t0
+        beq in, un, l_sp
+        mov t, in
+l_ins:  beq t, newl, l_put
+        ld t2, t, -2
+        bge t0, t2, l_put
+        ld t3, t, -8
+        st t2, t, 6
+        ld t2, t, -6
+        st t3, t, 0
+        ld t3, t, -4
+        st t2, t, 2
+        st t3, t, 4
+        addi t, t, -8
+        j l_ins
+l_put:  st u, t, 0
+        st st, t, 2
+        st w2, t, 4
+        st t1, t, 6
+        addi in, in, 8
+l_nx:   bne e, r0, l_new
+l_go:   st maxi, in, 0
+        scw 4, r0                ; quake_scan.sv does the line
+l_wt:   scr nsp, 0
+        blt nsp, r0, l_eq
+        addi v, v, 1
+        sub ia, io, ia
+        blt lim, nsp, l_full     ; no room for another line's spans
+        ld t0, ia, ACTF          ; the list's end is in the last place: edges may be missing. A surface
+        beq t0, maxi, l_full     ; that ends without having begun would spoil the list of surfaces
+        bne.l v, vend, line
+        j l_full
+; no room among the new edges: into the active ones
+l_sp:   mov t, ia
+l_sp1:  ld t2, t, 0
+        blt u, t2, l_sp2
+        addi t, t, 8
+        j l_sp1
+l_sp2:  ld t3, t, 2              ; put it here, move the others
+        ld t1, t, 4
+        st u, t, 0
+        st st, t, 2
+        st w2, t, 4
+        addi t, t, 8
+        beq t2, maxi, l_sp3
+        mov u, t2
+        mov st, t3
+        mov w2, t1
+        ld t2, t, 0
+        j l_sp2
+l_sp3:  st maxi, t, 0
+        sub t1, t, ia
+        li t3, ACTF
+        blt t1, t3, l_nx
+        j l_full
+; two surfaces with the same key
+l_eq:   scr t, 1
+        scr u, 2
+        ext s, t, 0, 16
+        srl t, t, 16
+        jal front
+        beq t0, r0, l_eq0
+        scw 5, r0
+        j l_wt
+l_eq0:  scw 6, r0
+        j l_wt
+l_full: mwait                    ; the last spans may still wait in the buffer that ebp uses too
+; first spans of all surfaces, 16 bits each
+        ld t3, r0, VS+34
+        li s, 0
+r_loop: ldh t0, s, 3
+        ldh t1, s, 7
+        ext t0, t0, 0, 13
+        rot t1, t1, 16, 16, 28
+        or t0, t0, t1
+        ldh t1, s, 11
+        ldh t2, s, 15
+        ext t1, t1, 0, 13
+        rot t2, t2, 16, 16, 28
+        or t1, t1, t2
+        st t0, ebp, 0
+        st t1, ebp, 2
+        mwr t3, ebp, 1
+        addi t3, t3, 8
+        addi s, s, 16
+        jal ebnext
+        addi ns, ns, -4
+        blt.l r0, ns, r_loop
+        st r0, r0, NRM
+        ld t3, r0, VS+36
+        beq t3, r0, next
+        li t0, 1
+        st t0, ebp, 0
+        mwr t3, ebp, 1
+        jal ebnext
+        j next
+
+; two models in the same leaf: t0 = 1 if s is in front of t at (u, v)
+front:  link lr
+        rot nx, s, 31, 3, 5
+        ld t2, nx, FCA
+        srl vt, u, 12
+        li t3, 0x4B400000
+        addi vt, vt, -256
+        add vt, vt, t3
+        add vl, v, t3
+        fsub vt, vt, t3
+        rot pv, t, 31, 3, 5
+        li t1, f(1/256)
+        fsub vl, vl, t3
+        bne t2, s, fr_ms
+fr_s:   ld q2, nx, FCA+4
+        ld t3, nx, FCA+6
+        fmul vt, vt, t1
+        ld t2, pv, FCA
+        ld t1, nx, FCA+2
+        bne t2, t, fr_mt
+fr_t:   ld q3, pv, FCA+4
+        ld t0, pv, FCA+6
+        fmul nx, q2, vt
+        ld t2, pv, FCA+2
+        fmul t3, t3, vl
+        fmul pv, q3, vt
+        fmul t0, t0, vl
+        fadd t3, t3, t1
+        fadd t0, t0, t2
+        fadd nx, nx, t3          ; 1/z of s
+        fadd pv, pv, t0          ; 1/z of t
+        fkey q2, q2
+        fkey q3, q3
+        li t1, f(0.99)
+        li t2, f(1.01)
+        fmul t1, nx, t1
+        fmul t2, nx, t2
+        li t0, 1
+        fsub t1, t1, pv
+        fsub t2, t2, pv
+        bge t1, r0, fr_ret
+        blt t2, r0, fr_no
+        bge q2, q3, fr_ret
+fr_no:  li t0, 0
+fr_ret: jr lr
+; the values of s, of t from its surf_t
+fr_ms:  sll t0, s, 4
+        add t0, t0, sfb
+        addi t0, t0, 40
+        addi t2, nx, FCA
+        mrd t0, t2, 2
+        mwait
+        st s, nx, FCA
+        j fr_s
+fr_mt:  sll t0, t, 4
+        add t0, t0, sfb
+        addi t0, t0, 40
+        addi t2, pv, FCA
+        mrd t0, t2, 2
+        mwait
+        st t, pv, FCA
+        j fr_t
+
+.include walk.gas
+.include model.gas
+.include part.gas

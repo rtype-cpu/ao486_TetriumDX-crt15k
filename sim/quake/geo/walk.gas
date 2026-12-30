@@ -1,0 +1,361 @@
+; ---------------------------------------------------------------- the world: 28 words
+; 0 hdr, 1 first node, 2 what to add to an address, 3 visframe, 4 surfaces, 5 corners of the faces (physical), 6 where the result goes
+; (physical), 7 entity, 8 four clip planes: normal, distance, 24 1/xscale, -1/yscale.
+; Walks the BSP tree front to back as R_RecursiveWorldNode does, writes a surf_t for every face in view and clips its
+; edges. Result: number of the next free surface, 0.
+.def BITS   0x1100       ; a bit per surface: in a leaf that is in view
+.def STK    0x1300       ; per node (64): first surface | number << 16, far side, clip | side << 8, plane
+.def WN     0x1600       ; a node or leaf
+.def WP     0x1620       ; a plane
+.def WS     0x1630       ; a msurface_t
+.def WM     0x1640       ; surfaces of a leaf
+.def WV     0x1650       ; kept while a face is clipped: surface, number, stack, key, -, gradients there
+.def WO     0x1660       ; a surf_t
+.def MSK    0x1B20       ; 1 << n
+.def CW     0x1B60       ; the command
+.def CP     0x1BA0       ; per plane: normal, 2 x distance, |normal|, bit
+.reg cur=12 ofs=13 sp=14
+.reg idx=57 num=58
+walk:   sll t1, rp, 2
+        add t1, t1, base
+        li t2, CW
+        mrd t1, t2, 8
+        addi t1, t1, 64
+        addi t2, t2, 32
+        mrd t1, t2, 6
+        addi rp, rp, 28
+        li t0, MSK
+        li t1, 1
+        li t2, MSK+64
+wa_m:   st t1, t0, 0
+        sll t1, t1, 1
+        addi t0, t0, 2
+        bne.l t0, t2, wa_m
+        li t0, BITS
+        li t2, BITS+512
+wa_b:   st r0, t0, 0
+        st r0, t0, 2
+        addi t0, t0, 4
+        bne.l t0, t2, wa_b
+        li t0, WO
+wa_o:   st r0, t0, 0
+        addi t0, t0, 2
+        li t2, WO+32
+        bne.l t0, t2, wa_o
+        mwait
+        li t0, CW+16
+        li t1, CP
+        li t2, 1
+        li t3, 0x7FFFFFFF
+        li k, 4
+wa_p:   ld ax, t0, 0
+        ld ay, t0, 2
+        ld az, t0, 4
+        ld bx, t0, 6
+        st ax, t1, 0
+        st ay, t1, 2
+        st az, t1, 4
+        fadd bx, bx, bx
+        and ax, ax, t3
+        and ay, ay, t3
+        and az, az, t3
+        st ax, t1, 8
+        st ay, t1, 10
+        st az, t1, 12
+        st bx, t1, 6
+        st t2, t1, 14
+        sll t2, t2, 1
+        addi t0, t0, 8
+        addi t1, t1, 16
+        addi k, k, -1
+        bne.l k, r0, wa_p
+        ld t0, r0, CW+14
+        st t0, r0, WO+16
+        st r0, r0, WV+6
+        li t0, 1
+        st t0, r0, RETF
+        li sp, STK
+        ld ofs, r0, CW+4
+        ld cur, r0, CW+2
+        li clip, 15
+; a node or leaf
+w_nd:   add t0, cur, ofs
+        li t1, WN
+        mrd t0, t1, 5
+w_nd1:  ld t2, r0, CW+6
+        li t0, -2
+        mwait
+        ld t3, r0, WN+2
+        ld t1, r0, WN
+        bne t3, t2, w_pop
+        beq t1, t0, w_pop
+        blt t1, r0, w_np
+        ld t0, r0, WN+12
+        add t0, t0, ofs
+        li t2, WP
+        mrd t0, t2, 3+ST
+w_np:   beq.l clip, r0, w_in
+        ldh ax, r0, WN+4
+        ldh ay, r0, WN+5
+        ldh az, r0, WN+6
+        ldh bx, r0, WN+7
+        ldh by, r0, WN+8
+        ldh bz, r0, WN+9
+        li t3, 0x4B400000
+        add t0, ax, bx           ; 2 x the centre, the size
+        add t1, ay, by
+        add t2, az, bz
+        sub bx, bx, ax
+        sub by, by, ay
+        sub bz, bz, az
+        add ax, t0, t3
+        add ay, t1, t3
+        add az, t2, t3
+        add bx, bx, t3
+        add by, by, t3
+        add bz, bz, t3
+        fsub ax, ax, t3
+        fsub ay, ay, t3
+        fsub az, az, t3
+        fsub bx, bx, t3
+        fsub by, by, t3
+        fsub bz, bz, t3
+        li k, CP
+w_cl:   ld t0, k, 14
+        and t1, t0, clip
+        beq t1, r0, w_cn
+        ld pa, k, 0
+        ld pb, k, 2
+        ld sw, k, 4
+        ld se, k, 8
+        ld lr2, k, 10
+        ld i, k, 12
+        ld nzi, k, 6
+        fmul pa, pa, ax
+        fmul pb, pb, ay
+        fmul sw, sw, az
+        fmul se, se, bx
+        fmul lr2, lr2, by
+        fmul i, i, bz
+        fsub pa, pa, nzi
+        fadd pb, pb, sw
+        fadd se, se, lr2
+        fadd pa, pa, pb
+        fadd se, se, i
+        fadd t1, pa, se          ; the corner farthest inside
+        fsub t2, pa, se
+        bge r0, t1, w_pop
+        blt.l t2, r0, w_cn
+        sub clip, clip, t0       ; all inside
+w_cn:   addi k, k, 16
+        li t0, CP+64
+        bne.l k, t0, w_cl
+w_in:   ld t1, r0, WN
+        blt t1, r0, w_leaf
+        ld t0, r0, WN+12
+        add t0, t0, ofs
+        jal w_pl1
+        fmul ax, ax, ox
+        fmul ay, ay, oy
+        fmul az, az, oz
+        ld t1, r0, WN+18
+        st t1, sp, 0
+        fadd ax, ax, ay
+        ld t2, r0, WN+12
+        add t2, t2, ofs
+        st t2, sp, 6
+        fadd ax, ax, az
+        li t3, f(0.01)
+        fsub ax, ax, bx          ; distance from the plane
+        ld cur, r0, WN+14        ; near side, far side
+        ld t2, r0, WN+16
+        fsub t0, ax, t3
+        fadd t1, ax, t3
+        bge.l ax, r0, w_s0
+        mov by, cur
+        mov cur, t2
+        mov t2, by
+w_s0:   add by, cur, ofs
+        li t3, WN
+        mrd by, t3, 5
+        st t2, sp, 2
+        mov t3, clip
+        blt r0, t0, w_s1
+        addi t3, t3, 256
+        blt t1, r0, w_s1
+        addi t3, t3, 256
+w_s1:   st t3, sp, 4
+        addi sp, sp, 8
+        j w_nd1
+
+; plane at t0: normal, distance in ax ay az bx
+w_pl:   li t2, WP
+        mrd t0, t2, 3+ST
+w_pl1:  li t2, WP
+        rot t1, t0, 1, 1, 1
+        add t2, t2, t1
+        mwait
+        ld ax, t2, 0
+        ld ay, t2, 2
+        ld az, t2, 4
+        ld bx, t2, 6
+        link lr
+        jr lr
+
+w_leaf: ld num, r0, WN+18
+        ld t0, r0, WN+16
+        beq num, r0, w_pop
+        add t0, t0, ofs
+        ext t2, t0, 2, 3
+        sll t2, t2, 1
+        rot t0, t0, 0, 5, 31
+        ld k, r0, CW+8
+        li i, WM+16
+w_mb:   li t1, WM
+        mrd t0, t1, 4+ST
+        add t2, t2, t1
+        mwait
+w_ml:   ld t1, t2, 0
+        addi t2, t2, 2
+        addi num, num, -1
+        sub t1, t1, k
+        rot pa, t1, 10, 1, 8
+        rot pb, t1, 5, 1, 5
+        ld se, pa, BITS
+        ld t3, pb, MSK
+        or se, se, t3
+        st se, pa, BITS
+        beq num, r0, w_pop
+        bne.l t2, i, w_ml
+        addi t0, t0, 32
+        li t2, 0
+        j w_mb
+
+; back at a node: its faces, then the far side
+w_pop:  li t0, STK
+        beq sp, t0, w_end
+        addi sp, sp, -8
+        ld cur, sp, 2            ; the far side: ask for it now
+        li t1, WN
+        add t0, cur, ofs
+        mrd t0, t1, 5
+        ld t1, sp, 4
+        ld num, sp, 0
+        ext t1, t1, 8, 2
+        li t2, 2
+        beq t1, t2, w_far
+        ext idx, num, 0, 16
+        srl num, num, 16
+        st r0, r0, WV+10
+        beq num, r0, w_far
+w_fl:   rot pa, idx, 4, 1, 8
+        rot pb, idx, 31, 1, 5
+        ld t1, pa, BITS
+        ld t2, pb, MSK
+        and t1, t1, t2
+        bne t1, r0, w_fc
+w_fn:   addi idx, idx, 1
+        addi num, num, -1
+        bne.l num, r0, w_fl
+w_far:  ld clip, sp, 4
+        ld cur, sp, 2
+        ext clip, clip, 0, 4
+        j w_nd1
+w_fc:   ld t0, r0, CW+8
+        sll t1, idx, 6
+        add cur, t0, t1
+        add t0, cur, ofs
+        li t1, WS
+        mrd t0, t1, 4
+        ld t2, sp, 4
+        st idx, r0, WV
+        ext t2, t2, 8, 2
+        st num, r0, WV+2
+        st sp, r0, WV+4
+        mwait
+        ld t3, r0, WS+8
+        ext t1, t3, 1, 1
+        bne t1, t2, w_fn         ; seen from behind
+        ld t0, r0, WS+10
+        ld t1, r0, CW+10
+        add t0, t0, idx          ; a face has one corner more than edges
+        sll t0, t0, 4
+        add t0, t0, t1
+        st t0, r0, CMD+4
+        li t2, FEB
+        mrd t0, t2, 8+ST
+        st t3, r0, WO+12
+        st cur, r0, WO+14
+        ld t0, r0, WV+10
+        bne.l t0, r0, w_gr
+        ld t0, sp, 6             ; 1/z of the node's plane
+        jal w_pl
+        li t3, 1
+        st t3, r0, WV+10
+        fmul t0, ax, ox
+        fmul t1, ay, oy
+        fmul t2, az, oz
+        fmul pa, ax, m0
+        fmul pb, ay, m1
+        fmul se, az, m2
+        fadd t0, t0, t1
+        fmul by, ax, m3
+        fadd pa, pa, pb
+        fmul bz, ay, m4
+        fadd t0, t0, t2
+        fmul nzi, az, m5
+        fadd pa, pa, se          ; x
+        fmul ax, ax, m6
+        fadd by, by, bz
+        fmul ay, ay, m7
+        fsub t0, bx, t0
+        fmul az, az, m8
+        fadd by, by, nzi         ; y
+        fadd ax, ax, ay
+        ld t1, r0, CW+48
+        ld t2, r0, CW+50
+        fmul pa, pa, t1
+        fmul by, by, t2
+        fadd ax, ax, az          ; z
+        rot bx, t0, 0, 31, 31
+        xor t0, t0, bx
+        jal rcp
+        or t0, t0, bx
+        fmul pa, pa, t0
+        fmul by, by, t0
+        fmul ax, ax, t0
+        st pa, r0, WO+24
+        st by, r0, WO+26
+        fmul pa, pa, xc
+        fmul by, by, yc
+        fsub ax, ax, pa
+        fsub ax, ax, by
+        st ax, r0, WO+22
+w_gr:   ld t1, r0, WV+6          ; key
+        addi t2, t1, 1
+        st t1, r0, WO+6
+        st t2, r0, WV+6
+        st t1, r0, CMD+2
+        li t2, WO
+        sll t0, ns, 6
+        add t0, t0, sfb
+        mwr t0, t2, 8
+        ld clip, sp, 4
+        ld t0, r0, WS+12
+        ext clip, clip, 0, 4
+        sll clip, clip, 16
+        or t0, t0, clip
+        j face2
+; the face is done
+w_ret:  ld idx, r0, WV
+        ld num, r0, WV+2
+        ld sp, r0, WV+4
+        ld ofs, r0, CW+4
+        j w_fn
+w_end:  st r0, r0, RETF
+        ld t1, r0, CW+12
+        st ns, ebp, 0
+        st r0, ebp, 2
+        mwr t1, ebp, 1
+        jal ebnext
+        j next
