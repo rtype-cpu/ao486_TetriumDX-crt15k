@@ -124,8 +124,10 @@ Quartus 17.0 (`theypsilon/quartus-lite-c5:17.0.2` in Docker):
 which passes all timing (CPU at 75 MHz and HDMI included), and the HDMI pixel
 clock PLL counter pinned to X0_Y5, which custom `video_mode` clocks need. The
 chip is about 94% full and only about 1 seed in 12 passes, so expect to sweep
-seeds again after any change to the design. The seed 1 mentioned in `README.md`
-is for the original TetriumDX release, without the 15 kHz output.
+seeds again after any change to the design. The seed 6 mentioned in `README.md`
+is for the original TetriumDX release, without the 15 kHz output. These seed results
+are for TetriumDX 20261211; they don't carry over to the 20261220 CPU, which this
+tree now uses.
 
 ## Simulation
 
