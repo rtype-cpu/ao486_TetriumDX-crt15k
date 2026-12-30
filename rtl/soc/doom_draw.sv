@@ -24,11 +24,12 @@
 //  26 start at this program word                 27 program word (goes to the next one)
 //  28 address for 27                             29 colour map by its number (in place of 4)
 //  32-63 its registers R, 64-95 its constants K
+//  30 columns: colour map number [31:27] and step [22:0] (29 and 2 in one)
 //
 // Clocks: clk is the CPU / DDR3 clock, the VGA memory runs on clk / 2; sys_ce is high in the
 // clk cycles that end with a VGA clock edge. A column takes one VGA clock per pixel, a span
 // one per four pixels plus what the pipeline needs (one pixel per clk).
-module doom_draw #(parameter int CW = 8) (   // log2 of the command buffer after the step engine
+module doom_draw #(parameter int CW = 9) (   // log2 of the command buffer after the step engine
     input  logic        clk,
     input  logic        sys_ce,
     input  logic        reset,
@@ -196,6 +197,7 @@ module doom_draw #(parameter int CW = 8) (   // log2 of the command buffer after
         5'd3:  r_texmid  <= c_d[22:0];
         5'd4:  r_cmap    <= c_d[12:8] - r_cmbase[4:0];
         5'd29: r_cmap    <= c_d[4:0];
+        5'd30: {r_cmap, r_iscale} <= {c_d[31:27], c_d[22:0]};
         5'd5:  r_frac    <= c_d;
         5'd6:  r_step    <= c_d;
         5'd8:  r_base    <= c_d[15:0];

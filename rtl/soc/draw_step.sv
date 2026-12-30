@@ -7,20 +7,20 @@
 // go to DDR3, stores also drop the line from the CPU's caches.
 //
 // 32 registers R (loop variables; both operands), 32 constants K (operand B). Instructions:
-//   [31:27] op  [26:25] when: 0 always, 2 if F is clear, 3 if F is set  [24:20] D  [19:15] A
+//   [31:27] op  [26:25] when: 0 always, 1 if G is set, 2 if F is clear, 3 if F is set  [24:20] D  [19:15] A
 //   [14:13] B is: 0 R[12:8], 1 K[12:8], 2 result [10:8], 3 the signed number [12:0]
 // Results: 0 M the last load; 1, 2, 3 P the last product's bits 31:0, 47:16, 63:32; 4 Q the last
 // quotient. Reading one waits for it.
 //   0 none         1 D = A + B       2 D = A - B      3 D = min(A, B)   4 D = max(A, B)
 //   5 D = A and B  6 D = {B, A} 16 bits each          7 D = {B, A} 8 bits each
 //   8 D = (A + B) >> 12              9 D = (A - B) >> 16               (all signed)
-//  10 F = A < B   11 load [A + B], 12 store B at [A]: D = {stream, size}
+//  10 F = A < B (D = 1: G)   11 load [A + B], 12 store B at [A]: D = {stream, size}
 //  13 P = A * B   14 the same, unsigned              15 Q = A / B unsigned
 //  16 send A + B to the unit's register D            17 go to B, after the next two instructions
 //  18 stop
 // size: 0 byte, 1 signed 16 bits, 2 32 bits. Load streams: 8 buffers of 32 bytes. Store streams: the
 // CPU drops a line from its caches once its stream goes to another line or everything is done.
-// D is ready for the instruction after the next one; F for the next one.
+// D is ready for the instruction after the next one; F and G for the next one.
 module draw_step (
     input  logic        clk,
     input  logic        reset,
@@ -144,8 +144,8 @@ module draw_step (
   end
 
   // ------------------------------------------------------------------ execute step
-  logic        flag;
-  wire         xe  = xv && (!xw[1] || (xw[0] == flag));
+  logic        flag, flag_g;
+  wire         xe  = xv && ((xw == 2'd0) || (xw[1] ? (xw[0] == flag) : flag_g));
   wire         sub = !(xop == ADD || xop == SR12 || xop == LD || xop == OUT);
   wire  [31:0] sum = xa + (xb ^ {32{sub}}) + 32'(sub);
   wire         lt  = (xa[31] != xb[31]) ? xa[31] : sum[31];
@@ -171,7 +171,8 @@ module draw_step (
   assign       br_a = xb[7:0];
   assign       stop = x_do && (xop == STOP);
   always_ff @(posedge clk) begin
-    if (x_do && xop == CLT) flag <= lt;
+    if (x_do && xop == CLT && !xd[0]) flag   <= lt;
+    if (x_do && xop == CLT &&  xd[0]) flag_g <= lt;
     if (o_rdy) o_v <= 1'b0;
     if (x_do && xop == OUT) begin
       o_v <= 1'b1;

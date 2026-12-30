@@ -56,18 +56,19 @@ static void idle() { for (int i = 0; i < 3; i++) step(); long n = 0; while (t->b
 #include "step/hwstep.h"
 #include <cmath>
 template <class T> static T &M(u32 a) { return *(T *)&mem[a]; }
-typedef int32_t s32; typedef int16_t s16;
+typedef int32_t s32; typedef int16_t s16; typedef uint16_t u16;
 static s32 fmul(s32 a, s32 b) { return (s32)(((int64_t)a * b) >> 16); }
-static uint8_t (*col_ref)[65536] = ref;
+#define W(T, a) (*(T *)&model[a])
 int main(int argc, char **argv) {
     int seed = argc > 1 ? atoi(argv[1]) : 1; traffic = argc > 2 ? atoi(argv[2]) : 0; vgabusy = argc > 3 ? atoi(argv[3]) : 0; lat = argc > 4 ? atoi(argv[4]) : 25;
     int draw = argc > 5 ? atoi(argv[5]) : 1;
     srand(seed); t = new Vtb_top; for (auto &b : mem) b = rand() >> 7;
     t->snp_rdy = 1; t->reset = 1; for (int i = 0; i < 8; i++) step(); t->reset = 0; t->en = 1; step();
-    const u32 CM = 0x123400, TAN = 0x200000, XTOV = 0x210004, CC = 0x211002, FC = 0x212006, LIGHT = 0x213001, PL = 0x214000, OP = 0x240002, TEX = 0x300000;
+    const u32 CM = 0x123400, TAN = 0x200000, XTOV = 0x210004, CC = 0x211002, FC = 0x212006, LIGHT = 0x213002, PL = 0x214000, OP = 0x240002, TEX = 0x300000;
     std::vector<uint8_t> model;
     for (int i = 0; i < 4096; i++) M<s32>(TAN + 4 * i) = (s32)(tan((i - 2048 + .5) * M_PI / 4096) * 65536);
     for (int x = 0; x <= 320; x++) M<u32>(XTOV + 4 * x) = (u32)(s32)(atan((160.0 - x) / 160) / M_PI * 2147483648.0);
+    for (int i = 0; i < 16 * 48; i++) M<s16>(LIGHT + 2 * i) = (rand() & 31) << 11;
     wr(10, CM); wr(8, 0x4000); wr(9, 84);
     wr(28, 0); for (u32 w : hwstep_prog) wr(27, w);
     wr(HWR_ZERO, 0); wr(HWR_ONE, 1); wr(HWR_M1, -1); wr(HWR_TAN, TAN); wr(HWK_XTOV, XTOV); wr(HWK_CC, CC); wr(HWK_FC, FC); wr(HWK_SH15, 32768); wr(HWK_VH, 168);
@@ -86,7 +87,7 @@ int main(int argc, char **argv) {
             s32 off = rand() * 3, dist = rand() & 0xFFFFFFF; u32 ca = rand() * 2u + 7; s32 tm[2] = {(s32)rand(), (s32)rand()};
             u32 src[2], mask[2], hgt[2]; for (int i = 0; i < 2; i++) { mask[i] = (16 << rand() % 5) - 1; hgt[i] = rand() % 3 ? 128 : 1 + rand() % 128; src[i] = TEX + (rand() % 8) * 65536 + rand() % 64; }
             u32 cp = PL + 700 * (rand() % 2) + 8, fp = PL + 1400 + 700 * (rand() % 2) + 8, dummy = PL + 0x1000, mc_t = op - 2 * x1; if (msk) op += 2 * (x2 - x1 + 1);
-            u32 li = LIGHT + 48 * (rand() % 16); for (int i = 0; i < 48; i++) model[li + i] = mem[li + i] = i == 0 ? rand() & 31 : (mem[li + i] & 31);
+            u32 li = LIGHT + 96 * (rand() % 16); 
             // commands
             wr(HWR_X, x1); wr(HWR_X2, 2 * x1); wr(HWK_STOP, x2 + 1); wr(HWR_TOPFRAC, tf); wr(HWK_TOPSTEP, ts); wr(HWR_BOTFRAC, bf); wr(HWK_BOTSTEP, bs); wr(HWR_SCALE, sc); wr(HWK_SCALESTEP, sst);
             wr(HWR_CANG, ca); wr(HWR_DIST, dist); wr(HWR_OFF, off); wr(HWK_LIGHTS, li);
@@ -95,9 +96,9 @@ int main(int argc, char **argv) {
             wr(HWR_PIXHIGH, top ? ph : -(1 << 30)); wr(HWK_HIGHSTEP, top ? phs : 0); wr(HWR_PIXLOW, bot ? pl : 1 << 30); wr(HWK_LOWSTEP, bot ? pls : 0);
             wr(HWK_CKEEP, top || mc ? 32767 : -32768); wr(HWK_FKEEP, bot || mf ? -32768 : 32767); wr(HWK_MSK, msk ? mc_t : dummy);
             if (solid) wr(3, tm[0]);
-            wr(26, solid ? HWP_SOLID : tex ? HWP_TWO : HWP_PLAIN);
+            if (tex && !bot && !solid) wr(3, tm[0]);
+            wr(26, solid ? HWP_SOLID : !tex ? HWP_PLAIN : bot ? HWP_TWO : HWP_TOP);
             // the same by R_RenderSegLoop, on a copy of the memory
-            #define W(T, a) (*(T *)&model[a])
             auto column = [&](int x, int yl, int yh, int i, s32 tcol, u32 is, int cm) {
                 u32 s = src[i] + (tcol & mask[i]) * hgt[i], f = tm[i] + (u32)(yl - 84) * is; drawn++;
                 for (int y = yl; y <= yh; y++, f += is, px++) ref[x & 3][(0x4000 + y * 80 + (x >> 2)) & 0xFFFF] = mem[CM + 256 * cm + mem[s + (f >> 16 & 127)]]; };
@@ -107,7 +108,7 @@ int main(int argc, char **argv) {
                 yh = bf >> 12; if (yh >= fc) yh = fc - 1;
                 if (mf) { a = yh + 1; b = fc - 1; if (a <= cc) a = cc + 1; if (a <= b) { model[fp + x] = a; model[fp + 330 + x] = b; } }
                 s32 tcol = 0; u32 is = 0; int cm = 0;
-                if (tex) { u32 an = (ca + W(u32, XTOV + 4 * x)) >> 19; tcol = (s32)((u32)off - (u32)fmul(W(s32, TAN + 4 * an), dist)) >> 16; int ix = (u32)sc >> 12; if (ix > 47) ix = 47; cm = mem[li + ix]; is = 0xFFFFFFFFu / (u32)sc; }
+                if (tex) { u32 an = (ca + W(u32, XTOV + 4 * x)) >> 19; tcol = (s32)((u32)off - (u32)fmul(W(s32, TAN + 4 * an), dist)) >> 16; int ix = (u32)sc >> 12; if (ix > 47) ix = 47; cm = M<u16>(li + 2 * ix) >> 11; is = 0xFFFFFFFFu / (u32)sc; }
                 if (solid) { if (yl <= yh) column(x, yl, yh, 0, tcol, is, cm); cc = 168; fc = -1; }
                 else {
                     if (top) { mid = ph >> 12; ph -= phs; if (mid >= fc) mid = fc - 1; if (mid < yl) cc = yl - 1; else { column(x, yl, mid, 0, tcol, is, cm); cc = mid; } } else if (mc) cc = yl - 1;

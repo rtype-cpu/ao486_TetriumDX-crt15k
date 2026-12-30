@@ -28,7 +28,7 @@ CPU's caches); drawing may still go on. Port D0D0h bit 0 waits for the drawing t
   what it writes before that.
 - A core without the engine ignores all this: check by running a small copy (see FastDoom's
   `HW_WallInit`).
-- The program store holds 256 instructions.
+- The program store holds 256 instructions. Doom's programs take 250, Build's 51, so a game loads its own.
 
 ## Build walls (`dukewall.py`)
 Per wall, before the start: unit register 16 (V size and page; U size 0) and 18 = 0, and

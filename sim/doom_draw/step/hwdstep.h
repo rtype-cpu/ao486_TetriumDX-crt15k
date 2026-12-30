@@ -1,5 +1,5 @@
 // made by dukewall.py: the wall program for the drawing unit's step engine
-#define HWDSTEP_LEN 53
+#define HWDSTEP_LEN 51
 #define HWDP_WALL 0
 #define HWDR_ZERO 32
 #define HWDR_X 33
@@ -81,14 +81,12 @@ static const unsigned int hwdstep_prog[HWDSTEP_LEN] = {
     0x6808AF00,
     0x08F7B000,
     0x09080100,
-    0x08F7C100,
     0x0810E001,
+    0x08F7C100,
+    0x5010A700,
     0x31080F00,
+    0x8A006000,
     0x00000000,
     0x87301000,
-    0x5000A700,
-    0x8E006000,
-    0x00000000,
-    0x00000000,
     0x90000000,
 };

@@ -22,7 +22,7 @@ p.mul('a', 'c320'); p.add('h', 'row0', 'PL'); p.add('h', 'h', 'x')
 p.sub('g', 'b', 'a'); p.add('g', 'g', -1); p.add('g', 'g', 'go')
 p.mul('sh', 'c512'); p.add('g', 'g', 'PL'); p.pk('h', 'h', 'g')
 p.clt('a', 'b'); p.out(19, 'zero', 'h', when=True)
-p.add('x', 'x', 1); p.add('x2', 'x2', 2); p.clt('x', 'stop'); p.br('wall', when=True)
+p.add('x', 'x', 1); p.add('x2', 'x2', 2); p.cltg('x', 'stop'); p.br('wall', when='G')
 p.label('end'); p.stop()
 w = p.assemble()
 with open(sys.argv[1] if len(sys.argv) > 1 else 'hwdstep.h', 'w') as f:
