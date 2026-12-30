@@ -20,6 +20,11 @@
 //   5, 6 V position and step, 17, 18 U position and step (0.32 of the texture each)
 //  19 draw a run: first pixel's offset in the page [15:0], pixels - 1 [24:16], colour map [29:25],
 //     downwards [30], colour 255 is transparent [31]. Textures are stored by columns (U:V).
+// Sloped floors: a column drawn upwards, perspective every 8 pixels (slopevlin in Duke's A.ASM):
+//  20 shade list entry: number [8:0], colour map [20:16]      24 z step per 8 pixels
+//  21 U factor [31:10], shade list entry of the lowest pixel [8:0]      22 V factor [31:10]
+//  23 z at the lowest pixel     17, 5 U and V origin
+//  25 draw: lowest pixel's offset in the page [15:0], pixels - 1 [23:16]
 // Step engine (draw_step.sv), which walks a whole wall and writes the registers above itself:
 //  26 start at this program word                 27 program word (goes to the next one)
 //  28 address for 27                             29 colour map by its number (in place of 4)
@@ -157,8 +162,11 @@ module doom_draw #(parameter int CW = 9) (   // log2 of the command buffer after
   logic [31:0] r_u, r_du;
   logic [3:0]  r_xb, r_yb;
   logic [1:0]  r_page;
+  logic [21:0] r_gx, r_gy;
+  logic [31:0] r_z, r_dz;
+  logic [8:0]  r_si;
 
-  typedef enum logic [2:0] {F_IDLE, F_SET1, F_SET2, F_SETD, F_RUN, F_CMAP, F_CMAPW} f_t;
+  typedef enum logic [3:0] {F_IDLE, F_SET1, F_SET2, F_SETD, F_RUN, F_CMAP, F_CMAPW, F_SLP, F_SLA} f_t;
   f_t          fs;
   logic        w_col, w_dk, w_mask;
   logic [31:0] w_u, w_du;
@@ -176,24 +184,97 @@ module doom_draw #(parameter int CW = 9) (   // log2 of the command buffer after
   logic [15:0] w_tag;                 // columns: address of row 0 (Build: / 4)
   wire  [7:0]  w_row5 = 8'((18'(w_dst[13:4]) * 18'd205) >> 10);   // Build: w_dst / 80
   logic [6:0]  w_xb;
+  logic        w_sl, w_sl0;           // sloped floor; its first reciprocal is still to come
+  logic [4:0]  w_more;                // pieces of 8 pixels after this one
+  logic [2:0]  w_n8;                  // pixels - 1 in the last piece
+  logic [8:0]  w_si;
 
   wire         adv;                   // the pipeline takes the front end's pixel
   wire         p_empty, p0_free;
-  wire         is_go   = ((c_r == 5'd0) || (c_r == 5'd7) || (c_r == 5'd19));
-  wire         is_sync = ((c_r == 5'd10) || (c_r == 5'd11));
+  wire         is_go   = (c_r == 5'd0) || (c_r == 5'd7) || (c_r == 5'd19) || (c_r == 5'd20) || (c_r == 5'd25);
+  wire         is_sync = (c_r == 5'd10) || (c_r == 5'd11);
   assign       c_pop = c_v && ((fs == F_IDLE) ? ((!is_sync || p_empty) && (!is_go || p0_free))
-                                              : (fs == F_RUN && !is_go && !is_sync));
+                                              : (fs == F_RUN && !w_sl && !is_go && !is_sync));
   wire         go_col  = c_pop && (c_r == 5'd0) && (c_d[23:16] <= c_d[31:24]);
   wire         go_span = c_pop && (c_r == 5'd7) && (c_d[8:0] <= c_d[25:17]);
   wire         go_dk   = c_pop && (c_r == 5'd19);
+  wire         go_sl   = c_pop && (c_r == 5'd25);
   wire         inval   = c_pop && (c_r == 5'd11);
   wire         f_last  = (w_n == 9'd0);
   logic [5:0]  cm_n;                  // colour map load: line number
   wire         fl_done;
 
+  // ------------------------------------------------------------------ sloped floors: factor * 2^33 / z
+  // The reciprocal is taken as the game does it: z cut to 12 significant bits, result cut to an
+  // integer. Its bits come highest first, so each one goes straight into the two products.
+  typedef enum logic [2:0] {D_IDLE, D_ABS, D_NORM, D_SIGN, D_DIV} d_t;
+  d_t          ds;
+  logic        d_neg;
+  logic [31:0] d_z;
+  logic [5:0]  d_n;                   // result bits left - 1
+  logic [12:0] d_r;
+  logic [31:0] d_u, d_v, o_u, o_v;
+  wire         d_go;
+  wire  [13:0] d_t1 = {1'b0, d_r} - {2'b00, d_z[31:20]};
+  wire         d_q  = !d_t1[13];
+  wire         d_b  = (ds == D_SIGN) || (d_q ^ d_neg);
+  wire         d_s  = (ds == D_SIGN);
+  wire  [31:0] d_gx = {{10{r_gx[21]}}, r_gx}, d_gy = {{10{r_gy[21]}}, r_gy};
   always_ff @(posedge clk) begin
+    case (ds)
+      D_IDLE: if (d_go) begin
+        ds    <= D_ABS;
+        d_neg <= r_z[31];
+        d_z   <= r_z;
+      end
+      D_ABS: begin
+        ds  <= D_NORM;
+        d_z <= (d_z ^ {32{d_neg}}) + 32'(d_neg);
+        d_n <= 6'd2;                  // 33 - 31
+        d_u <= '0; d_v <= '0;
+        d_r <= 13'd2048;
+      end
+      D_NORM:
+        if (d_z[31] || d_n > 6'd32) ds <= d_neg ? D_SIGN : D_DIV;
+        else if (d_z[31:28] == 4'd0) begin d_z <= d_z << 4; d_n <= d_n + 6'd4; end
+        else begin d_z <= d_z << 1; d_n <= d_n + 6'd1; end
+      D_SIGN: ds <= D_DIV;
+      D_DIV: begin
+        d_n <= d_n - 6'd1;
+        d_r <= {d_q ? d_t1[11:0] : d_r[11:0], 1'b0};
+        if (d_n == 6'd0) ds <= D_IDLE;
+      end
+      default: ds <= D_IDLE;
+    endcase
+    if (ds == D_SIGN || ds == D_DIV) begin
+      d_u <= {d_u[30:0], 1'b0} + ((d_gx & {32{d_b}}) ^ {32{d_s}}) + 32'(d_s);
+      d_v <= {d_v[30:0], 1'b0} + ((d_gy & {32{d_b}}) ^ {32{d_s}}) + 32'(d_s);
+    end
+    if (reset) ds <= D_IDLE;
+  end
+  // the front end takes a finished reciprocal and starts the next one
+  wire         sl_ok = (fs == F_SLP) && (ds == D_IDLE);
+  assign       d_go  = (go_sl_q || (sl_ok && (w_sl0 || w_more != 5'd0)));
+  logic        go_sl_q;
+  always_ff @(posedge clk) go_sl_q <= go_sl && !reset;
+
+  (* ramstyle = "M10K, no_rw_check" *) logic [4:0] sh_mem [0:511];
+  logic [4:0]  sh_q;                  // read as the pixel goes from P0 to P1
+  logic [8:0]  p0_si;
+  wire         p0_go;
+  always_ff @(posedge clk) begin
+    if (c_pop && c_r == 5'd20) sh_mem[c_d[8:0]] <= c_d[20:16];
+    if (p0_go) sh_q <= sh_mem[p0_si];
+  end
+
+  always_ff @(posedge clk) begin
+    if (d_go) r_z <= r_z + r_dz;
     if (c_pop)
       case (c_r)
+        5'd21: {r_gx, r_si} <= {c_d[31:10], c_d[8:0]};
+        5'd22: r_gy      <= c_d[31:10];
+        5'd23: r_z       <= c_d;
+        5'd24: r_dz      <= c_d;
         5'd1:  r_src     <= c_d[27:0];
         5'd2:  r_iscale  <= c_d[22:0];
         5'd3:  r_texmid  <= c_d[22:0];
@@ -213,7 +294,25 @@ module doom_draw #(parameter int CW = 9) (   // log2 of the command buffer after
 
     case (fs)
       F_IDLE:
-        if (go_dk) begin
+        if (go_sl) begin
+          fs     <= F_SETD;
+          w_sl   <= 1'b1;
+          w_sl0  <= 1'b1;
+          w_si   <= r_si;
+          w_col  <= 1'b1;
+          w_dk   <= 1'b1;
+          w_mask <= 1'b0;
+          w_src  <= r_src;
+          w_frac <= r_frac;
+          w_u    <= r_u;
+          w_xs   <= 4'd8 - r_xb;
+          w_ys   <= 4'd8 - r_yb;
+          w_page <= r_page;
+          w_lane <= c_d[1:0];
+          w_dst  <= {2'b00, c_d[15:2]};
+          w_more <= c_d[23:19];
+          w_n8   <= c_d[18:16];
+        end else if (go_dk) begin
           fs     <= c_d[30] ? F_SETD : F_RUN;
           w_col  <= c_d[30];
           w_dk   <= 1'b1;
@@ -259,23 +358,49 @@ module doom_draw #(parameter int CW = 9) (   // log2 of the command buffer after
         w_dst <= w_dst + {2'b00, w_y, 6'd0} + {4'b0000, w_y, 4'd0};
         fs    <= F_RUN;
       end
+      F_SLP:                            // (after go_sl, one clock for the start)
+        if (sl_ok && !go_sl_q) begin
+          o_u   <= d_u;
+          o_v   <= d_v;
+          w_sl0 <= 1'b0;
+          if (w_sl0) begin
+            w_du   <= {d_u[28:0], 3'd0};
+            w_step <= {d_v[28:0], 3'd0};
+            fs     <= F_SLA;
+          end else begin
+            w_du   <= d_u - o_u;
+            w_step <= d_v - o_v;
+            w_n    <= {6'd0, (w_more == 5'd0) ? w_n8 : 3'd7};
+            w_more <= w_more - 5'd1;
+            fs     <= F_RUN;
+          end
+        end
+      F_SLA: begin                      // position at the lowest pixel
+        w_u    <= w_u + w_du;
+        w_frac <= w_frac + w_step;
+        fs     <= F_SLP;
+      end
       F_SETD: begin
         w_y   <= w_row5;
         w_tag <= w_dst - {2'b00, w_row5, 6'd0} - {4'b0000, w_row5, 4'd0};
-        fs    <= F_RUN;
+        fs    <= w_sl ? F_SLP : F_RUN;
       end
       F_RUN:
         if (adv) begin
           w_frac <= w_frac + w_step;
           w_u    <= w_u + w_du;
           w_n    <= w_n - 9'd1;
-          w_y    <= w_y + 8'd1;
-          if (w_col) w_dst <= w_dst + 16'd80;
+          w_si   <= w_si - 9'd1;
+          w_y    <= w_sl ? w_y - 8'd1 : w_y + 8'd1;
+          if (w_col) w_dst <= w_dst + (w_sl ? -16'd80 : 16'd80);
           else begin
             w_lane <= w_lane + 2'd1;
             if (w_lane == 2'd3) w_dst <= w_dst + 16'd1;
           end
-          if (f_last) fs <= F_IDLE;
+          if (f_last) begin
+            if (w_sl && w_more != 5'h1F) fs <= F_SLP;
+            else begin fs <= F_IDLE; w_sl <= 1'b0; end
+          end
         end
       F_CMAP: fs <= F_CMAPW;
       F_CMAPW:
@@ -285,7 +410,7 @@ module doom_draw #(parameter int CW = 9) (   // log2 of the command buffer after
         end
       default: fs <= F_IDLE;
     endcase
-    if (reset) fs <= F_IDLE;
+    if (reset) begin fs <= F_IDLE; w_sl <= 1'b0; end
   end
 
   // texel offset: a column's 7 bits, a flat's {y, x}
@@ -304,6 +429,7 @@ module doom_draw #(parameter int CW = 9) (   // log2 of the command buffer after
     logic [1:0]  lane;
     logic        emit;
     logic        mask;
+    logic        sl;
     logic        col;                 // goes to the column joiner:
     logic [7:0]  row;
     logic [16:0] tag;
@@ -322,7 +448,7 @@ module doom_draw #(parameter int CW = 9) (   // log2 of the command buffer after
   wire         hit  = t_v[p1_a[11:7]] && (t_q == p1_a[27:12]);
   wire         ce;                    // P2, P3 and the output step
   wire         p1_go = p1_v && hit && ce;
-  wire         p0_go = p0_v && (!p1_v || p1_go);
+  assign       p0_go = p0_v && (!p1_v || p1_go);
   assign       p0_free = !p0_v || p0_go;
   assign       adv   = (fs == F_RUN) && p0_free;
   assign       p_empty = !(p0_v || p1_v || p2_v || p3_v);
@@ -331,6 +457,8 @@ module doom_draw #(parameter int CW = 9) (   // log2 of the command buffer after
     if (adv) begin
       p0_i    <= f_idx;
       p0.cmap <= w_cmap;
+      p0.sl   <= w_sl;
+      p0_si   <= w_si;
       p0.dst  <= w_dk ? {w_dst[13:0], w_page} : w_dst;
       p0.lane <= w_lane;
       p0.emit <= w_col || f_last || (w_lane == 2'd3);
@@ -350,6 +478,7 @@ module doom_draw #(parameter int CW = 9) (   // log2 of the command buffer after
     if (ce) begin
       p2_v <= p1_v && hit;
       p2   <= p1;
+      if (p1.sl) p2.cmap <= sh_q;
       p2_b <= p1_a[2:0];
       p3_v <= p2_v;
       p3   <= p2;

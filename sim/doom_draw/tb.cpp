@@ -60,14 +60,36 @@ int main(int argc, char **argv) {
     const u32 CM = 0x123400;
     wr(3, 1); idle();                          // off: ignored
     t->en = 1; step();
-    wr(10, CM); long px = 0, cols = 0, spans = 0, builds = 0; uint64_t c0 = 0;
+    wr(10, CM); long px = 0, cols = 0, spans = 0, builds = 0, slopes = 0; const u32 cm0 = CM; uint64_t c0 = 0;
     int cy = 84; u32 base = 0x4000; wr(8, base); wr(9, cy); idle(); c0 = cyc;
     for (int k = 0; k < 4000; k++) {
         u32 cm = CM + 256 * (rand() & 31), src = rand() & 0x1FFFFFF & ~(rand() & 1 ? 0xFFF : 0);
         if (src > (1 << 25) - 8192) src -= 8192;
         if (k % 500 == 499) { idle(); int tr = traffic; traffic = 0; for (int i = 0; i < 200; i++) step(); traffic = tr; for (int i = 0; i < 100000; i++) mem[(1 << 20) * 2 + (rand() & 0xFFFFF)] = rand(); wr(11, 0); }
         if (k % 700 == 699) { base = (rand() % 3) * 0x4000 + rand() % 200; cy = rand() % 100; wr(8, base); wr(9, cy); }
-        if (rand() % 3 == 0) {                 // Build engine runs (Duke Nukem 3D)
+        if (rand() % 6 == 0) {                 // sloped floors: slopevlin, its reciprocal table and rounding
+            static u32 tab[512]; static bool init;
+            for (int i = 0; i < (init ? rand() % 60 : 512); i++) { int n = init ? rand() & 511 : i; tab[n] = rand() & 31; wr(20, n | tab[n] << 16); }
+            init = true;
+            int xb = rand() % 9, yb = rand() % 9, page = rand() & 3, x = rand() % 320, n = 1 + rand() % 200, y = n - 1 + rand() % (201 - n), si = rand() & 511;
+            int32_t z = (rand() & 0x3FFFFFF) >> (rand() % 16), dz = (rand() & 0x3FFFFF) >> (rand() % 16);
+            if (z < 8) z = 8; if (rand() & 1) { z = -z; dz = -dz; }
+            int32_t gx = (int32_t)(rand() * 3u) >> (rand() % 12), gy = (int32_t)(rand() * 5u) >> (rand() % 12);
+            u32 u = rand() * 7u, v = rand() * 5u, L = y * 320 + x;
+            if (src > (1 << 25) - 65536) src -= 65536;
+            wr(16, xb | yb << 4 | page << 8); wr(1, src); wr(17, u); wr(5, v); wr(24, dz);
+            wr(21, (gx & ~1023) | si); wr(22, gy & ~1023); wr(23, z); wr(25, L | (n - 1) << 16);
+            gx >>= 10; gy >>= 10;
+            auto rec = [](int32_t z) { u32 m = z < 0 ? -(u32)z : z; int e = 31 - __builtin_clz(m); u32 k = e >= 11 ? m >> (e - 11) : m << (11 - e);
+                u32 q = (u32)((2048ull << 30) / k) >> (e - 3); return z < 0 ? ~q : q; };
+            u32 r = rec(z), nr; u += gx * (r << 3); v += gy * (r << 3);
+            for (; n > 0; r = nr) {
+                z += dz; nr = rec(z); u32 du = gx * (nr - r), dv = gy * (nr - r);
+                for (int i = 0; i < 8 && n; i++, n--, u += du, v += dv, L -= 320, si = (si - 1) & 511, px++)
+                    ref[L & 3][(L & 0xFFFC) | page] = mem[cm0 + 256 * tab[si] + mem[src + ((xb ? u >> (32 - xb) : 0) << yb | (yb ? v >> (32 - yb) : 0))]];
+            }
+            slopes++;
+        } else if (rand() % 3 == 0) {          // Build engine runs (Duke Nukem 3D)
             int xb = rand() % 9, yb = rand() % 9, page = rand() & 3, mask = rand() & 1, down = rand() & 1, sh = (cm - CM) >> 8;
             int x = rand() % 320, y = rand() % 200, n = down ? 1 + rand() % (200 - y) : 1 + rand() % (320 - x);
             u32 u = rand() * 7u, v = rand() * 5u, du = rand() * 3u >> (rand() % 12), dv = rand() * 3u >> (rand() % 12), L = y * 320 + x;
@@ -97,7 +119,7 @@ int main(int argc, char **argv) {
     }
     idle();
     long d = 0; for (int p = 0; p < 4; p++) for (int a = 0; a < 65536; a++) d += vga[p][a] != ref[p][a];
-    printf("seed %d traffic %d vgabusy %d lat %d: %ld columns %ld spans %ld Build runs %ld px, %.2f clk/px, hold %ld, CPU beats %ld bad %ld, wrong pixels %ld%s\n",
-           seed, traffic, vgabusy, lat, cols, spans, builds, px, double(cyc - c0) / px, holds, cbeats, bad, d, d || bad ? "  FAIL" : "  ok");
+    printf("seed %d traffic %d vgabusy %d lat %d: %ld columns %ld spans %ld Build runs %ld slopes %ld px, %.2f clk/px, hold %ld, CPU beats %ld bad %ld, wrong pixels %ld%s\n",
+           seed, traffic, vgabusy, lat, cols, spans, builds, slopes, px, double(cyc - c0) / px, holds, cbeats, bad, d, d || bad ? "  FAIL" : "  ok");
     return d || bad;
 }
