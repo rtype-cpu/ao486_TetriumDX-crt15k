@@ -68,11 +68,7 @@ module draw_step (
   logic        br;
   logic [8:0]  br_a;
   logic        stop;
-  (* ramstyle = "M10K, no_rw_check" *) logic [31:0] pm [0:511];
-  always_ff @(posedge clk) begin
-    if (w_p) pm[pa] <= w_d;
-    if (go_i) ir <= pm[pc];
-  end
+  draw_ram #(.AW(9), .BW(32), .BN(1)) pm (.clk, .we(w_p), .wa(pa), .wd(w_d), .re(go_i), .ra(pc), .q(ir));
   always_ff @(posedge clk) begin
     if (w_pa)     pa <= w_d[8:0];
     else if (w_p) pa <= pa + 9'd1;
@@ -307,4 +303,38 @@ module draw_step (
     if (reset)     busy <= 1'b0;
     else if (w_go) busy <= 1'b1;
     else if (!run && !iv && !xv && !o_v && !st_v && !lf) busy <= 1'b0;
+endmodule
+
+// One M10K: BN bytes of BW bits, a write port with byte enables and a read port that keeps its
+// data while re is low. Written out for Quartus, which builds registers when re depends on q.
+module draw_ram #(parameter int AW = 8, BW = 9, BN = 4) (
+    input  logic                clk,
+    input  logic [BN-1:0]       we,
+    input  logic [AW-1:0]       wa,
+    input  logic [BN*BW-1:0]    wd,
+    input  logic                re,
+    input  logic [AW-1:0]       ra,
+    output logic [BN*BW-1:0]    q
+);
+`ifdef ALTERA_RESERVED_QIS
+  altsyncram #(
+      .operation_mode("DUAL_PORT"), .ram_block_type("M10K"), .intended_device_family("Cyclone V"),
+      .width_a(BN * BW), .widthad_a(AW), .numwords_a(1 << AW), .width_byteena_a(BN), .byte_size(BN > 1 ? BW : 8),
+      .width_b(BN * BW), .widthad_b(AW), .numwords_b(1 << AW), .width_byteena_b(1),
+      .address_reg_b("CLOCK0"), .rdcontrol_reg_b("CLOCK0"), .outdata_reg_b("UNREGISTERED"),
+      .read_during_write_mode_mixed_ports("DONT_CARE"), .power_up_uninitialized("FALSE")
+  ) ram (
+      .clock0(clk), .wren_a(|we), .address_a(wa), .data_a(wd), .byteena_a(BN > 1 ? we : {BN{1'b1}}),
+      .rden_b(re), .address_b(ra), .q_b(q),
+      .aclr0(1'b0), .aclr1(1'b0), .addressstall_a(1'b0), .addressstall_b(1'b0), .byteena_b(1'b1), .clock1(1'b1),
+      .clocken0(1'b1), .clocken1(1'b1), .clocken2(1'b1), .clocken3(1'b1), .data_b({(BN * BW){1'b1}}), .eccstatus(),
+      .q_a(), .rden_a(1'b1), .wren_b(1'b0));
+`else
+  logic [BN-1:0][BW-1:0] mem [0:(1<<AW)-1];
+  initial for (int i = 0; i < (1 << AW); i++) mem[i] = '0;
+  always_ff @(posedge clk) begin
+    for (int b = 0; b < BN; b++) if (we[b]) mem[wa][b] <= wd[b*BW +: BW];
+    if (re) q <= mem[ra];
+  end
+`endif
 endmodule
