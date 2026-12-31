@@ -974,7 +974,7 @@ module tetrium_exec #(
   // has settled; the fetch walk takes longer anyway)
   logic [2:0] e_idle;
   always_ff @(posedge clk) e_idle <= rst ? 3'b000 : {e_idle[1:0], !v && !flush_r};
-  typedef enum logic [4:0] {X_IDLE, X_MUL1, X_MUL1B, X_DIV0, X_DIV, X_IO, X_INTA, X_CF,
+  typedef enum logic [4:0] {X_IDLE, X_MUL1, X_NONE, X_DIV0, X_DIV, X_IO, X_INTA, X_CF,
                             X_MUL2, X_DIVF, X_IOD, X_SH2, X_B2, X_CK2, X_JN2, X_FPD, X_FPW} xs_t;
   xs_t xs;
   wire        ff_take = ff_go && !v && !flush_r && !halted && (xs == X_IDLE) && &e_idle;
@@ -1531,7 +1531,8 @@ module tetrium_exec #(
   // variable count (CL / imm8): the registered path
   // count is zero: nothing changes
   // SHL / SHR / SAR / SHLD of a 32-bit register by imm8 (not 0), no source written by the uop in
-  // E: the funnel's inputs are prepared in M, E takes one cycle (sh_m)
+  // E: the funnel's inputs are prepared in M, E takes one cycle (sh_m).  SHL / SHR / SAR of a register the
+  // uop in E writes whole as its first result: the count is prepared, the value comes from lw0 (sl_*)
   logic       sh_m;
   wire [2:0]  ms_o   = m_modrm[5:3];
   wire        ms_x   = (m_eop == E_SHXD) && !m_op[0] && !m_op[3];      // SHLD
@@ -1542,8 +1543,10 @@ module tetrium_exec #(
   //  that register.  Compared here directly: m_uw -> sdec -> lsel -> ms_rdy -> mcw was a worst path)
   wire        ms_ha  = v && ((p0_en && (p0_r == m_modrm[2:0])) || (p1_en && (p1_r == m_modrm[2:0])));
   wire        ms_hb  = v && ((p0_en && (p0_r == m_modrm[5:3])) || (p1_en && (p1_r == m_modrm[5:3])));
+  wire        ms_lw  = v && p0_en && (p0_r == m_modrm[2:0]) && (&p0_be);
+  wire        ms_la  = ms_s && ms_lw && !(p1_en && (p1_r == m_modrm[2:0]));
   wire        ms_rdy = (ms_x || ms_s) && (m_sz == 2'd2) && (m_modrm[7:6] == 2'd3) && (m_imm[4:0] != 5'd0) &&
-                       !ms_ha && (!ms_x || !ms_hb);
+                       (!ms_ha || ms_la) && (!ms_x || !ms_hb);
 `ifdef SIM
   always_ff @(posedge clk)
     if (!rst && m_valid && (ms_x || ms_s) && (m_sz == 2'd2) && (m_modrm[7:6] == 2'd3) && (m_imm[4:0] != 5'd0) &&
@@ -1562,8 +1565,14 @@ module tetrium_exec #(
   //   SHL n   {x, 0} >> 32 - n
   //   RCR r   {x, c, x} >> r (r = 0: s + 1)    RCL r   {x, c, x} >> s + 1 - r      (r = n mod s + 1)
   //   SHRD n  {src, dst} >> n  (16 bit: {src, src, dst})     SHLD n  {dst, src} >> 32 - n  (16 bit: {dst, src, src})
-  logic [64:0] fw;
+  logic [64:0] fw_r, fw;
   logic [5:0]  fk;
+  logic        sl_l, sl_r, sl_s;     // the value comes from lw0: SHL; SHR / SAR; SAR (fw_r is 0 then)
+  wire         sl_sg = sl_s && lw0[31];
+  always_comb begin
+    fw[64:32] = fw_r[64:32] | ({33{sl_l}} & {1'b0, lw0}) | {33{sl_sg}};
+    fw[31:0]  = fw_r[31:0] | ({32{sl_r}} & lw0);
+  end
   logic [64:0] n_fw;
   logic [5:0]  n_fk;
   // count from imm8: C0 / C1, SHLD / SHRD imm (0F A4 / AC), else CL; masked to 5 bits
@@ -1663,7 +1672,7 @@ module tetrium_exec #(
   logic [31:0] io_rd_r;      // I/O read data, registered (completion one cycle after the ack)
   always_ff @(posedge clk) if (io_done) io_rd_r <= io_rdata;
   logic [32:0] ma, mb;
-  logic [65:0] mq, mp;
+  logic [65:0] mp;
   logic [32:0] drem;
   logic [31:0] dq, ddv;
   logic [5:0]  dcnt;
@@ -3400,13 +3409,16 @@ module tetrium_exec #(
       shb  <= ((m_eop == E_SHIFT) && (m_op[1] || m_op[7:4] == 4'hC)) || (m_eop == E_SHXD);
       sh_z <= 1'b0;
       sh_m <= ms_rdy;
+      sl_l <= ms_s && ms_lw && !ms_o[0]; sl_r <= ms_s && ms_lw && ms_o[0]; sl_s <= ms_s && ms_lw && (&ms_o[1:0]);
     end else if (sh_e) begin
       shx  <= A;
       sh_z <= (shc == 5'd0);
+      sl_l <= 1'b0; sl_r <= 1'b0; sl_s <= 1'b0;
     end
     // (the select from registers only)
     if (sh_e || !hold_e) begin
-      fw <= sh_e ? n_fw : {ms_f | ({33{ms_l}} & {1'b0, da.pv}), ({32{!ms_l}} & da.pv) | ({32{ms_x}} & db.pv)};
+      fw_r <= sh_e ? n_fw : (ms_s && ms_lw) ? 65'd0 :
+              {ms_f | ({33{ms_l}} & {1'b0, da.pv}), ({32{!ms_l}} & da.pv) | ({32{ms_x}} & db.pv)};
       fk <= sh_e ? n_fk : {1'b0, ms_l ? 5'd0 - m_imm[4:0] : m_imm[4:0]};
     end
   end
@@ -3549,8 +3561,7 @@ module tetrium_exec #(
           //  taken whatever holds E)
           if (HAS_FPU && act && c_fs && mcw && (fs_rdy || (xflt && !ldwait && !fsel_any))) xs <= X_FPD;
         end
-        X_MUL1:  begin mq <= 66'($signed(ma) * $signed(mb)); xs <= X_MUL1B; end
-        X_MUL1B: begin mp <= mq; xs <= X_MUL2; end
+        X_MUL1:  begin mp <= 66'($signed(ma) * $signed(mb)); xs <= X_MUL2; end
         X_MUL2: if (!hold_e) xs <= X_IDLE;
         X_DIV0: begin
           logic [63:0] dd;
@@ -3596,19 +3607,21 @@ module tetrium_exec #(
               end
             end
           end else begin
+            // two quotient bits a cycle: two steps in a row (every size has an even number of bits)
             logic [32:0] r2;
             logic [33:0] rd;
+            logic [1:0]  qb;
             r2 = {drem[31:0], dq[31]};
             // (one carry chain: the subtraction's borrow is the compare)
             rd = {1'b0, r2} - {2'b0, ddv};
-            if (!rd[33]) begin
-              drem <= rd[32:0];
-              dq   <= {dq[30:0], 1'b1};
-            end else begin
-              drem <= r2;
-              dq   <= {dq[30:0], 1'b0};
-            end
-            dcnt <= dcnt - 6'd1;
+            qb[1] = !rd[33];
+            if (qb[1]) r2 = rd[32:0];                 // (< ddv: bit 32 is 0)
+            r2 = {r2[31:0], dq[30]};
+            rd = {1'b0, r2} - {2'b0, ddv};
+            qb[0] = !rd[33];
+            drem <= qb[0] ? rd[32:0] : r2;
+            dq   <= {dq[29:0], qb};
+            dcnt <= dcnt - 6'd2;
           end
         end
         X_DIVF: if (!hold_e) xs <= X_IDLE;

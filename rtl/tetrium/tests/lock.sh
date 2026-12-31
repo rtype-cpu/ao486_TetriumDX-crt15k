@@ -11,11 +11,11 @@ LOG=${LOG:-build/lock486.log}
 T4=${T4:-build/t486}
 # directed real-mode programs (tests/*.s with a .COM layout)
 mkdir -p $T4
-for t in aexshl pfxskip; do
+for t in aexshl pfxskip muldiv; do
   as --32 -o $T4/$t.o tests/$t.s && objcopy -O binary $T4/$t.o $T4/$t.com || exit 1
 done
 {
-  for b in bench/*.com $T4/aexshl.com $T4/pfxskip.com; do
+  for b in bench/*.com $T4/aexshl.com $T4/pfxskip.com $T4/muldiv.com; do
     echo "-k -l 2 $b"; echo "-k -rb $b"
   done
   # warm predictor (BTB / return stack / target cache are not cleared by reset): the
