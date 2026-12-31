@@ -54,6 +54,7 @@ module tetrium_ao486 #(
     output logic [4:0]  avm_burstcount,
     output logic        avm_write,
     output logic        avm_read,
+    input  logic        vga_pend,       // ram_direct still has VGA writes to do
     input  logic        avm_waitrequest,
     input  logic        avm_idle,
     input  logic        avm_readdatavalid,
@@ -208,7 +209,7 @@ module tetrium_ao486 #(
         avm_read  = !wb_we;
         wb_stall  = !l2_ok;
       end else if (req) begin
-        wb_stall  = 1'b0;          // I/O, INTA: taken at once, acked when done
+        wb_stall  = vga_pend;      // I/O, INTA: taken at once (after the VGA writes queued in ram_direct), acked when done
       end
     end else if (st == S_RD) begin
       wb_stall = (r_acc == r_n);   // the fill's remaining requests
