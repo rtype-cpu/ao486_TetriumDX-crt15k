@@ -75,7 +75,7 @@ module tetrium_agu #(
     input  logic        e_byp_t1,
     input  logic        c_fzp,
     input  logic        c_fo,
-    input  logic [125:0] c_dk,          // piece of Build's loops (tetrium_dk.svh, dk_t)
+    input  logic [124:0] c_dk,          // piece of Build's loops (tetrium_dk.svh, dk_t)
     input  logic        e_cf, e_valid,
     output logic [17:0] m_dk,          // dkw_t
     output logic        fz_al,
@@ -561,19 +561,13 @@ module tetrium_agu #(
     case (dk.ar)
       3'd1:    dk_as = gb[1];
       3'd2:    dk_as = gb[2];
+      3'd3:    dk_as = gb[3];
       3'd4:    dk_as = gb[4];
       3'd5:    dk_as = gb[5];
       3'd6:    dk_as = gb[6];
       default: dk_as = gb[7];
     endcase
-    case (dk.ak)
-      3'd0:    dk_ad = c_imm;
-      3'd1:    dk_ad = c_disp;
-      3'd2:    dk_ad = gb[1];
-      3'd3:    dk_ad = gb[0];
-      3'd4:    dk_ad = gb[3];
-      default: dk_ad = gb[5];
-    endcase
+    dk_ad = (dk.ak == 2'd0) ? c_imm : (dk.ak == 2'd1) ? gb[2] : (dk.ak == 2'd2) ? gb[1] : gb[0];
     dk_ad ^= {32{dk.sub}};
     dk_sum = {1'b0, dk_as} + {1'b0, dk_ad} + 33'(dk.sub || (dk.ac && dk_ci));
     dk_s8  = {1'b0, dk.a8h ? gb[2][15:8] : gb[2][7:0]} + {1'b0, c_imm[7:0]} + 9'(dk.a8h && dk_ci);
@@ -587,10 +581,9 @@ module tetrium_agu #(
     if (dk.xv && !dk.xz) dk_rg[dk.xs] = 1'b1;
     if (dk.yv)           dk_rg[dk.ys] = 1'b1;
     if (dk.av)           dk_rg[dk.ar] = 1'b1;
-    if (dk.av && dk.ak == 3'd2) dk_rg[1] = 1'b1;
-    if (dk.av && dk.ak == 3'd3) dk_rg[0] = 1'b1;
-    if (dk.av && dk.ak == 3'd4) dk_rg[3] = 1'b1;
-    if (dk.av && dk.ak == 3'd5) dk_rg[5] = 1'b1;
+    if (dk.av && dk.ak == 2'd2) dk_rg[1] = 1'b1;
+    if (dk.av && dk.ak == 2'd3) dk_rg[0] = 1'b1;
+    if (dk.av && dk.ak == 2'd1) dk_rg[2] = 1'b1;
   end
   wire dk_st = dk.ac && !cf_v && !(dk_idle && !b_valid && !m_valid && !e_valid);
 
@@ -965,7 +958,7 @@ module tetrium_agu #(
     a1p.dkc = (dk.fk == DF_SX) ? dk_xr[31] : dk_yr[0];
     a1p.dkv = dk.bv; a1p.dkd = dk.bd; a1p.bs = dk_bs;
     if (dk.w.v)
-      a1p.fza = (dk.fk == DF_B) ? {dk_bs[31], c_imm[31] ^ dk.sub, dk_bs[4], c_imm[4] ^ dk.sub} : dk.a8 ? {gb[2][7], c_imm[7], gb[2][4], c_imm[4]} :
+      a1p.fza = (dk.fk == DF_B) ? {dk_bs[31], c_disp[31] ^ dk.sub, dk_bs[4], c_disp[4] ^ dk.sub} : dk.a8 ? {gb[2][7], c_imm[7], gb[2][4], c_imm[4]} :
                 dk.a8h ? {gb[2][15], c_imm[7], gb[2][12], c_imm[4]} : {dk_as[31], dk_ad[31], dk_as[4], dk_ad[4]};
     a1p.dk.fe  = (dk.fk == DF_E);
     a1p.dk.fwe = (dk.fk == DF_NO || dk.fk == DF_E) ? 3'b000 : (dk.fk == DF_SX || dk.fk == DF_SY) ? 3'b011 : (dk.fk == DF_RX) ? 3'b001 : 3'b111;
@@ -1171,7 +1164,7 @@ module tetrium_agu #(
   end
 
   // a piece of Build's loops: B
-  wire [31:0] b_bsum = bp.bs + (bp.imm ^ {32{bp.dks}}) + 32'(bp.dkb);
+  wire [31:0] b_bsum = bp.bs + (bp.disp ^ {32{bp.dks}}) + 32'(bp.dkb);
   assign b_bv = bp.dkv;
   assign b_br = bp.dkz;
 

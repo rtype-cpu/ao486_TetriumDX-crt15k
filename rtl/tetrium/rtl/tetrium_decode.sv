@@ -96,7 +96,7 @@ module tetrium_decode #(
     output logic        c_inj,
     output logic        c_fzp,         // first pixel of a pair of fused pixels
     output logic        c_fo,          // piece of the original Doom's loops (c_op: which)
-    output logic [125:0] c_dk,       // piece of Build's loops (tetrium_dk.svh, dk_t)
+    output logic [124:0] c_dk,       // piece of Build's loops (tetrium_dk.svh, dk_t)
     input  logic        fz_al,         // the pair's second texel is written by the first pixel: the second starts over
     output logic [5:0]  c_srdm,        // segment registers read as E operands (interlocked in A)
     // a bad prediction (a predicted-taken end inside the instruction or on a prefix): no uop, A
@@ -501,18 +501,25 @@ module tetrium_decode #(
   // With the first two bytes there D1 waits for the rest or gives up (fz_t).
   logic [5:0]   dk_s;
   wire  [127:0] dk_fw = {fw[0], fw[1], fw[2], fw[3], fw[4], fw[5], fw[6], fw[7], fw[8], fw[9], fw[10], fw[11], fw[12], fw[13], fw[14], fw[15]};
-  wire  [127:0] dk_ok;
-  for (genvar i = 0; i < 128; i++) begin : g_dk           // (one 7-input table per bit)
-    localparam logic [127:0] T = dk_bit(i);
-    assign dk_ok[i] = T[{dk_fw[i], dk_s}];
-  end
+  wire  [127:0] dk_ok, dq_ok;                    // Build's pieces (0 to 31), Quake's (32 to 47)
+  genvar dki;
+  generate for (dki = 0; dki < 128; dki = dki + 1) begin : g_dk   // (one LUT per bit)
+    localparam logic [127:0] T = dk_bit(dki);
+    localparam logic [63:0] TB = {T[95:64], T[31:0]};
+    localparam logic [31:0] TQ = {T[111:96], T[47:32]};
+    assign dk_ok[dki] = TB[{dk_fw[dki], dk_s[4:0]}];
+    assign dq_ok[dki] = TQ[{dk_fw[dki], dk_s[3:0]}];
+  end endgenerate
   logic [3:0]  dk_n1;                            // (length - 1)
-  wire  [4:0]  dk_ie = {2'd0, off} + dk_len(dk_s);
+  logic [4:0]  dk_ln;                            // (length)
+  logic [3:0]  dk_c;                             // (dk_cls, dk_md)
+  wire  [4:0]  dk_ie = {2'd0, off} + dk_ln;
   wire  [4:0]  dk_l  = {2'd0, off} + {1'b0, dk_n1};      // its last byte is there, with no predicted-taken end up to it
   wire         dk_av = (dk_l[4:3] == 2'd0) || ((dk_l[4:3] == 2'd1) ? nbv && (!nb_pt || dk_l[2:0] < nb_e) : nbv && !nb_pt && n2v && (!n2_pt || dk_l[2:0] < n2_e));
   // (H5's flags are the rotation's: by 2 and more)
-  wire         dk_m  = &dk_ok && (dk_s != DS_H5 || |fw[10][4:1]);
-  assign       dk_w    = pc_en && (dk_av ? dk_m : &dk_ok[127:112]);
+  wire         dk_m  = dk_s[5] ? &dq_ok : &dk_ok && (dk_s[4:0] != DS_H5[4:0] || |fw[10][4:1]);
+  wire         dk_m2 = dk_s[5] ? &dq_ok[127:112] : &dk_ok[127:112];
+  assign       dk_w    = pc_en && (dk_av ? dk_m : dk_m2);
   assign       dk_hit  = pc_en && dk_av && dk_m && !fp_v;
   assign       dk_done = dk_w && !dk_av && !cb && fz_x;
 
@@ -587,7 +594,7 @@ module tetrium_decode #(
     case (ir_dki)
       DK_V1: begin k_dk.c1 = 1'b1; k_dk.w.s3 = 1'b1; k_dk.xv = 1'b1; k_dk.xs = 3'd1; nx = wb[2][4:0]; xsh = 1'b1;
                    k_dk.yv = 1'b1; k_dk.ys = 3'd6; ya = 1'b1; k_dk.fk = DF_LY; end
-      DK_V2: begin k_dk.w.d2 = 1'b1; k_dk.w.s6 = 1'b1; k_dk.av = 1'b1; k_dk.ar = 3'd2; k_dk.ak = 3'd1; k_dk.bv = 1'b1; k_dk.br = 3'd6; k_dk.bc = 1'b1; k_dk.fk = DF_B; end
+      DK_V2: begin k_dk.w.d2 = 1'b1; k_dk.w.s6 = 1'b1; k_dk.av = 1'b1; k_dk.ar = 3'd2; k_dk.bv = 1'b1; k_dk.br = 3'd6; k_dk.bc = 1'b1; k_dk.fk = DF_B; end
       DK_V3: begin k_dk.w.c0 = 1'b1; k_base = 3'd3; k_mrm[5:3] = 3'd3; k_dk.xv = 1'b1; k_dk.xs = 3'd5; nx = wb[10][4:0]; xsh = 1'b1; k_dk.fk = DF_SX; end
       DK_V5: begin k_dk.w.s3 = 1'b1; k_dk.w.d2 = 1'b1; k_op[0] = 1'b1; k_mrm = 8'hC8; k_dk.yv = 1'b1; k_dk.ys = 3'd5; ya = 1'b1;
                    k_dk.av = 1'b1; k_dk.ar = 3'd2; k_dk.a8 = 1'b1; k_dk.fk = DF_A; end
@@ -595,60 +602,62 @@ module tetrium_decode #(
       DK_V7: begin k_dk.w.s5 = 1'b1; k_base = 3'd3; k_mrm[5:3] = 3'd3; k_dk.av = 1'b1; k_dk.ar = 3'd5; k_dk.ac = 1'b1; k_dk.fk = DF_A; end
       DK_V8L: begin k_dk.w.d7 = 1'b1; k_op[0] = 1'b1; k_base = 3'd7; k_mrm[5:3] = 3'd1; k_dk.av = 1'b1; k_dk.ar = 3'd7; k_dk.fk = DF_A; end
       DK_H1: begin k_dk.w.c0 = 1'b1; k_op[0] = 1'b1; k_base = 3'd7; k_mrm[5:3] = 3'd3; k_dk.xv = 1'b1; nx = -wb[4][4:0]; xa = 1'b1; k_dk.fk = DF_LX; end
-      DK_H2: begin k_dk.w.s6 = 1'b1; k_dk.w.d2 = 1'b1; k_dk.bd = 1'b1; k_dk.av = 1'b1; k_dk.ar = 3'd6; k_dk.ak = 3'd1; k_dk.sub = 1'b1; k_dk.bv = 1'b1; k_dk.br = 3'd2; k_dk.bc = 1'b1; k_dk.fk = DF_B; end
+      DK_H2: begin k_dk.w.s6 = 1'b1; k_dk.w.d2 = 1'b1; k_dk.bd = 1'b1; k_dk.av = 1'b1; k_dk.ar = 3'd6;  k_dk.sub = 1'b1; k_dk.bv = 1'b1; k_dk.br = 3'd2; k_dk.bc = 1'b1; k_dk.fk = DF_B; end
       DK_H3: begin k_dk.w.d7 = 1'b1; k_mrm[5:3] = 3'd1; k_dk.av = 1'b1; k_dk.ar = 3'd7; k_dk.sub = 1'b1; k_dk.fk = DF_A; end
       DK_H4: begin k_dk.w.c0 = 1'b1; k_dk.xv = 1'b1; k_dk.xs = 3'd2; nx = -wb[4][4:0]; xa = 1'b1; k_dk.fk = DF_LX; end
       DK_H5, DK_H5L: begin k_dk.w.c0 = 1'b1; k_mrm[5:3] = 3'd1; k_dk.xv = 1'b1; k_dk.xs = 3'd2; nx = -wb[10][4:0]; xa = (ir_dki == DK_H5L); k_dk.fk = xa ? DF_LX : DF_RX; end
       DK_H6: begin k_dk.w.c0 = 1'b1; k_base = 3'd1; k_mrm[5:3] = 3'd3; k_dk.xv = 1'b1; xa = 1'b1; k_dk.fk = DF_LX; end
-      DK_H7: begin k_dk.w.s6 = 1'b1; k_dk.w.d2 = 1'b1; k_dk.bd = 1'b1; k_op[0] = 1'b1; k_mrm = 8'hD8; k_dk.av = 1'b1; k_dk.ar = 3'd6; k_dk.ak = 3'd1; k_dk.sub = 1'b1; k_dk.bv = 1'b1;
+      DK_H7: begin k_dk.w.s6 = 1'b1; k_dk.w.d2 = 1'b1; k_dk.bd = 1'b1; k_op[0] = 1'b1; k_mrm = 8'hD8; k_dk.av = 1'b1; k_dk.ar = 3'd6;  k_dk.sub = 1'b1; k_dk.bv = 1'b1;
                    k_dk.br = 3'd2; k_dk.bc = 1'b1; k_dk.fk = DF_B; end
       DK_H8: begin k_dk.w.c0 = 1'b1; k_dk.w.s5 = 1'b1; k_mrm[5:3] = 3'd1; k_dk.xv = 1'b1; k_dk.xs = 3'd2; k_dk.av = 1'b1; k_dk.ar = 3'd5; k_dk.sub = 1'b1; k_dk.fk = DF_A; end
       DK_M1: begin k_dk.w.c0 = 1'b1; k_dk.w.s3 = 1'b1; k_dk.xv = 1'b1; k_dk.xs = 3'd5; nx = wb[6][4:0]; xsh = 1'b1; k_dk.yv = 1'b1; k_dk.ys = 3'd6; ny = wb[9][4:0]; k_dk.ysh = 1'b1; k_dk.fk = DF_SY; end
-      DK_M2: begin k_dk.w.s5 = 1'b1; k_dk.w.d6 = 1'b1; k_dk.bd = 1'b1; k_dk.av = 1'b1; k_dk.ar = 3'd5; k_dk.ak = 3'd1; k_dk.bv = 1'b1; k_dk.br = 3'd6; k_dk.fk = DF_B; end
+      DK_M2: begin k_dk.w.s5 = 1'b1; k_dk.w.d6 = 1'b1; k_dk.bd = 1'b1; k_dk.av = 1'b1; k_dk.ar = 3'd5; k_dk.bv = 1'b1; k_dk.br = 3'd6; k_dk.fk = DF_B; end
       DK_M3, DK_M3B: begin k_op = 8'h28; k_mrm = {5'b11_010, 1'b0, {2{ir_dki == DK_M3B}}}; k_dk.fk = DF_E; end
       DK_M4: begin k_dk.w.c0 = 1'b1; k_op[0] = 1'b1; k_mrm = 8'hD8; k_dk.xv = 1'b1; k_dk.xs = 3'd2; nx = wb[4][4:0]; xsh = 1'b1; k_dk.fk = DF_E; end
       DK_M6: begin k_dk.w.c0 = 1'b1; k_mrm[5:3] = 3'd7; k_dk.xv = 1'b1; k_dk.xs = 3'd1; nx = wb[10][4:0]; xsh = 1'b1; k_dk.fk = DF_SX; end
       DK_M7: begin k_dk.c1 = 1'b1; k_dk.ca = 1'b1; k_dk.av = 1'b1; k_dk.ar = 3'd1; k_dk.fk = DF_A; end
       DK_M8: begin k_dk.w.c0 = 1'b1; k_dk.w.d7 = 1'b1; k_op = 8'h18; k_mrm = 8'hD0; k_dk.xv = 1'b1; k_dk.xz = 1'b1; k_dk.av = 1'b1; k_dk.ar = 3'd7; k_dk.fk = DF_A; end
       DK_S1: begin k_dk.w.s3 = 1'b1; k_dk.w.c2 = 1'b1; k_dk.w.d6 = 1'b1; k_dk.xv = 1'b1; k_dk.xs = 3'd2; nx = wb[7][4:0]; xsh = 1'b1; k_dk.yv = 1'b1; k_dk.ys = 3'd3; k_dk.ysh = 1'b1; ya = 1'b1;
-                   k_dk.av = 1'b1; k_dk.ar = 3'd6; k_dk.ak = 3'd2; k_dk.fk = DF_LY; end
-      DK_S2: begin k_dk.w.d7 = 1'b1; k_dk.w.s5 = 1'b1; k_dk.av = 1'b1; k_dk.ar = 3'd7; k_dk.ak = 3'd3; k_dk.bv = 1'b1; k_dk.br = 3'd5; k_dk.fk = DF_B; end
+                   k_dk.av = 1'b1; k_dk.ar = 3'd6; k_dk.ak = 2'd2; k_dk.fk = DF_LY; end
+      DK_S2: begin k_dk.w.d7 = 1'b1; k_dk.w.s5 = 1'b1; k_dk.av = 1'b1; k_dk.ar = 3'd7; k_dk.ak = 2'd3; k_dk.bv = 1'b1; k_dk.br = 3'd5; k_dk.fk = DF_B; end
       DK_S3: begin k_dk.w4 = 1'b1; k_op[0] = 1'b1; k_base = 3'd4; k_mrm[5:3] = 3'd3; k_dk.av = 1'b1; k_dk.ar = 3'd4; k_dk.sub = 1'b1; k_dk.fk = DF_A; end
-      DK_S4: begin k_dk.w.s3 = 1'b1; k_dk.w.d2 = 1'b1; k_base = 3'd5; k_dk.av = 1'b1; k_dk.ar = 3'd7; k_dk.ak = 3'd1; k_dk.yv = 1'b1; k_dk.ys = 3'd6; end
+      DK_S4: begin k_dk.w.s3 = 1'b1; k_dk.w.d2 = 1'b1; k_base = 3'd5; k_dk.av = 1'b1; k_dk.ar = 3'd7;  k_dk.yv = 1'b1; k_dk.ys = 3'd6; end
       // Quake: EDX + EBX (depth) or EDX + EBP (lighting) in A
-      DK_D1: begin k_dk.w.c0 = 1'b1; k_dk.w.d2 = 1'b1; k_dk.w.s6 = 1'b1; k_dk.xv = 1'b1; k_dk.xs = 3'd2; nx = wb[6][4:0]; xsh = 1'b1; k_dk.av = 1'b1; k_dk.ar = 3'd2; k_dk.ak = 3'd4; k_dk.fk = DF_SX; end
+      DK_D1: begin k_dk.w.c0 = 1'b1; k_dk.w.d2 = 1'b1; k_dk.w.s6 = 1'b1; k_dk.xv = 1'b1; k_dk.xs = 3'd2; nx = wb[6][4:0]; xsh = 1'b1; k_dk.av = 1'b1; k_dk.ar = 3'd3; k_dk.ak = 2'd1; k_dk.fk = DF_SX; end
       DK_D2: begin k_dk.w.c0 = 1'b1; k_dk.w.d2 = 1'b1; k_dk.w.d5 = 1'b1; k_dk.w.s6 = 1'b1; k_dk.xv = 1'b1; k_dk.xo = 1'b1; k_dk.yv = 1'b1; k_dk.ys = 3'd6; ya = 1'b1;
-                   k_dk.av = 1'b1; k_dk.ar = 3'd2; k_dk.ak = 3'd4; k_dk.fk = DF_LX; end
+                   k_dk.av = 1'b1; k_dk.ar = 3'd3; k_dk.ak = 2'd1; k_dk.fk = DF_LX; end
       DK_D3: begin k_dk.w.s5 = 1'b1; k_dk.w.d2 = 1'b1; k_dk.w.d6 = 1'b1; k_op[0] = 1'b1; k_base = 3'd7; k_mrm[5:3] = 3'd0; k_dk.yv = 1'b1; k_dk.ys = 3'd5; ny = wb[6][4:0]; k_dk.ysh = 1'b1;
-                   k_dk.av = 1'b1; k_dk.ar = 3'd2; k_dk.ak = 3'd4; k_dk.fk = DF_SY; end
+                   k_dk.av = 1'b1; k_dk.ar = 3'd3; k_dk.ak = 2'd1; k_dk.fk = DF_SY; end
       DK_D4: begin k_dk.w.c5 = 1'b1; k_dk.w.d2 = 1'b1; k_dk.w.s6 = 1'b1; k_dk.xv = 1'b1; k_dk.xs = 3'd5; k_dk.xo = 1'b1; k_dk.yv = 1'b1; k_dk.ys = 3'd6; ya = 1'b1;
-                   k_dk.av = 1'b1; k_dk.ar = 3'd2; k_dk.ak = 3'd4; k_dk.fk = DF_LX; end
+                   k_dk.av = 1'b1; k_dk.ar = 3'd3; k_dk.ak = 2'd1; k_dk.fk = DF_LX; end
       DK_D5: begin k_dk.w.d7 = 1'b1; k_op[0] = 1'b1; k_base = 3'd7; k_mrm[5:3] = 3'd5; k_dk.av = 1'b1; k_dk.ar = 3'd7; k_dk.fk = DF_A; end
-      DK_L1, DK_L6: begin k_dk.w.hb = 1'b1; k_dk.w.d2 = 1'b1; k_base = 3'd6; k_mrm[5:3] = 3'd1; k_dk.av = 1'b1; k_dk.ar = 3'd2; k_dk.ak = 3'd5; k_dk.fk = DF_A; end
-      DK_L2: begin k_dk.w.hc = 1'b1; k_dk.w.d2 = 1'b1; k_base = 3'd3; k_mrm[5:3] = 3'd4; k_dk.av = 1'b1; k_dk.ar = 3'd2; k_dk.ak = 3'd5; k_dk.fk = DF_A; end
-      DK_L3: begin k_dk.w.hb = 1'b1; k_dk.w.hc = 1'b1; k_dk.w.hn = 1'b1; k_dk.w.d2 = 1'b1; k_op[0] = 1'b1; k_base = 3'd7; k_mrm[5:3] = 3'd0; k_dk.av = 1'b1; k_dk.ar = 3'd2; k_dk.ak = 3'd5; k_dk.fk = DF_A; end
-      DK_L4: begin k_dk.w.d2 = 1'b1; k_base = 3'd3; k_mrm[5:3] = 3'd4; k_dk.av = 1'b1; k_dk.ar = 3'd2; k_dk.ak = 3'd5; k_dk.fk = DF_A; end
+      DK_L1, DK_L6: begin k_dk.w.hb = 1'b1; k_dk.w.d2 = 1'b1; k_base = 3'd6; k_mrm[5:3] = 3'd1; k_dk.av = 1'b1; k_dk.ar = 3'd5; k_dk.ak = 2'd1; k_dk.fk = DF_A; end
+      DK_L2: begin k_dk.w.hc = 1'b1; k_dk.w.d2 = 1'b1; k_base = 3'd3; k_mrm[5:3] = 3'd4; k_dk.av = 1'b1; k_dk.ar = 3'd5; k_dk.ak = 2'd1; k_dk.fk = DF_A; end
+      DK_L3: begin k_dk.w.hb = 1'b1; k_dk.w.hc = 1'b1; k_dk.w.hn = 1'b1; k_dk.w.d2 = 1'b1; k_op[0] = 1'b1; k_base = 3'd7; k_mrm[5:3] = 3'd0; k_dk.av = 1'b1; k_dk.ar = 3'd5; k_dk.ak = 2'd1; k_dk.fk = DF_A; end
+      DK_L4: begin k_dk.w.d2 = 1'b1; k_base = 3'd3; k_mrm[5:3] = 3'd4; k_dk.av = 1'b1; k_dk.ar = 3'd5; k_dk.ak = 2'd1; k_dk.fk = DF_A; end
       DK_L7: begin k_dk.w.hc = 1'b1; k_base = 3'd3; k_mrm[5:3] = 3'd4; end
       DK_W1: begin k_nb = 1'b1; k_op[0] = 1'b1; k_mrm = 8'h91; k_dk.fk = DF_E; end
       default: ;
     endcase
-    // (the constants at 2 and 3 / 2, 4, 7 and 8 come by dpos / ipos)
+    // (A adds the immediate, B the displacement; those at 2 and 3 / 2, 4, 5, 7 and 8 come by dpos / ipos)
     case (ir_dki)
-      DK_M7:        k_disp = wbf[8*8 +: 32];
-      DK_L2:        k_disp = wbf[6*8 +: 32];
-      DK_L4, DK_L7: k_disp = wbf[4*8 +: 32];
-      default:      k_disp = wbf[5*8 +: 32];                     // H3 H7
+      DK_H3:               k_disp = wbf[5*8 +: 32];
+      DK_H7:               k_disp = wbf[11*8 +: 32];
+      DK_L2:               k_disp = wbf[6*8 +: 32];
+      DK_L4, DK_L7, DK_S2: k_disp = wbf[4*8 +: 32];
+      default:             k_disp = wbf[8*8 +: 32];              // V2 H2 M2 M7
     endcase
-    k_ds   = ir_dk && (ir_dki == DK_H3 || ir_dki == DK_H7 || ir_dki == DK_M7 || ir_dki == DK_L2 || ir_dki == DK_L4 || ir_dki == DK_L7);
+    k_ds   = ir_dk && (ir_dki == DK_H3 || ir_dki == DK_H7 || ir_dki == DK_L2 || ir_dki == DK_L4 || ir_dki == DK_L7 || ir_dki == DK_S2 || ir_dki == DK_V2 ||
+                       ir_dki == DK_H2 || ir_dki == DK_M2 || ir_dki == DK_M7);
     case (ir_dki)
-      DK_H7:   k_imm = wbf[11*8 +: 32];
       DK_H3:   k_imm = {{24{wb[2][7]}}, wb[2]};
       DK_H8:   k_imm = {{24{wb[10][7]}}, wb[10]};
       DK_D5:   k_imm = {{24{wb[5][7]}}, wb[5]};
       DK_S3:   k_imm = 32'd4;
+      DK_S4:   k_imm = 32'd0;
       default: k_imm = {24'd0, wb[13]};                          // V5
     endcase
-    k_is   = ir_dk && (ir_dki == DK_H7 || ir_dki == DK_H3 || ir_dki == DK_H8 || ir_dki == DK_S3 || ir_dki == DK_V5 || ir_dki == DK_D5);
+    k_is   = ir_dk && (ir_dki == DK_H3 || ir_dki == DK_H8 || ir_dki == DK_S3 || ir_dki == DK_S4 || ir_dki == DK_V5 || ir_dki == DK_D5);
     k_dk.xr = nx; k_dk.yr = ny[3:0];
     k_dk.xm = xsh ? 32'hFFFF_FFFF >> nx : mi | {32{!xa}};
     k_dk.ym = mi | {32{!ya}};
@@ -671,6 +680,8 @@ module tetrium_decode #(
   always_ff @(posedge clk) begin
     dk_s  <= dk_sn;
     dk_n1 <= 4'(dk_len(dk_sn) - 5'd1);
+    dk_ln <= dk_len(dk_sn);
+    dk_c  <= {dk_cls(dk_sn), dk_md(dk_sn)};
   end
   logic [31:0] dw, iw;       // 4 bytes at the displacement / immediate position
   always_comb begin
@@ -1291,7 +1302,7 @@ module tetrium_decode #(
   // 0F 38 / E0-FF reads 0F 3F (#UD), as 0F 40-7F does
   wire       esc1  = HAS_FPU && !pg1 && (f0[7:3] == 5'b11011) && !fpnm;
   wire       ud1   = pg1 && (f0[7:6] == 2'b01 || f0[7:5] == 3'b111 || f0 == 8'h38);
-  wire [9:0] da10  = fp_v ? {3'b101, 3'd7, 1'b0, fp_2nd, fp_pr, 1'b0} : fo_w ? {3'b101, 3'd7, dk_w ? dk_cls(dk_s) : {1'b1, fo_k}, dk_w && dk_md(dk_s)} : grp1 ? {3'b101, gsel1, f1[5:3], m3_1} :
+  wire [9:0] da10  = fp_v ? {3'b101, 3'd7, 1'b0, fp_2nd, fp_pr, 1'b0} : fo_w ? {3'b101, 3'd7, dk_w ? dk_c[3:1] : {1'b1, fo_k}, dk_w && dk_c[0]} : grp1 ? {3'b101, gsel1, f1[5:3], m3_1} :
                      esc1 ? (m3_1 ? {1'b1, 8'h38, (f0[2:0] == 3'd7) && (f1 == 8'hE0)} : {1'b1, 3'b111, f0[2:0], f1[5:3]}) :
                      ud1 ? {1'b1, 8'h3F, m3_1} : {pg1, f0, m3_1};
   always_ff @(posedge clk) if (ir_den) dtab <= disp_tab({pm, da10});

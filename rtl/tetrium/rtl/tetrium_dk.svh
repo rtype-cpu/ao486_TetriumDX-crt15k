@@ -127,8 +127,8 @@ endfunction
 // its imm32 behind this many bytes (0: 8), where it has one
 function automatic logic [2:0] dk_ip(input logic [5:0] s);
   case (s)
-    6'd25:   dk_ip = 3'd2;       // M7
-    6'd29:   dk_ip = 3'd4;       // S2
+    6'd25, 6'd1, 6'd8, 6'd11, 6'd16, 6'd19: dk_ip = 3'd2;      // M7 V2 H2 M2
+    6'd14:   dk_ip = 3'd5;       // H7
     6'd27:   dk_ip = 3'd7;       // M8
     default: dk_ip = 3'd0;
   endcase
@@ -263,14 +263,14 @@ localparam int DKW_W = 18;
 typedef struct packed {
   dkw_t        w;            // (its flags are filled in in A)
   logic        c1, w4;       // ECX from cxv, ESP from spv
-  logic        av;           // A: a register (DX SI BP DI CX SP) + imm / disp / CX / AX, to siv, dvv, spv
+  logic        av;           // A: a register (all but AX) + imm / DX / CX / AX, to siv, dvv, spv
   logic [2:0]  ar;           //    its number
-  logic [2:0]  ak;           //    0 imm, 1 disp, 2 CX, 3 AX, 4 BX, 5 BP
+  logic [1:0]  ak;           //    0 imm, 1 DX, 2 CX, 3 AX
   logic        sub;          //    A and B subtract
   logic        a8, a8h;      //    a byte: DL + imm8 / DH + imm8 + CF
   logic        ac;           //    + CF (of the byte addition in the piece before, else the architectural one)
   logic        ca;           //    to cxv
-  logic        bv, bc, bd;   // B: SI DX BP + imm (+ A's carry), to dvv or siv
+  logic        bv, bc, bd;   // B: SI DX BP + disp (+ A's carry), to dvv or siv
   logic [2:0]  br;
   logic [2:0]  xs;           // X: source; to cxv
   logic        xv, xz, xo;   //    (xz: zero; xo: X | Y)
@@ -282,4 +282,4 @@ typedef struct packed {
   logic [31:0] xm, ym;       // masks
   logic [3:0]  fk;
 } dk_t;
-localparam int DKT_W = DKW_W + 108;
+localparam int DKT_W = DKW_W + 107;
