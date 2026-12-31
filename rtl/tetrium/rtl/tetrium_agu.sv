@@ -74,6 +74,8 @@ module tetrium_agu #(
     input  logic [31:0] e_t1,          // T1, and a plain load into it in E (fused pixels)
     input  logic        e_byp_t1,
     input  logic        c_fzp,
+    input  logic [51:0] c_rid,         // rider (tetrium_pair.svh)
+    output logic [51:0] m_rid,
     output logic        fz_al,
     input  logic        e_byp_t0,      // plain load into T0 in E (e_byp_d, final with e_byp_ok)
     input  logic [31:0] e_idtb,        // IDTR base (interrupt vector reads)
@@ -226,6 +228,9 @@ module tetrium_agu #(
   localparam int NXW = HAS_FPU ? 7 : 4;
   wire [31:0] c_ip_next = c_ip_nx;
 `include "tetrium_asel.svh"
+`include "tetrium_pair.svh"
+  rider_t rq;
+  assign  rq = c_rid;
 
   // A20 gate on every linear address formed here
   // (paging: A20M# masks the physical address, after translation: tetrium_mmu)
@@ -287,7 +292,10 @@ module tetrium_agu #(
   wire       uskip  = a_af[AF_IFEC_L] && !c_ecv;
   wire [1:0] sec    = a_af[AF_SEC_L +: AF_SEC_W];
   wire       repchk = a_af[AF_REPCHK_L];
-  wire [2:0] abr    = a_af[AF_ABR_L +: AF_ABR_W];
+  // (a rider Jcc takes the branch fields of the pair)
+  wire       rjc    = rq.v && rq.j;
+  wire [2:0] abr    = rjc ? 3'(ABR_BRE) : a_af[AF_ABR_L +: AF_ABR_W];
+  wire [31:0] b_imm = rjc ? rq.imm : c_imm;
   wire       rep    = c_rep[1];
   wire [6:0] eop    = a_uw[UW_EOP_L +: UW_EOP_W];
   wire [4:0] d1     = a_uw[UW_D1_L +: UW_D1_W];
@@ -656,11 +664,12 @@ module tetrium_agu #(
       dmask[9] = 1'b1;
     if (eop == E_SEGVAL || eop == E_SEGNUL) dmask[8 + rfix] = 1'b1;
     if (eop == E_LDV86) dmask[9] = 1'b1;
+    if (rq.v && rq.wr) dmask[rq.d] = 1'b1;
   end
 
   // ---------------------------------------------------------------- early branches
   // relative target: truncated to 16 bits with a 16-bit operand size
-  wire [31:0] tgt32  = c_ip_next + c_imm;
+  wire [31:0] tgt32  = c_ip_next + b_imm;
   wire [31:0] tgt    = c_os32 ? tgt32 : {16'h0, tgt32[15:0]};
   // Speculative CS base (real mode / V86): a far transfer predicted to change CS (JFAR,
   // predicted target {selector, offset}) sets it when it leaves A1; any flush clears it.
@@ -689,8 +698,8 @@ module tetrium_agu #(
   end
   // predicted target == ip_next + imm without the carry chain:
   //   a + b == c  <=>  a ^ b ^ c == maj(a, b, ~c) << 1
-  wire [31:0] te_x = c_ip_next ^ c_imm ^ c_ptgt;
-  wire [31:0] te_m = (c_ip_next & c_imm) | (c_ip_next & ~c_ptgt) | (c_imm & ~c_ptgt);
+  wire [31:0] te_x = c_ip_next ^ b_imm ^ c_ptgt;
+  wire [31:0] te_m = (c_ip_next & b_imm) | (c_ip_next & ~c_ptgt) | (b_imm & ~c_ptgt);
   wire        te16 = (te_x[15:0] == {te_m[14:0], 1'b0});
   wire        t_eq = c_os32 ? (te16 && (te_x[31:16] == te_m[30:15])) : (te16 && (c_ptgt[31:16] == 16'h0));
   wire a_misp  = a_res ? ((a_taken != c_pt) || (a_taken && !t_eq))
@@ -756,6 +765,7 @@ module tetrium_agu #(
     logic [31:0] soff;
     logic [7:0]  ldm;
     logic        ld32, ld8, ldt0, ldt1;
+    logic [51:0] rid;
     logic        ldtw;         // loads LDTR (LLDT, task switch): the LDT base changes
 `ifdef UCOV
     logic [ROM_AW:0] upc;
@@ -785,6 +795,7 @@ module tetrium_agu #(
       a1p.uw[UW_D2_L +: UW_D2_W]   = 5'(D_NONE);
     end
     a1p.last     = a_last;
+    a1p.rid      = c_rid;
 `ifdef UCOV
     a1p.upc      = {!uskip && !killrep, a_upc};
 `endif
@@ -872,6 +883,11 @@ module tetrium_agu #(
       $fatal(1, "agu: decode's hold copies differ");
 `endif
   wire  b_adv = b_valid && !hold_a2;
+  assign m_rid = mp.rid;
+`ifdef SIM
+  always_ff @(posedge clk)
+    if (!rst && adv && rq.v && (!a_last || (d2 != 5'(D_NONE)) || killrep || uskip)) $fatal(1, "agu: rider on an instruction of several uops (op %02x)", c_op);
+`endif
   assign b_dmask_q = bp.dmask;
   assign b_l1q = bp.ldt1;
   assign m_l1q = mp.ldt1;

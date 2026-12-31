@@ -35,6 +35,8 @@ module tetrium_decode #(
     input  logic        pm,            // protected mode (CR0.PE, not V86): protected-mode dispatch (pm_ent)
     input  logic        fpnm,          // CR0.EM or TS: ESC takes the #NM entry (D8-DF) even with an FPU
     input  logic        fzok,          // fused pixels allowed (no single step, no breakpoints)
+    input  logic        prok,          // pairs allowed (tetrium_pair.svh)
+    output logic [51:0] c_rid,         // the rider of the instruction in A (rider_t)
     input  logic        iochk,         // I/O instructions check the permission bitmap (CPL > IOPL, V86)
     // block queue from fetch
     input  logic        q_push,
@@ -115,6 +117,7 @@ module tetrium_decode #(
 `include "ucode_disp.svh"
 `include "tetrium_asel.svh"
 `include "tetrium_pdec.svh"
+`include "tetrium_pair.svh"
 
 
   // ------------------------------------------------------------ block queue (shift register)
@@ -387,6 +390,11 @@ module tetrium_decode #(
   logic        ir_bad;         // not an instruction: a bad prediction (see a_bad)
   logic        ir_pt;
   logic        ir_fz, ir_fzp, ir_fz2;   // a fused pixel, first / second of a pair
+  logic        ir_rid;         // a rider behind the instruction (tetrium_pair.svh), at byte ir_rk
+  logic [3:0]  ir_rk;
+  logic [47:0] rwb;
+  always_comb
+    for (int k = 0; k < 6; k++) rwb[k*8 +: 8] = ({1'b0, ir_rk} + 5'(k) <= 5'd10) ? wb[4'(ir_rk + 4'(k))] : 8'h0;
   wire [7:0] w0 = wb[0], w1 = wb[1], w2 = wb[2];
 
   // ------------------------------------------------------------ D2: fields of the instruction in IR
@@ -651,6 +659,50 @@ module tetrium_decode #(
     tetrium_lsel u_l (.v(k_pc[gp]), .d4(lf.l4d), .i4(lf.l4i), .la(lf.la), .lb(lf.lb), .y(n_skb[gp]));
   end
   endgenerate
+  // ------------------------------------------------------------ pairs (tetrium_pair.svh)
+  // Every length k of the instruction at the head has its possible rider at byte k of the window: its
+  // form, the registers it needs, its last byte and what comes behind it, selected like the flags above.
+  // The rider ends within the 11 bytes IR takes.
+  wire        ld_ok, ld_f, ld_j;
+  wire  [7:0] ld_w;
+  assign {ld_ok, ld_f, ld_j, ld_w} = lead_dec(pg1, fw[0], fw[1]);
+  wire        pr_en  = prok && ld_ok && !pfx_lock && !pfx_rep[1] && eo_os && eo_as;
+  logic [14:0] r_go, r_pt, r_sk;
+  logic [14:0] r_e [5], r_n [5], r_pc [5];
+  always_comb begin
+    r_go = '0; r_pt = '0; r_sk = '0;
+    for (int j = 0; j < 5; j++) begin r_e[j] = '0; r_n[j] = '0; r_pc[j] = '0; end
+    for (int k = 1; k <= 10; k++) begin
+      logic [2:0] rl;
+      logic [3:0] t;
+      logic [4:0] e, n, c;
+      rl = rider_len(fw[k], fw[k+1]);
+      t  = 4'(k) + {1'b0, rl};
+      if (t > 4'd11) begin rl = 3'd0; t = 4'd11; end
+      // (not the first instruction of a fused pixel)
+      if (k <= 9 && fw[k] == 8'h01 && fw[k+1] == 8'hCA && fw[(k <= 9) ? k + 2 : 11] == 8'h8A) rl = 3'd0;
+      r_go[k-1] = (rl != 3'd0) && rider_ok(fw[k], fw[k+1], ld_w, ld_f, ld_j) && k_ok[t];
+      r_pt[k-1] = k_pt[t];
+      r_sk[k-1] = k_sk[t];
+      e = {2'd0, off} + {1'b0, t};
+      n = e + {4'd0, k_sk[t]};
+      c = pcode(fw[t]);
+      for (int j = 0; j < 5; j++) begin r_e[j][k-1] = e[j]; r_n[j][k-1] = n[j]; r_pc[j][k-1] = c[j]; end
+    end
+  end
+  wire        r_gox, rp_pt, rp_sk;
+  wire  [4:0] rp_e, rp_n, rp_pc;
+  tetrium_lsel u_rgo (.v(r_go), .d4(lf.l4d), .i4(lf.l4i), .la(lf.la), .lb(lf.lb), .y(r_gox));
+  tetrium_lsel u_rpt (.v(r_pt), .d4(lf.l4d), .i4(lf.l4i), .la(lf.la), .lb(lf.lb), .y(rp_pt));
+  tetrium_lsel u_rsk (.v(r_sk), .d4(lf.l4d), .i4(lf.l4i), .la(lf.la), .lb(lf.lb), .y(rp_sk));
+  generate
+  for (gp = 0; gp < 5; gp = gp + 1) begin : g_rp
+    tetrium_lsel u_e (.v(r_e[gp]),  .d4(lf.l4d), .i4(lf.l4i), .la(lf.la), .lb(lf.lb), .y(rp_e[gp]));
+    tetrium_lsel u_n (.v(r_n[gp]),  .d4(lf.l4d), .i4(lf.l4i), .la(lf.la), .lb(lf.lb), .y(rp_n[gp]));
+    tetrium_lsel u_c (.v(r_pc[gp]), .d4(lf.l4d), .i4(lf.l4i), .la(lf.la), .lb(lf.lb), .y(rp_pc[gp]));
+  end
+  endgenerate
+  wire        rgo = pr_en && r_gox;             // (counts only when the first instruction is taken: l_ok)
   // a predicted-taken end inside the instruction (its bytes after it never come), or on a
   // prefix / escape byte (consumed on their own, so it can't be a branch).  Nothing is consumed,
   // the state stays: bad_q puts a marker into IR
@@ -880,12 +932,14 @@ module tetrium_decode #(
 
 
   // ------------------------------------------------------------ registers
-  wire       sk       = l_sk && !fz_hit;
-  wire [4:0] n_eoff_c = fz_hit ? fz_end : pt_end ? n_eoff_t : l_sk ? iend1 : iend;
+  wire       sk       = (rgo ? rp_sk : l_sk) && !fz_hit;
+  wire       cpt      = rgo ? rp_pt : pt_end;
+  wire [4:0] n_eoff_c = fz_hit ? fz_end : cpt ? n_eoff_t : rgo ? rp_n : l_sk ? iend1 : iend;
+  wire [4:0] c_skb    = rgo ? rp_pc : n_skb;
   wire       cons_n   = use_pfx || cap_nh || fz_hit;
   wire       cons_h   = use_pfx || cap_h || fz_hit;
   // prefix state after a capture (only a skipped prefix) / otherwise
-  wire       sk66 = sk && pc66(n_skb), sk67 = sk && pc67(n_skb), sk0f = sk && pc0f(n_skb);
+  wire       sk66 = sk && pc66(c_skb), sk67 = sk && pc67(c_skb), sk0f = sk && pc0f(c_skb);
   wire [4:0] pc0  = pcode(f0);
   wire       eos_p = pfx_os || (use_pfx && (pc66(pc0) || sk66));
   wire       eas_p = pfx_as || (use_pfx && (pc67(pc0) || sk67));
@@ -897,7 +951,7 @@ module tetrium_decode #(
     eo_os  <= cs_d ^ (hold_a_l ? (cap_h ? sk66 : eos_p) : (cap_nh ? sk66 : eos_p));
     eo_as  <= cs_d ^ (hold_a_l ? (cap_h ? sk67 : eas_p) : (cap_nh ? sk67 : eas_p));
     pr_0f  <= hold_a_l ? (cap_h ? sk0f : p0f_p) : (cap_nh ? sk0f : p0f_p);
-    sk_b   <= n_skb;
+    sk_b   <= c_skb;
     pr_n   <= pfx_n + 5'(use_pfx);
     pr_sv  <= pfx_sv   || (use_pfx && pcsg(pc0));
     pr_s   <= (use_pfx && pcsg(pc0)) ? pcsr(pc0) : pfx_s;
@@ -929,6 +983,7 @@ module tetrium_decode #(
         c_op       <= inject_op;
         c_pg       <= 1'b0;
         c_fzp      <= 1'b0;
+        c_rid      <= '0;
         c_modrm    <= 8'h00;
         // (no constants here, so c_imm / c_disp need no synchronous reset: the stall
         // reaches their enables late)
@@ -962,6 +1017,7 @@ module tetrium_decode #(
             c_op       <= w0;
             c_pg       <= pg;
             c_fzp      <= ir_fzp;
+            c_rid      <= ir_rid ? rider_dec(rwb) : '0;
             c_modrm    <= w1;
             c_disp     <= disp;
             c_imm      <= imm;
@@ -1039,8 +1095,10 @@ module tetrium_decode #(
       i_lock     <= pfx_lock;
       ir_b0      <= hbid + {3'd0, cb};
       ir_soff    <= {3'd0, off} - {1'b0, pfx_n};
-      ir_iend    <= bad_q ? badpos + 5'd1 : iend;
-      ir_pt      <= pt_end;
+      ir_iend    <= bad_q ? badpos + 5'd1 : rgo ? rp_e : iend;
+      ir_pt      <= cpt;
+      ir_rid     <= rgo && !bad_q && !fp_v;
+      ir_rk      <= {1'b0, lf.la} + {1'b0, lf.lb} + 4'd1 + {1'b0, {1'b0, lf.l4d} + {1'b0, lf.l4i}, 2'b00};
       ir_bad     <= bad_q;
       if (fp_v) begin
         // as an instruction 0F 10 - 16 (never dispatched there) with modrm + SIB [ESI+EBX] and an imm32

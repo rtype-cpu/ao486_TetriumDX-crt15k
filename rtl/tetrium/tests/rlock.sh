@@ -32,4 +32,4 @@ ok=$(grep -c "LOCK OK" ${RLOG:-build/rlock486$PMF${IRQ:+--irq}${D32:+--d32}${R3:
 tot=$(grep -c "LOCK" ${RLOG:-build/rlock486$PMF${IRQ:+--irq}${D32:+--d32}${R3:+--r3}${RING:+--r$RING}${V86:+--v86}${NMI:+--nmi}${X87:+--x87}.log} || true)
 echo "random lockstep OK: $ok / $tot"
 grep -v "LOCK OK" ${RLOG:-build/rlock486$PMF${IRQ:+--irq}${D32:+--d32}${R3:+--r3}${RING:+--r$RING}${V86:+--v86}${NMI:+--nmi}${X87:+--x87}.log} | cut -c1-300 | head -20 || true
-awk '/LOCK OK/ {split($6,a,"="); s+=a[2]; n++} END {if (n) printf "mean IPC (random bus): %.3f\n", s/n}' ${RLOG:-build/rlock486$PMF${IRQ:+--irq}${D32:+--d32}${R3:+--r3}${RING:+--r$RING}${V86:+--v86}${NMI:+--nmi}${X87:+--x87}.log}
+awk '/LOCK OK/ {match($0,/ipc=[0-9.]+/); split(substr($0,RSTART,RLENGTH),a,"="); s+=a[2]; n++} END {if (n) printf "mean IPC (random bus): %.3f\n", s/n}' ${RLOG:-build/rlock486$PMF${IRQ:+--irq}${D32:+--d32}${R3:+--r3}${RING:+--r$RING}${V86:+--v86}${NMI:+--nmi}${X87:+--x87}.log}

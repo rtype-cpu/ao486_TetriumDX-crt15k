@@ -735,7 +735,9 @@ static void rpm_tables(const uint16_t *ivt, uint16_t cs, uint32_t cbase, bool d3
     const bool r3 = ring > 0;                                       // (an outer ring)
     const uint8_t dpl = ring << 5;
     memset(mem + G, 0, 0xB008);
-    put_desc(G + cs, cbase, 0xFFFF, 0x9B | dpl, d32 ? 4 : 0);
+    // (FLATCS=1: a flat 32-bit code segment, needed for pairs: tetrium_pair.svh)
+    const bool flat = d32 && getenv("FLATCS");
+    put_desc(G + cs, cbase, flat ? 0xFFFFF : 0xFFFF, 0x9B | dpl, flat ? 0xC : d32 ? 4 : 0);
     for (uint16_t sg : {0x3000, 0x4000, 0x5000, 0x7000, 0xB000}) put_desc(G + sg, sg << 4, 0xFFFF, 0x93 | dpl, 0);
     uint32_t x = seed * 2246822519u + 3266489917u;
     auto rnd = [&](uint32_t n) { x ^= x << 13; x ^= x >> 17; x ^= x << 5; return x % n; };
@@ -807,7 +809,7 @@ struct RefWr { uint32_t addr; uint8_t val; long grp; long npg; };
 // setting its accessed bit; the DUT walks a code page only when it fetches from it.  Such
 // a PTE write is matched loosely, earlier or later: the SDM allows either.)
 
-static long n_fused = 0, n_unf = 0;
+static long n_fused = 0, n_unf = 0, n_pairs = 0;
 static void run_lock(Sim &S, const std::string &fn, int lat, int rnd, long irq) {
     std::string name = fn.substr(fn.find_last_of('/') + 1);
     FILE *f = fopen(fn.c_str(), "rb");
@@ -1102,6 +1104,18 @@ static void run_lock(Sim &S, const std::string &fn, int lat, int rnd, long irq) 
                             n_fused++;
                             break;
                         }
+                }
+                // a pair (tetrium_pair.svh): the core retires two instructions as one
+                if (!inj && S.top->dbg_ret_pair) {
+                    ref_state_t q; ref_get(&q);
+                    uint8_t ib2[16];
+                    for (int k = 0; k < 16; k++) ib2[k] = rram[ref_phys(q.seg[REF_CS].base + q.eip + k) & 0xFFFFFF];
+                    // (the second one's flags replace the first one's, but for a MOV, a Jcc and INC / DEC's CF)
+                    const uint8_t o2 = ib2[0];
+                    const bool nf = o2 == 0x89 || o2 == 0x8B || (o2 & 0xF8) == 0xB8 || (o2 & 0xF0) == 0x70 || o2 == 0x0F;
+                    um = nf ? um : ((o2 & 0xF0) == 0x40 ? um & 1 : 0) | undef_flags(ib2);
+                    r |= ref_step();
+                    n_pairs++; ins++;
                 }
                 if (inj && S.top->dbg_ret_dbt) { model_ahead = true; skip = true; }
             }
@@ -1427,7 +1441,7 @@ static void run_lock(Sim &S, const std::string &fn, int lat, int rnd, long irq) 
         nmis++;
     }
     if (!nmis && done && !md)
-        printf("%-12s LOCK OK fused=%ld/%ld insns=%ld cycles=%ld ipc=%.3f ref486=%llu%s\n", name.c_str(), n_fused, n_fused + n_unf, ins, S.cyc, (double)ins / S.cyc,
+        printf("%-12s LOCK OK fused=%ld/%ld pairs=%ld insns=%ld cycles=%ld ipc=%.3f ref486=%llu%s\n", name.c_str(), n_fused, n_fused + n_unf, n_pairs, ins, S.cyc, (double)ins / S.cyc,
                (unsigned long long)(ref_cycles() - ref_cyc0), (std::string(irq ? " irqs=" + std::to_string(S.n_inta) : "") + (S.nmi_per ? " nmis=" + std::to_string(S.n_nmi) : "") +
                (ustop ? " (stopped at an undefined 16-bit SHLD / SHRD)" : nwstop ? " (stopped at paging with CR0.NW = 1)" : smcstop ? " (stopped at code written since the last jump)" : a20stop ? " (stopped at A20 masked in protected mode)" : "")).c_str());
     else {
