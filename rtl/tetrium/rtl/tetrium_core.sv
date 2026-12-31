@@ -122,6 +122,9 @@ module tetrium_core #(
   logic q_full, q_push, q_pt;
   logic [63:0] q_data;
   logic [95:0] q_pd;
+  logic [7:0]  q_np, np_d;            // pair hints
+  logic        np_we;
+  logic [9:0]  np_a;
   logic [2:0] q_s, q_e;
   logic [31:0] q_ptgt;
   logic [31:3] q_lin;
@@ -188,7 +191,7 @@ module tetrium_core #(
   logic m_spw, m_siw, m_diw, m_cxw;
   logic [31:0] m_spv, m_siv, m_div, m_cxv;
   logic [5:0]  m_fzf;
-  logic [51:0] c_rid, m_rid;           // rider of a pair (tetrium_pair.svh)
+  logic [52:0] c_rid, m_rid;           // rider of a pair (tetrium_pair.svh)
   logic        e_prok;
   logic        e_fzok, c_fzp, fz_al, e_byp_t1, m_ldt1;
   logic [31:0] e_t1;
@@ -479,7 +482,7 @@ module tetrium_core #(
       .redir_rpush(f_rpush), .redir_rpop(f_rpop), .redir_rip(f_rasip),
       .rid_e(be_bid), .rid_a(ba_bid), .redir_a(f_src), .boot, .ce_push, .ce_pop, .ce_rip,
       .rlin_e(be_lin[2:0]), .rlin_a(ba_lin[2:0]), .redir_br(f_br), .redir_tk(f_tk),
-      .q_full, .q_push, .q_data, .q_pd, .q_s, .q_e, .q_pt, .q_ptgt, .q_lin, .q_ip, .q_bid,
+      .q_full, .q_push, .q_data, .q_pd, .q_np, .np_we, .np_a, .np_d, .q_s, .q_e, .q_pt, .q_ptgt, .q_lin, .q_ip, .q_bid,
       .btb_bid(t_bid), .btb_we(t_we), .btb_lin(t_lin), .btb_taken(t_taken), .btb_inval(t_inval), .btb_tgt(t_tgt), .btb_kind(t_kind), .btb_ind(be_we && be_ind), .btb_tcw(be_we && be_tcw),
       .fill_req(if_req), .fill_line(if_line), .fill_we(if_we), .fill_row(f_row), .fill_hm(f_hm),
       .fill_data(f_data), .fill_done(if_done),
@@ -495,7 +498,7 @@ module tetrium_core #(
 
   tetrium_decode #(.HAS_FPU(HAS_FPU)) u_dec (
       .clk, .rst, .cs_d(e_csd), .pm(e_pm), .fpnm(e_cr0[2] || e_cr0[3]), .fzok(e_fzok), .c_fzp, .fz_al, .prok(e_prok), .c_rid, .iochk(e_iochk),
-      .q_push, .q_data, .q_pd, .q_s, .q_e, .q_pt, .q_ptgt, .q_ip, .q_bid, .q_full,
+      .q_push, .q_data, .q_pd, .q_np, .np_we, .np_a, .np_d, .q_s, .q_e, .q_pt, .q_ptgt, .q_ip, .q_bid, .q_full,
       .flush_front(d_flush), .kill_a(d_kill),
       .inject(d_inject), .inject_id(rd_injid), .inject_imm(rd_imm), .inject_ips(rd_ips), .inject_ipn(rd_ipn),
       .inject_os32(rd_os32), .inject_op(rd_op), .inject_int(rd_int), .inject_ecv(rd_ecvx), .inject_cnt(rd_cnt), .c_ecv,

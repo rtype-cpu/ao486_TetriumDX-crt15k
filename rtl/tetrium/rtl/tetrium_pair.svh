@@ -10,6 +10,7 @@
 // Pairs are formed only in 32-bit code with a flat (4 GB) code segment, with no single step and no
 // instruction breakpoint enabled (tetrium_exec e_prok).
 typedef struct packed {
+  logic        h2;          // the first instruction went before it: a NOP is in front of it
   logic        v;           // there is a rider
   logic        j;           // it is a Jcc (condition cc; its target goes through the first one's branch fields)
   logic [3:0]  cc;
@@ -82,6 +83,8 @@ function automatic rider_t rider_dec(input logic [47:0] y);
   end else r.lc = 2'd3;
   return r;
 endfunction
+
+function automatic logic [RIDER_W-2:0] rider_nv(input rider_t r); rider_nv = r[RIDER_W-2:0]; endfunction   // (without h2)
 
 // can the rider with these two bytes go with a first instruction that writes the registers w (fw: and
 // the flags; fj: in a way a Jcc in the same cycle can use)

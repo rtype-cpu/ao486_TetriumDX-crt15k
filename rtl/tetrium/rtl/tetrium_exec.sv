@@ -59,7 +59,7 @@ module tetrium_exec #(
     input  logic        m_diw, input logic [31:0] m_div,
     input  logic [5:0]  m_fzf,
     output logic        e_fzok,
-    input  logic [51:0] m_rid,          // rider (tetrium_pair.svh)
+    input  logic [52:0] m_rid,          // rider (tetrium_pair.svh)
     output logic        e_prok,         // pairs allowed
     output logic        retire2,        // the instruction retired had a rider (testbench)
     input  logic        m_cxw, input logic [31:0] m_cxv,
@@ -3801,7 +3801,7 @@ module tetrium_exec #(
       be_we     <= complete && (brtrain || nbmisp);
       retire    <= complete && (last || repz_end) && !do_inj && !uj_take && !triple;   // (shutdown: none)
       retire_inj <= inj;
-      retire2    <= er.v;
+      retire2    <= er.v && !er.h2;
       retire_dbt <= retire_dbt_n;
       if (complete) begin
         // data registers: simple enables; control flags carry the conditions

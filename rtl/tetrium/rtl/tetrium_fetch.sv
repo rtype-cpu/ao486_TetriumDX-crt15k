@@ -42,6 +42,10 @@ module tetrium_fetch #(
     output logic        q_push,
     output logic [63:0] q_data,
     output logic [95:0] q_pd,         // per-byte predecode (tetrium_pdec.svh, 12 bits / byte)
+    output logic [7:0]  q_np,         // pair hints (decode): byte k starts an instruction that does not pair
+    input  logic        np_we,
+    input  logic [9:0]  np_a,
+    input  logic [7:0]  np_d,
     output logic [2:0]  q_s,
     output logic [2:0]  q_e,
     output logic        q_pt,
@@ -746,6 +750,8 @@ module tetrium_fetch #(
 
   assign q_data = {bram_hi, bram_lo};
   assign q_pd   = {bpd_hi, bpd_lo};
+  tetrium_bram #(.AW(10), .DW(8)) u_np (
+      .clk(clk), .re(1'b1), .raddr(rd_addr[12:3]), .rdata(q_np), .we(np_we), .waddr(np_a), .wdata(np_d));
   assign q_s    = f_lin[2:0];
   assign q_e    = pred_taken ? be_end : 3'd7;
   assign q_pt   = pred_taken;

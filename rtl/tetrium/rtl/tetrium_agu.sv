@@ -74,8 +74,8 @@ module tetrium_agu #(
     input  logic [31:0] e_t1,          // T1, and a plain load into it in E (fused pixels)
     input  logic        e_byp_t1,
     input  logic        c_fzp,
-    input  logic [51:0] c_rid,         // rider (tetrium_pair.svh)
-    output logic [51:0] m_rid,
+    input  logic [52:0] c_rid,         // rider (tetrium_pair.svh)
+    output logic [52:0] m_rid,
     output logic        fz_al,
     input  logic        e_byp_t0,      // plain load into T0 in E (e_byp_d, final with e_byp_ok)
     input  logic [31:0] e_idtb,        // IDTR base (interrupt vector reads)
@@ -765,7 +765,7 @@ module tetrium_agu #(
     logic [31:0] soff;
     logic [7:0]  ldm;
     logic        ld32, ld8, ldt0, ldt1;
-    logic [51:0] rid;
+    logic [52:0] rid;
     logic        ldtw;         // loads LDTR (LLDT, task switch): the LDT base changes
 `ifdef UCOV
     logic [ROM_AW:0] upc;
