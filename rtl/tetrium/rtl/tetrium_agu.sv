@@ -1423,7 +1423,7 @@ module tetrium_agu #(
   function automatic logic [50:0] u2l(input logic [31:0] bs, input logic [31:0] of, input logic [41:0] ue,
                                       input logic [41:0] uo, input logic [41:0] ve, input logic [41:0] vo,
                                       input logic w0o, input logic user, input logic wr, input logic wpb,
-                                      input logic en);
+                                      input logic [1:0] nm, input logic [3:0] wsl);
     logic [4:0] s0, s1; logic [5:0] s1x; logic [12:0] lo; logic [43:0] a0, b0, a1, b1, xe, xo, r;
     logic pa, me, mo, ce, co, ke, ko; logic [3:0] st;
     lo = bs[12:0] + of[12:0];                    // (its bit 12 is the set's parity: one adder, not two in a row)
@@ -1438,10 +1438,11 @@ module tetrium_agu #(
     b1 = u2p(1'b1, s0[3:1], 1'b1, co, bs[31:12], of[31:12], vo);
     // (way 1 when way 0's micro-tag is another: a set's way 1 is only ever valid beside a valid way 0, which then has
     //  another micro-tag, so the valid bits, a late 8:1 mux, are needed for the hits only)
-    me = !w0o && !a0[43];
-    mo = !w0o && !b0[43];
-    xe = {44{en}} & (me ? a1 : a0);
-    xo = {44{en}} & (mo ? b1 : b0);
+    // (nm, wsl: way 0's micro-tag is another, and the way selects with en, from kept wires: see pmt_* / smt_*)
+    me = nm[0];
+    mo = nm[1];
+    xe = ({44{wsl[1]}} & a1) | ({44{wsl[0]}} & a0);
+    xo = ({44{wsl[3]}} & b1) | ({44{wsl[2]}} & b0);
     ke = me ? lp_ok(a1[41:0], user, wr, wpb) : lp_ok(a0[41:0], user, wr, wpb);
     ko = mo ? lp_ok(b1[41:0], user, wr, wpb) : lp_ok(b0[41:0], user, wr, wpb);
     pa = lo[12];
@@ -1456,10 +1457,28 @@ module tetrium_agu #(
   wire         q_rpp = q_rpa && q_rpb, q_rps = q_rsa && q_rsb;
   wire         pp_rep = m_valid && q_rpp;
   wire         pp_en  = pg && !pp_rep;
+  // way 0's micro-tag differs, for {odd, even} pages: four one-LUT bits, one LUT for the select, then the page's mux
+  // (kept: left to itself the build tool puts one more level between the compare and the page)
+  function automatic logic [3:0] u2d(input logic [3:0] x, input logic [3:0] y, input logic [3:0] t, input logic cy);
+    logic [3:0] k;
+    k = (x & y) | ((x ^ y) & ~t);
+    return (x ^ y ^ t) ^ {k[2:0], cy};
+  endfunction
+  wire [4:0] pmt_s0 = {1'b0, sbase[15:12]} + {1'b0, bp.off[15:12]};
+  wire [5:0] pmt_s1 = {1'b0, sbase[15:12], 1'b1} + {1'b0, bp.off[15:12], 1'b1};
+  (* keep = "true" *) wire [3:0] pmt_e = u2d(sbase[19:16], bp.off[19:16], ue_p[29:26], pmt_s0[0] ? pmt_s1[5] : pmt_s0[4]);
+  (* keep = "true" *) wire [3:0] pmt_o = u2d(sbase[19:16], bp.off[19:16], uo_p[29:26], pmt_s0[0] ? pmt_s0[4] : pmt_s1[5]);
+  (* keep = "true" *) wire [3:0] pmt_w = {pp_en && |pmt_o, pp_en && ~|pmt_o, pp_en && |pmt_e, pp_en && ~|pmt_e};
   logic [50:0] u2p_n;
-  always_comb u2p_n = U2M ? u2l(sbase, bp.off, ue_p, uo_p, ve_p, vo_p, 1'b0, b_user, bp.pwr, wp, pp_en) : '0;
+  always_comb u2p_n = U2M ? u2l(sbase, bp.off, ue_p, uo_p, ve_p, vo_p, 1'b0, b_user, bp.pwr, wp,
+                                {|pmt_o, |pmt_e}, pmt_w) : '0;
+  wire [4:0] smt_s0 = {1'b0, ssb[15:12]} + {1'b0, bp.soff[15:12]};
+  wire [5:0] smt_s1 = {1'b0, ssb[15:12], 1'b1} + {1'b0, bp.soff[15:12], 1'b1};
+  wire       smt_e  = !US0 && |u2d(ssb[19:16], bp.soff[19:16], ue_s[29:26], smt_s0[0] ? smt_s1[5] : smt_s0[4]);
+  wire       smt_o  = !US0 && |u2d(ssb[19:16], bp.soff[19:16], uo_s[29:26], smt_s0[0] ? smt_s0[4] : smt_s1[5]);
   logic [50:0] u2s_n;
-  always_comb u2s_n = U2M ? u2l(ssb, bp.soff, ue_s, uo_s, ve_s, vo_s, US0, b_user, 1'b1, wp, 1'b1) : '0;
+  always_comb u2s_n = U2M ? u2l(ssb, bp.soff, ue_s, uo_s, ve_s, vo_s, US0, b_user, 1'b1, wp,
+                                {smt_o, smt_e}, {smt_o, !smt_o, smt_e, !smt_e}) : '0;
   logic [48:0] upl_n;
   always_comb upl_n  = U2M ? u2p_n[48:0] : UML ? ufm(sbase, bp.off, ue_p, uo_p) :
                        UFAST ? ufast(sbase, bp.off, b_user, bp.pwr, wp) : ulook(ac_lin[31:12], b_user, bp.pwr, wp, 1'b0);
