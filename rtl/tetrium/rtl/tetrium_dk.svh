@@ -10,7 +10,8 @@ localparam logic [5:0] DK_V1 = 6'd0, DK_V2 = 6'd1, DK_V3 = 6'd2, DK_V5 = 6'd3, D
                        DK_D1 = 6'd28, DK_D2 = 6'd29, DK_D3 = 6'd30, DK_D4 = 6'd31, DK_D5 = 6'd32, DK_L2 = 6'd33, DK_L1 = 6'd34, DK_L3 = 6'd35, DK_L4 = 6'd36, DK_L6 = 6'd37, DK_L7 = 6'd38, DK_W1 = 6'd39;
 // the pieces in the order of the loops (dk_s): walls 0-6, floors 7-17, see-through walls 18-27, slopes 28-31;
 // Quake: depth values 32-36, lighting 37-42, walls 43
-localparam logic [5:0] DS_V2 = 6'd1, DS_V8L = 6'd6, DS_H3 = 6'd9, DS_H5 = 6'd12, DS_M2 = 6'd19, DS_S2 = 6'd29, DS_D1 = 6'd32, DS_L1 = 6'd37, DS_L6 = 6'd41, DS_W1 = 6'd43;
+localparam logic [5:0] DS_V2 = 6'd1, DS_V8L = 6'd6, DS_H3 = 6'd9, DS_H5 = 6'd12, DS_M2 = 6'd19, DS_S2 = 6'd29, DS_D1 = 6'd32, DS_L1 = 6'd37, DS_L6 = 6'd41, DS_W1 = 6'd43,
+                       DS_H1 = 6'd7, DS_S3 = 6'd30, DS_S4 = 6'd31, DS_D3 = 6'd34, DS_D5 = 6'd36, DS_L3 = 6'd39;
 function automatic logic [5:0] dk_nx(input logic [5:0] s);
   case (s)
     6'd6:    dk_nx = 6'd0;
@@ -122,6 +123,19 @@ function automatic logic [4:0] dk_len(input logic [5:0] s);
     6'd43: dk_len = 5'd8;
     default: dk_len = '0;
   endcase
+endfunction
+// its imm32 behind this many bytes (0: 8), where it has one
+function automatic logic [2:0] dk_ip(input logic [5:0] s);
+  case (s)
+    6'd25:   dk_ip = 3'd2;       // M7
+    6'd29:   dk_ip = 3'd4;       // S2
+    6'd27:   dk_ip = 3'd7;       // M8
+    default: dk_ip = 3'd0;
+  endcase
+endfunction
+// no disp32: none, or a disp8 by the modrm byte
+function automatic logic dk_d8(input logic [5:0] s);
+  dk_d8 = (s == DS_H1) || (s == DS_S4) || (s == DS_D3) || (s == DS_D5) || (s == DS_L1) || (s == DS_L3) || (s == DS_L6);
 endfunction
 // its uop: a load (5: FO_LD), a store (3: DK_ST, DK_STX), registers only (6: FO_RG), shifts or compares in E (7: DK_SH)
 function automatic logic [2:0] dk_cls(input logic [5:0] s);
