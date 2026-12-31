@@ -1448,10 +1448,16 @@ module tetrium_decode #(
   // 0F 38 / E0-FF reads 0F 3F (#UD), as 0F 40-7F does
   wire       esc1  = HAS_FPU && !pg1 && (f0[7:3] == 5'b11011) && !fpnm;
   wire       ud1   = pg1 && (f0[7:6] == 2'b01 || f0[7:5] == 3'b111 || f0 == 8'h38);
-  wire [9:0] da10  = ir_2n ? {1'b0, 8'h90, 1'b0} : fp_v ? {3'b101, 3'd7, 1'b0, fp_2nd, fp_pr, 1'b0} : fo_w ? {3'b101, 3'd7, dk_w ? dk_c[3:1] : {1'b1, fo_k}, dk_w && dk_c[0]} : grp1 ? {3'b101, gsel1, f1[5:3], m3_1} :
+  wire [9:0] da10  = grp1 ? {3'b101, gsel1, f1[5:3], m3_1} :
                      esc1 ? (m3_1 ? {1'b1, 8'h38, (f0[2:0] == 3'd7) && (f1 == 8'hE0)} : {1'b1, 3'b111, f0[2:0], f1[5:3]}) :
                      ud1 ? {1'b1, 8'h3F, m3_1} : {pg1, f0, m3_1};
-  always_ff @(posedge clk) if (ir_dx) dtab <= disp_tab({pm, da10});
+  // (each looked up by itself, the late ones select last)
+  wire [9:0] da_fp = {3'b101, 3'd7, 1'b0, fp_2nd, fp_pr, 1'b0};
+  wire [9:0] da_dk = {3'b101, 3'd7, dk_c};
+  wire [9:0] da_fo = {3'b101, 3'd7, 1'b1, fo_k, 1'b0};
+  always_ff @(posedge clk)
+    if (ir_dx) dtab <= ir_2n ? disp_tab({pm, 1'b0, 8'h90, 1'b0}) : fp_v ? disp_tab({pm, da_fp}) : dk_w ? disp_tab({pm, da_dk}) :
+                       fo_d ? disp_tab({pm, da_fo}) : disp_tab({pm, da10});
   // ------------------------------------------------------------ IR (D1 -> D2)
   always_ff @(posedge clk) begin
     if (rst || kill_a)                  ir_v <= 1'b0;
