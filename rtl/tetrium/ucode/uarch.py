@@ -240,6 +240,8 @@ RFT     no operation, then refetch at the next IP (the x87 freeze: inject entry 
         the waiting instruction's own first byte)
 FZ      fused texture pixel: R = B, flags of the pixel's last arithmetic instruction (from A)
 DK      piece of the Build engine's loops: R = A << 16 (c_op[5:4] 0), A << 4 (1), or {A[6:0], B != FF} (2: CMP B,FF, ADC A,A)
+ROR16   R = B, R2 = A rotated by 16; CF OF from the rotation, the other flags from A (piece of Quake's loops)
+ADDSBB  R2 = A + B, R = -carry; flags of SBB r,r (piece of Quake's loops)
 ''')
 SRC = Enum('sa / sb', '''
 ZERO   0

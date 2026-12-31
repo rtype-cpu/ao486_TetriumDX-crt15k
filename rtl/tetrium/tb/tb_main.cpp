@@ -808,7 +808,7 @@ struct RefWr { uint32_t addr; uint8_t val; long grp; long npg; };
 // setting its accessed bit; the DUT walks a code page only when it fetches from it.  Such
 // a PTE write is matched loosely, earlier or later: the SDM allows either.)
 
-static const int NBL = 30;
+static const int NBL = 42;
 static long n_bl[NBL], n_unbl;                              // pieces of the Build engine's loops, taken apart
 static long n_fused = 0, n_unf = 0, n_fo[7], n_unfo;     // (unfo: also near misses)
 static void run_lock(Sim &S, const std::string &fn, int lat, int rnd, long irq) {
@@ -1134,7 +1134,11 @@ static void run_lock(Sim &S, const std::string &fn, int lat, int rnd, long irq) 
                         {"908A99", 7, 2, 0}, {"8BC58BDEC1E8..C1EB", 10, 4, 0x810}, {"81C5........81C6", 12, 2, 0}, {"3CFF12D2", 4, 2, 0},
                         {"80FBFF12D2", 5, 2, 0}, {"8BC2C1E8..C1E310", 8, 3, 0x810}, {"8AB8........8BC1C1E8", 11, 3, 0x810}, {"81C1........8A80", 12, 2, 0},
                         {"C0E20433C081C7", 11, 3, 0}, {"C1EB..03F1C1EA..81E3", 14, 4, 0x10}, {"03F881C5", 8, 2, 0}, {"8B9C24........83EC04", 10, 2, 0},
-                        {"8BDE8845008BD7", 7, 3, 0}};
+                        {"8BDE8845008BD7", 7, 3, 0},
+                        // Quake: depth values, lighting
+                        {"89D001DAC1E8..89D6", 9, 4, 0x810}, {"01DA81E6........09F089D5", 12, 4, 0x10}, {"890701DAC1ED..89D6", 9, 4, 0x810}, {"01DA81E6........09F5", 10, 3, 0x10}, {"896F..83C7", 6, 2, 0},
+                        {"8A4E..88F701EAC1C810", 10, 4, 0x800}, {"8A0E88F701EAC1C810", 9, 4, 0x800}, {"88F501EA8AA3", 10, 3, 0}, {"8947..88F701EA88F5", 9, 4, 0}, {"01EA8AA3", 8, 2, 0}, {"88F58AA3", 8, 2, 0},
+                        {"0315........19C9", 8, 2, 0}};
                     ref_state_t q; ref_get(&q);
                     bool un = false, got = false;
                     for (int p = 0; p < NBL && !inj && !got; p++) {

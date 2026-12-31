@@ -75,9 +75,9 @@ module tetrium_agu #(
     input  logic        e_byp_t1,
     input  logic        c_fzp,
     input  logic        c_fo,
-    input  logic [118:0] c_dk,          // piece of Build's loops (tetrium_dk.svh, dk_t)
+    input  logic [125:0] c_dk,          // piece of Build's loops (tetrium_dk.svh, dk_t)
     input  logic        e_cf, e_valid,
-    output logic [12:0] m_dk,          // dkw_t
+    output logic [17:0] m_dk,          // dkw_t
     output logic        fz_al,
     input  logic        e_byp_t0,      // plain load into T0 in E (e_byp_d, final with e_byp_ok)
     input  logic [31:0] e_idtb,        // IDTR base (interrupt vector reads)
@@ -556,8 +556,8 @@ module tetrium_agu #(
     ys = (dk.ys == 3'd6) ? gb[6] : (dk.ys == 3'd5) ? gb[5] : gb[3];
     dk_xr = 32'({xs, xs} >> dk.xr);
     dk_yr = 17'(ys[31:15] >> dk.yr);
-    dk_x  = dk_xr & dk.xm & {32{!dk.xz}};
     dk_y  = (dk.ysh ? {16'd0, dk_yr[16:1]} : ys) & dk.ym;
+    dk_x  = (dk_xr & dk.xm & {32{!dk.xz}}) | (ys & dk.ym & {32{dk.xo}});
     case (dk.ar)
       3'd1:    dk_as = gb[1];
       3'd2:    dk_as = gb[2];
@@ -566,7 +566,14 @@ module tetrium_agu #(
       3'd6:    dk_as = gb[6];
       default: dk_as = gb[7];
     endcase
-    dk_ad = (dk.ak == 2'd0) ? c_imm : (dk.ak == 2'd1) ? c_disp : (dk.ak == 2'd2) ? gb[1] : gb[0];
+    case (dk.ak)
+      3'd0:    dk_ad = c_imm;
+      3'd1:    dk_ad = c_disp;
+      3'd2:    dk_ad = gb[1];
+      3'd3:    dk_ad = gb[0];
+      3'd4:    dk_ad = gb[3];
+      default: dk_ad = gb[5];
+    endcase
     dk_ad ^= {32{dk.sub}};
     dk_sum = {1'b0, dk_as} + {1'b0, dk_ad} + 33'(dk.sub || (dk.ac && dk_ci));
     dk_s8  = {1'b0, dk.a8h ? gb[2][15:8] : gb[2][7:0]} + {1'b0, c_imm[7:0]} + 9'(dk.a8h && dk_ci);
@@ -576,12 +583,14 @@ module tetrium_agu #(
   // its registers: sources and results wait for every older write (no bypass)
   logic [7:0] dk_rg;
   always_comb begin
-    dk_rg = {dk.w.d7, dk.w.s6 || dk.w.d6, dk.w.s5, dk.w4, dk.w.s3, dk.w.d2 || dk.w.c2, dk.c1, dk.w.c0};
+    dk_rg = {dk.w.d7, dk.w.s6 || dk.w.d6, dk.w.s5 || dk.w.d5 || dk.w.c5, dk.w4, dk.w.s3, dk.w.d2 || dk.w.c2 || dk.w.hb || dk.w.hc, dk.c1, dk.w.c0};
     if (dk.xv && !dk.xz) dk_rg[dk.xs] = 1'b1;
     if (dk.yv)           dk_rg[dk.ys] = 1'b1;
     if (dk.av)           dk_rg[dk.ar] = 1'b1;
-    if (dk.av && dk.ak == 2'd2) dk_rg[1] = 1'b1;
-    if (dk.av && dk.ak == 2'd3) dk_rg[0] = 1'b1;
+    if (dk.av && dk.ak == 3'd2) dk_rg[1] = 1'b1;
+    if (dk.av && dk.ak == 3'd3) dk_rg[0] = 1'b1;
+    if (dk.av && dk.ak == 3'd4) dk_rg[3] = 1'b1;
+    if (dk.av && dk.ak == 3'd5) dk_rg[5] = 1'b1;
   end
   wire dk_st = dk.ac && !cf_v && !(dk_idle && !b_valid && !m_valid && !e_valid);
 
@@ -691,6 +700,9 @@ module tetrium_agu #(
   wire  [7:0]  pend_b = (b_valid && b_bv) ? 8'(1) << b_br : 8'h0;
   wire  [7:0]  pend_g = pend_b | pm_b[7:0] | m_dmask_in[7:0] | e_dm_e;
   wire  [7:0]  pend_s = pend_b | pm_b[7:0] | m_dmask_in[7:0] | (e_dm_e & ~(e_byp_m & {8{e_byp_ok}}));
+  // BH, CH <- DH: only the bytes above a pending byte load into BL, CL (it writes nothing but them)
+  wire  [7:0]  pend_h = (pm_b[7:0] & ~({8{bp.ld8}} & bp.ldm)) | (m_dmask_in[7:0] & ~({8{m_ld8}} & m_ldm)) | (e_dm_e & ~({8{e_byp_8}} & e_byp_m));
+  wire         dk_hs  = (dk.w.hb && pend_h[3]) || (dk.w.hc && pend_h[1]);
   wire cx_rd    = cxw || (abr == ABR_JCXZ) || (repchk && rep);
   wire cx_pend  = pend_f[1] || (aexp_v && aexp_r == 3'd1);
   logic b_l1q, m_l1q;
@@ -716,7 +728,7 @@ module tetrium_agu #(
   wire  lt_i   = ltq && !(|(srci & pend_s & ~(lcl | lca))) && (scl == 2'd0) && !isel[8];
   wire  ea_st  = (p_b && p_i) || (p_b && !lt_b) || (p_i && !lt_i);
   wire [7:0] srcbi = srcb | srci;
-  wire sb_stall = (a_fz && fz_2 && pend_t1) || ea_st || |(dk_rg & pend_g) || dk_st || |(srcg & pend_s) || |(dsta & pend_g) || |(srco & pend_f) || (cx_rd && cx_pend);
+  wire sb_stall = (a_fz && fz_2 && pend_t1) || ea_st || |(dk_rg & pend_g) || dk_st || dk_hs || |(srcg & pend_s) || |(dsta & pend_g) || |(srco & pend_f) || (cx_rd && cx_pend);
   // A-execute opportunistically: only if its sources and destination have no
   // older pending E-computed write; otherwise it runs in E as usual (no stall)
   wire [7:0] aex_src = bsel | isel[7:0] | {7'd0, isel[8]};
@@ -894,7 +906,7 @@ module tetrium_agu #(
   // plain load into a GPR (E passes the memory operand unchanged): 16 / 32 bit, or a byte into AL CL DL BL
   wire ldlo = (d1 == 5'(D_REG)) ? !c_modrm[5] : (d1 == 5'(D_RM)) ? !c_modrm[2] : (d1 == 5'(D_OPR)) ? !c_op[2] : 1'b1;
   // (and the load of a piece of Doom's loops, whose uop only adds flags)
-  wire ldp = u_mrd && ((eop == E_PASSB) || c_fo || dk.w.v) && (a_uw[UW_SB_L +: UW_SB_W] == 5'(S_MEM)) && (d2 == 5'(D_NONE)) && (w || ldlo) &&
+  wire ldp = u_mrd && ((eop == E_PASSB) || c_fo || dk.w.v) && (a_uw[UW_SB_L +: UW_SB_W] == 5'(S_MEM)) && ((d2 == 5'(D_NONE)) || dk.w.v) && (w || ldlo) &&
              ((d1 == 5'(D_REG)) || (d1 == 5'(D_OPR)) || (d1 == 5'(D_ACC)));
   logic [15:0] d1bit;
   always_comb d1bit = dbit(d1);
@@ -1626,7 +1638,11 @@ module tetrium_agu #(
       if ((diw && !a_fz) || dk.w.d7)                                  gn[7] = div_;
       if (dk.w.d6 && !(dk.bv && dk.bd))                               gn[6] = div_;
       if (dk.w.c0)                                                    gn[0] = cxv;
+      if (dk.w.d5)                                                    gn[5] = div_;
+      if (dk.w.c5)                                                    gn[5] = cxv;
       if (cxw) gn[1] = cxv;
+      if (dk.w.hb) gn[3][15:8] = gb[2][15:8];
+      if (dk.w.hc) gn[1][15:8] = dk.w.hn ? dk_sum[15:8] : gb[2][15:8];
     end
   end
   always_ff @(posedge clk) begin

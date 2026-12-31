@@ -58,7 +58,7 @@ module tetrium_exec #(
     input  logic        m_siw, input logic [31:0] m_siv,
     input  logic        m_diw, input logic [31:0] m_div,
     input  logic [5:0]  m_fzf,
-    input  logic [12:0] m_dk,           // piece of Build's loops (tetrium_dk.svh, dkw_t)
+    input  logic [17:0] m_dk,           // piece of Build's loops (tetrium_dk.svh, dkw_t)
     output logic        e_cf,
     output logic        e_fzok,
     input  logic        m_cxw, input logic [31:0] m_cxv,
@@ -528,7 +528,7 @@ module tetrium_exec #(
   // operand-derived special values; the logic unit is one LUT of A, B, its code and x0r)
   logic [1:0]  c_rk;           // Rn: 0 logic unit, 1 adder, 2 shifter, 3 x0c
   logic [2:0]  c_lc;           // logic unit: 0 and, 1 or, 2 xor, 3 ~A, 4 A, 5 B, 6 zero, 7 x0r
-  logic [8:0]  c_xk;           // x0c one-hot: AAD, CBW, CWD, MOVX, BT, BTADR, BSF, BSWAP, DK
+  logic [9:0]  c_xk;           // x0c one-hot: AAD, CBW, CWD, MOVX, BT, BTADR, BSF, BSWAP, DK, ADDSBB
   logic        c_rf6, c_rf9;   // R also: the flags image / the flag-dependent value
   logic        c_swo;          // the segment register write value is not Rn
   logic [9:0]  c_x0;           // x0r one-hot (registered at E entry; the eop / size / rfix case off the result path)
@@ -559,6 +559,10 @@ module tetrium_exec #(
     if (v && cxw) ge[1] = cxv;
     if (v && dk.c0) ge[0] = cxv;
     if (v && dk.d6) ge[6] = divv;
+    if (v && dk.d5) ge[5] = divv;
+    if (v && dk.c5) ge[5] = cxv;
+    if (v && dk.hb) ge[3][15:8] = gm[2][15:8];
+    if (v && dk.hc) ge[1][15:8] = dk.hn ? divv[15:8] : gm[2][15:8];
   end
 
   // source descriptor: kind, register, width, lane
@@ -726,6 +730,7 @@ module tetrium_exec #(
       E_CBW: begin n_p0_en = 1'b1; n_p0_r = 3'd0; n_p0_be = (m_sz == 2'd2) ? 3'b100 : 3'b010; end
       // CWD: DX <- sign(AX);  CDQ: EDX <- sign(EAX)
       E_CWD: begin n_p0_en = 1'b1; n_p0_r = 3'd2; n_p0_be = m_wbe; end
+      E_ROR16, E_ADDSBB: begin n_p1_be = 3'b111; n_p1_sp = 1'b1; end
       E_IN:  if (m_d1 == D_ACC) begin n_p0_r = 3'd0; n_p0_be = m_w ? m_wbe : 3'b001; end
       E_JFAR, E_IRET, E_LDCS: begin n_sw_en = 1'b1; n_sw_r = 3'd1; end
       // XADD r, r with one register: the sum is written last
@@ -738,7 +743,7 @@ module tetrium_exec #(
   logic       n_asub, n_acf, n_logic;
   logic [1:0] n_rk;
   logic [2:0] n_lc;
-  logic [8:0] n_xk;
+  logic [9:0] n_xk;
   logic       n_rf6, n_rf9;
   always_comb begin
     logic [2:0] mo3;
@@ -782,6 +787,7 @@ module tetrium_exec #(
       E_BSF:   begin n_rk = 2'd3; n_xk = 8'h40; end
       E_BSWAP: begin n_rk = 2'd3; n_xk = 9'h80; end
       E_DK:    begin n_rk = 2'd3; n_xk = 9'h100; end
+      E_ADDSBB: begin n_rk = 2'd3; n_xk = 10'h200; end
       default: ;
     endcase
   end
@@ -799,7 +805,7 @@ module tetrium_exec #(
         E_FPQ, E_FPD, E_FPS: n_x0[4'd4 + 4'(m_rfix[1:0])] = 1'b1;
         E_FPP:  n_x0[8] = 1'b1;
         E_IN:   n_x0[9] = 1'b1;
-        E_AAD, E_CBW, E_CWD, E_MOVX, E_BT, E_BTADR, E_BSF, E_BSWAP, E_DK: ;      // (x0c)
+        E_AAD, E_CBW, E_CWD, E_MOVX, E_BT, E_BTADR, E_BSF, E_BSWAP, E_DK, E_ADDSBB: ;      // (x0c)
         default: n_x0[3] = 1'b1;
       endcase
   end
@@ -1829,9 +1835,10 @@ module tetrium_exec #(
           ({32{c_xk[5]}} & (A + ((sz == 2'd2) ? {{3{B[31]}}, B[31:5], 2'b00} : {{19{B[15]}}, B[15:4], 1'b0})) &
                            (as32 ? 32'hFFFF_FFFF : 32'h0000_FFFF)) |
           ({32{c_xk[6]}} & (bs_zero ? A : {27'd0, bs_idx})) |
+          {32{c_xk[9] && ar[2]}} |                                                              // ADDSBB
           ({32{c_xk[8]}} & (op[5] ? {24'h0, A[6:0], B[7:0] != 8'hFF} : op[4] ? {24'h0, A[3:0], 4'h0} : {A[15:0], 16'h0})) |   // DK
           ({32{c_xk[7]}} & {A[7:0], A[15:8], A[23:16], A[31:24]});                              // BSWAP
-    x1 = (eop == E_MUL) ? ((sz == 2'd2) ? mp[63:32] : {16'h0, mp[31:16]}) : drem[31:0];
+    x1 = (eop == E_ADDSBB) ? ar[34:3] : (eop == E_ROR16) ? {A[15:0], A[31:16]} : (eop == E_MUL) ? ((sz == 2'd2) ? mp[63:32] : {16'h0, mp[31:16]}) : drem[31:0];
   end
   // system register reads (SMSW SLDT STR SGDT SIDT, MOV r,CRn / DRn / TRn, CPUID): two E
   // cycles, the value registered in the first (keeps these sources off the result mux)
@@ -1929,6 +1936,8 @@ module tetrium_exec #(
           {n_of, n_sf, n_zf, n_af, n_pf, n_cf} = fzf;
           f_we = {dk.fwe[0], 3'b000, {2{dk.fwe[1]}}, dk.fwe[2], dk.fwe[1], dk.fwe[0]};
         end
+      E_ADDSBB: begin n_cf = ar[2]; n_af = ar[2]; n_sf = ar[2]; n_zf = !ar[2]; n_pf = 1'b1; n_of = 1'b0; f_we = 9'b1_0001_1111; end
+      E_ROR16: begin {n_of, n_sf, n_zf, n_af, n_pf, n_cf} = fzf; n_cf = A[15]; n_of = A[15] ^ A[14]; f_we = 9'b1_0001_1111; end
       E_BSF: begin n_zf = bs_zero; f_we = 9'b0_0000_1000; end
       E_INC, E_DEC: begin {n_af, n_of} = ar[1:0]; f_we = 9'b1_0000_0100; sres = 1'b1; end
       E_SHIFT, E_SHXD: begin
@@ -3105,6 +3114,9 @@ module tetrium_exec #(
     if (wcommit_x && ((diw && fzq) || dk.d2)) gn[2] = divv;
     if (wcommit_x && dk.c0) gn[0] = cxv;
     if (wcommit_x && dk.d6) gn[6] = divv;
+    if (wcommit_x && dk.d5) gn[5] = divv;
+    if (wcommit_x && dk.c5) gn[5] = cxv;
+    if (wcommit_x && dk.hb) gn[3][15:8] = gm[2][15:8];
     // a fault undoes the stack pointer changes of the instruction's earlier uops
     if (complete && fault_x) begin
       gn[4] = first ? gm[4] : esp0;
@@ -3122,13 +3134,14 @@ module tetrium_exec #(
   logic [31:0] ecx0;
   wire        flt0 = fault_x || crflt;                       // fault without ipflt_b
   wire [31:0] cx_r = (first || popa) ? gm[1] : ecx0;        // restored at a fault
-  assign cx_a = (complete && flt0) ? cx_r : (complete && cxw) ? cxv : gm[1];
+  wire [31:0] cx_h = dk.hc ? {gm[1][31:16], dk.hn ? divv[15:8] : gm[2][15:8], gm[1][7:0]} : cxv;
+  assign cx_a = (complete && flt0) ? cx_r : (complete && (cxw || dk.hc)) ? cx_h : gm[1];
   assign cx_b = complete ? cx_r : gm[1];
 `ifdef SIM
   logic [31:0] r_gn1;
   always_comb begin
     r_gn1 = gm[1];
-    if (wcommit && cxw) r_gn1 = cxv;
+    if (wcommit && (cxw || dk.hc)) r_gn1 = cx_h;
     if (complete && fault) r_gn1 = (first || popa) ? gm[1] : ecx0;
   end
   always_ff @(posedge clk) if (!rst && gn[1] != r_gn1) $fatal(1, "exec: ECX next value differs");

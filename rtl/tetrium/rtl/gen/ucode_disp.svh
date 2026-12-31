@@ -755,9 +755,9 @@ function automatic logic [24:0] disp_tab(input logic [10:0] a);   // {pm, page, 
     11'd760: disp_tab = {11'd1535, 14'd1056};
     11'd761: disp_tab = {11'd1535, 14'd1056};
     11'd762: disp_tab = {11'd1536, 14'd1025};
-    11'd763: disp_tab = {11'd1536, 14'd1025};
+    11'd763: disp_tab = {11'd1541, 14'd1025};
     11'd764: disp_tab = {11'd1537, 14'd1024};
-    11'd765: disp_tab = {11'd1537, 14'd1024};
+    11'd765: disp_tab = {11'd1542, 14'd1025};
     11'd766: disp_tab = {11'd1540, 14'd1024};
     11'd767: disp_tab = {11'd1540, 14'd1024};
     11'd768: disp_tab = {11'd768, 14'd1792};
@@ -1765,9 +1765,9 @@ function automatic logic [24:0] disp_tab(input logic [10:0] a);   // {pm, page, 
     11'd1784: disp_tab = {11'd1535, 14'd1056};
     11'd1785: disp_tab = {11'd1535, 14'd1056};
     11'd1786: disp_tab = {11'd1536, 14'd1025};
-    11'd1787: disp_tab = {11'd1536, 14'd1025};
+    11'd1787: disp_tab = {11'd1541, 14'd1025};
     11'd1788: disp_tab = {11'd1537, 14'd1024};
-    11'd1789: disp_tab = {11'd1537, 14'd1024};
+    11'd1789: disp_tab = {11'd1542, 14'd1025};
     11'd1790: disp_tab = {11'd1540, 14'd1024};
     11'd1791: disp_tab = {11'd1540, 14'd1024};
     11'd1792: disp_tab = {11'd768, 14'd1792};

@@ -118,6 +118,8 @@ FO_RG = [U(e='FZ', sb='ZERO')]
 DK_ST = [U(a='EA', e='FZ', sb='REG', wr='PRI')]
 DK_STX = [U(a='EA', e='XCHG', sa='FIX', rfix=6, sb='REG', wr='PRI', d2='REG')]        # and ECX = ESI
 DK_SH = [U(e='DK', sa='REG', sb='RM', d1='REG')]
+DK_ADS = [U(a='EA', mrd=1, e='ADDSBB', sa='REG', sb='MEM', d1='RM', d2='REG')]      # ADD EDX,m; SBB ECX,ECX
+DK_ROR = [U(a='EA', mrd=1, e='ROR16', sa='FIX', rfix=0, sb='MEM', d1='REG', d2='FIX')]      # a load, and EAX rotated by 16
 
 
 # ================================================================= one-byte opcodes

@@ -187,8 +187,8 @@ module tetrium_core #(
   logic m_spw, m_siw, m_diw, m_cxw;
   logic [31:0] m_spv, m_siv, m_div, m_cxv;
   logic [5:0]  m_fzf;
-  logic [118:0] c_dk;
-  logic [12:0] m_dk;
+  logic [125:0] c_dk;
+  logic [17:0] m_dk;
   logic        e_cf;
   logic        e_fzok, c_fzp, c_fo, fz_al, e_byp_t1, m_ldt1;
   logic [31:0] e_t1;
