@@ -402,6 +402,9 @@ module tetrium_decode #(
   // pieces of 9 to 14 bytes that end where an instruction ends, one uop each (microcode: FO_*),
   // with the plain instructions between them.  A piece is captured like an instruction, from the
   // decode window; when its first bytes are there D1 waits for the rest or gives up (fz_t).
+  // As with Build's loops below D1 only looks for one piece, the one behind the one taken last (fk);
+  // one that went through D2 in plain instructions (fk_at) says which is next.  fo_on: Doom's pieces
+  // are looked for, else Build's or Quake's (the last seen).
   //   W1 8B CD 81 C5 d32 88 07 C1 E9 19      MOV ECX,EBP  ADD EBP,d32  MOV [EDI],AL     SHR ECX,25
   //      8B D5 81 C5 d32 88 5F d8 C1 EA 19   MOV EDX,EBP  ADD EBP,d32  MOV [EDI+d8],BL  SHR EDX,25
   //      (the count also 26 or 16: Rise of the Triad)
@@ -410,49 +413,41 @@ module tetrium_decode #(
   //      8A 33 0F A4 E9 16 0F A4 E9 06       the same with the load first
   //   S2 66 89 17 0F A4 EA 16 83 C7 02 0F A4 EA 06    MOV [EDI],DX  SHLD EDX,EBP,22  ADD EDI,2  SHLD EDX,EBP,6
   //   S3 81 C5 d32 81 E1 / E2 FF 0F 00 00    ADD EBP,d32  AND ECX / EDX,0FFFh
-  wire        fo_1  = ({fw[0], fw[2], fw[3]} == 24'h8B_81C5) && (fw[1] == 8'hCD || fw[1] == 8'hD5);
-  wire        fo_1b = fw[1][4];
-  wire  [7:0] fo_cnt = fo_1b ? fw[13] : fw[12];
-  wire        fo_2  = ({fw[0], fw[1], fw[2], fw[3]} == 32'h8A04_0E81);
-  wire        fo_s1 = ({fw[0], fw[1], fw[2], fw[3]} == 32'h0FA4_E916) || ({fw[0], fw[1], fw[2], fw[3]} == 32'h8A33_0FA4);
-  wire        fo_s2 = ({fw[0], fw[1], fw[2], fw[3]} == 32'h6689_170F);
-  wire        fo_s3 = ({fw[0], fw[1]} == 16'h81C5) && ({fw[6], fw[7]} != 16'h81C6) && (dk_s != DS_M2);   // (M2 starts the same)
-  wire        pc_en = hv && fzok && !fz_t && !fz_pf && !cb_pt;
-  wire        fo_d  = pc_en && (fo_1 || fo_2 || fo_s1 || fo_s2 || fo_s3);
-  wire        dk_w;                              // (a piece of Build's loops, below)
-  assign      fo_w  = fo_d || dk_w;
-  // the five lengths side by side: the piece is known late, and the position loop runs through here
-  logic [4:0] fo_is, fo_mk, fo_avk;              // (9, 10, 12, 13, 14 bytes)
-  logic [4:0] fo_ek [5];
-  logic [4:0] fo_ie;
-  wire        fo_c = (fo_cnt == 8'd25 || fo_cnt == 8'd26 || fo_cnt == 8'd16);
-  always_comb begin
-    fo_is = {fo_s2 || (fo_1 && fo_1b), fo_1 && !fo_1b, fo_s3, fo_s1, fo_2};
-    fo_mk[0] = (fw[4] == 8'hC7);
-    fo_mk[1] = (({fw[4], fw[5]} == 16'h8A33 && !fw[0][7]) || ({fw[4], fw[5]} == 16'hE916 && fw[0][7])) &&
-               ({fw[6], fw[7], fw[8], fw[9]} == 32'h0FA4_E906);
-    fo_mk[2] = ({fw[6], fw[8], fw[9], fw[10], fw[11]} == 40'h81FF_0F00_00) && (fw[7] == 8'hE1 || fw[7] == 8'hE2);
-    fo_mk[3] = ({fw[8], fw[9], fw[10], fw[11]} == 32'h8807_C1E9) && fo_c;
-    fo_mk[4] = fo_s2 ? ({fw[4], fw[5], fw[6], fw[7], fw[8], fw[9], fw[10], fw[11], fw[12], fw[13]} == 80'hA4EA_1683_C702_0FA4_EA06)
-                     : ({fw[8], fw[9], fw[11], fw[12]} == 32'h885F_C1EA) && !fw[10][7] && fo_c;
-    fo_ie = '0;
-    for (int i = 0; i < 5; i++) begin
-      logic [4:0] n, l;
-      n = (i == 0) ? 5'd9 : (i == 1) ? 5'd10 : 5'(10 + i);
-      fo_ek[i] = {2'd0, off} + n;
-      // its last byte is there, with no predicted-taken end up to it (it is never in block cb)
-      l = {2'd0, off} + n - 5'd1;
-      fo_avk[i] = (l[4:3] == 2'd1) ? nbv && (!nb_pt || l[2:0] < nb_e) : nbv && !nb_pt && n2v && (!n2_pt || l[2:0] < n2_e);
-      if (fo_is[i]) fo_ie |= fo_ek[i];
-    end
-  end
-  wire        fo_m    = |(fo_is & fo_mk);
-  wire        fo_av   = |(fo_is & fo_avk);
+  // The turns: W1 (AL), W1 (BL), W2 and S1, S3, S2, S3.
+  localparam int FK_A = 0, FK_B = 1, FK_2 = 2, FK_1 = 3, FK_3 = 4, FK_S = 5, FK_4 = 6;
+  logic [6:0]  fk;                               // the piece expected (one-hot)
+  logic        fo_on, fk_f;                      // (S1 with the load first)
+  logic [23:0] fk_p;                             // its first three bytes (S3: two)
+  wire         fk_w1 = fk[FK_A] || fk[FK_B], fk_s3 = fk[FK_3] || fk[FK_4];
+  wire   [7:0] fo_cnt = fk[FK_B] ? fw[13] : fw[12];
+  wire         fo_c = (fo_cnt == 8'd25 || fo_cnt == 8'd26 || fo_cnt == 8'd16);
+  wire         pc_en = hv && fzok && !fz_t && !fz_pf && !cb_pt;
+  wire         fo_d  = pc_en && fo_on && ({fw[0], fw[1]} == fk_p[23:8]) && (fk_s3 || fw[2] == fk_p[7:0]);
+  wire         dk_w;                             // (a piece of Build's loops, below)
+  assign       fo_w  = fo_d || dk_w;
+  // the rest of it
+  wire         fo_m  = (fk[FK_A] && ({fw[3], fw[8], fw[9], fw[10], fw[11]} == 40'hC5_8807_C1E9) && fo_c) ||
+                       (fk[FK_B] && ({fw[3], fw[8], fw[9], fw[11], fw[12]} == 40'hC5_885F_C1EA) && !fw[10][7] && fo_c) ||
+                       (fk[FK_2] && ({fw[3], fw[4]} == 16'h81C7)) ||
+                       (fk[FK_1] && ({fw[3], fw[4], fw[5]} == (fk_f ? 24'hA4_E916 : 24'h16_8A33)) && ({fw[6], fw[7], fw[8], fw[9]} == 32'h0FA4_E906)) ||
+                       (fk_s3    && ({fw[6], fw[8], fw[9], fw[10], fw[11]} == 40'h81FF_0F00_00) && (fw[7] == 8'hE1 || fw[7] == 8'hE2)) ||
+                       (fk[FK_S] && ({fw[3], fw[4], fw[5], fw[6], fw[7], fw[8], fw[9], fw[10], fw[11], fw[12], fw[13]} == 88'h0F_A4EA_1683_C702_0FA4_EA06));
+  function automatic logic [4:0] fk_len(input logic [6:0] k);
+    fk_len = ({5{k[FK_A]}} & 5'd13) | ({5{k[FK_B] | k[FK_S]}} & 5'd14) | ({5{k[FK_2]}} & 5'd9) | ({5{k[FK_1]}} & 5'd10) | ({5{k[FK_3] | k[FK_4]}} & 5'd12);
+  endfunction
+  function automatic logic [3:0] fk_ln1(input logic [6:0] k);     // (length - 1)
+    fk_ln1 = ({4{k[FK_A]}} & 4'd12) | ({4{k[FK_B] | k[FK_S]}} & 4'd13) | ({4{k[FK_2]}} & 4'd8) | ({4{k[FK_1]}} & 4'd9) | ({4{k[FK_3] | k[FK_4]}} & 4'd11);
+  endfunction
+  function automatic logic [23:0] fk_pat(input logic [6:0] k, input logic f);
+    fk_pat = ({24{k[FK_A]}} & 24'h8BCD81) | ({24{k[FK_B]}} & 24'h8BD581) | ({24{k[FK_2]}} & 24'h8A040E) | ({24{k[FK_S]}} & 24'h668917) |
+             ({24{k[FK_1]}} & (f ? 24'h8A330F : 24'h0FA4E9)) | ({24{k[FK_3] | k[FK_4]}} & 24'h81C500);
+  endfunction
   wire        dk_hit, dk_done;
-  wire        fo_hd   = fo_d && |(fo_is & fo_mk & fo_avk) && !fp_v;
+  wire        dk_av;                             // (all bytes of the piece expected are there)
+  wire        fo_hd   = fo_d && dk_av && fo_m && !fp_v;
   wire        fo_hit  = fo_hd || dk_hit;
-  wire        fo_done = (fo_d && ((fo_av && !fo_m) || (!cb && fz_x && !fo_av))) || dk_done;
-  wire [1:0]  fo_k    = (fo_1 || fo_s2) ? 2'd0 : fo_s3 ? 2'd2 : 2'd1;       // FO_ST, FO_RG, FO_LD
+  wire        fo_done = (fo_d && (dk_av ? !fo_m : !cb && fz_x)) || dk_done;
+  wire [1:0]  fo_k    = (fk_w1 || fk[FK_S]) ? 2'd0 : fk_s3 ? 2'd2 : 2'd1;   // FO_ST, FO_RG, FO_LD
 
   // ------------------------------------------------------------ Build's loops
   // The drawing loops of Ken Silverman's Build engine as in Duke Nukem 3D 1.3D and Blood: walls (four
@@ -513,15 +508,15 @@ module tetrium_decode #(
     assign dq_ok[dki] = TQ[{dk_fw[dki], dk_s[3:0]}];
   end endgenerate
   logic [3:0]  dk_n1;                            // (length - 1)
-  logic [4:0]  dk_ln;                            // (length)
+  logic [4:0]  dk_ln;                            // (length; both of Doom's piece when fo_on)
   logic [3:0]  dk_c;                             // (dk_cls, dk_md)
   wire  [4:0]  dk_ie = {2'd0, off} + dk_ln;
   wire  [4:0]  dk_l  = {2'd0, off} + {1'b0, dk_n1};      // its last byte is there, with no predicted-taken end up to it
-  wire         dk_av = (dk_l[4:3] == 2'd0) || ((dk_l[4:3] == 2'd1) ? nbv && (!nb_pt || dk_l[2:0] < nb_e) : nbv && !nb_pt && n2v && (!n2_pt || dk_l[2:0] < n2_e));
+  assign       dk_av = (dk_l[4:3] == 2'd0) || ((dk_l[4:3] == 2'd1) ? nbv && (!nb_pt || dk_l[2:0] < nb_e) : nbv && !nb_pt && n2v && (!n2_pt || dk_l[2:0] < n2_e));
   // (H5's flags are the rotation's: by 2 and more)
   wire         dk_m  = dk_s[5] ? &dq_ok : &dk_ok && (dk_s[4:0] != DS_H5[4:0] || |fw[10][4:1]);
-  assign       dk_w    = pc_en && (dk_s[5] ? &dq_ok[127:112] : &dk_ok[127:112]);
-  assign       dk_hit  = pc_en && dk_av && dk_m && !fp_v;
+  assign       dk_w    = pc_en && !fo_on && (dk_s[5] ? &dq_ok[127:112] : &dk_ok[127:112]);
+  assign       dk_hit  = pc_en && !fo_on && dk_av && dk_m && !fp_v;
   assign       dk_done = dk_w && (dk_av ? !dk_m : !cb && fz_x);
 `ifdef SIM
   always_ff @(posedge clk) if (!rst && dk_w && (fz_w || fo_d)) $fatal(1, "decode: two kinds of pieces at once");
@@ -680,10 +675,29 @@ module tetrium_decode #(
                       dk_at[4] ? DS_D1 + 6'd1 : dk_at[5] ? DS_L1 : dk_at[6] ? DS_L6 : dk_at[7] ? DS_W1 : dk_s;
   wire  [3:0] dk_l1 = dk_lm(dk_s1), dk_l0 = dk_lm(dk_s0);
   wire        dk_go = dk_hit && ir_den;
+  wire        pc_go = fo_hit && ir_den;
+  // Doom's: the piece in D2 in plain instructions, the next one
+  wire [31:0] k_4    = {w0, w1, w2, wb[3]};
+  wire        k_s3   = ({w0, w1, wb[6]} == 24'h81C581) && (wb[7] == 8'hE1 || wb[7] == 8'hE2);
+  wire        k_s1   = (k_4 == 32'h0FA4_E916), k_s1f = (k_4 == 32'h8A33_0FA4) && (wb[4] == 8'hE9) && (wb[5] == 8'h16);
+  wire  [6:0] fk_at  = {ir_v && (k_4 == 32'h6689_170F), ir_v && k_s3 && !wb[7][1], ir_v && (k_s1 || k_s1f),
+                        ir_v && k_s3 && wb[7][1], ir_v && (k_4 == 32'h8BD5_81C5), ir_v && (k_4 == 32'h8BCD_81C5), ir_v && (k_4 == 32'h8A04_0E81)};
+  wire  [6:0] fk1    = {fk[FK_S], fk[FK_3], fk[FK_1], fk[FK_4], fk[FK_B], fk[FK_A], fk[FK_2]};
+  wire  [6:0] fk0    = |fk_at ? fk_at : fk;
+  wire        fk_f0  = (ir_v && k_s1f) || (fk_f && !(ir_v && k_s1));
+  wire        fo_n   = |fk_at || (fo_on && !(|dk_at));
+  wire  [3:0] dk_ng  = fo_on ? fk_ln1(fk1) : dk_l1;
+  wire  [4:0] dk_lg  = fo_on ? fk_len(fk1) : dk_len(dk_s1);
+  wire  [3:0] dk_nw  = fo_n ? fk_ln1(fk0) : dk_l0;
+  wire  [4:0] dk_lw  = fo_n ? fk_len(fk0) : dk_len(dk_s0);
   always_ff @(posedge clk) begin
     dk_s  <= dk_go ? dk_s1 : dk_s0;
-    dk_n1 <= dk_go ? dk_l1 : dk_l0;
-    dk_ln <= dk_go ? dk_len(dk_s1) : dk_len(dk_s0);
+    dk_n1 <= pc_go ? dk_ng : dk_nw;
+    dk_ln <= pc_go ? dk_lg : dk_lw;
+    fk    <= (pc_go && fo_on) ? fk1 : fk0;
+    fk_p  <= (pc_go && fo_on) ? fk_pat(fk1, fk_f) : fk_pat(fk0, fk_f0);
+    fk_f  <= fk_f0;
+    fo_on <= fo_n && !rst;
     dk_c  <= dk_go ? {dk_cls(dk_s1), dk_md(dk_s1)} : {dk_cls(dk_s0), dk_md(dk_s0)};
     // (after a reset W1, whose first two bytes are rare elsewhere)
     if (rst) begin dk_s <= DS_W1; dk_n1 <= dk_lm(DS_W1); dk_ln <= dk_len(DS_W1); dk_c <= {dk_cls(DS_W1), dk_md(DS_W1)}; end
@@ -989,7 +1003,7 @@ module tetrium_decode #(
   always_ff @(posedge clk) if (!rst && 3'(dk_go) + 3'(fo_hd && ir_den) + 3'(fz_hit) + 3'((capok_i && ir_den) || use_pfx) > 3'd1) $fatal(1, "decode: two ways on for the position");
 
   always_ff @(posedge clk) if (!rst) begin
-    if (n_eoff != (dk_go ? dk_ie : fz_w ? (fz_hit ? fz_end : n_eoff_p) : fo_w ? ((fo_hd && ir_den) ? fo_ie : n_eoff_p) : ((capok_i && ir_den) || use_pfx) ? n_eoff_c : n_eoff_p))
+    if (n_eoff != (dk_go ? dk_ie : fz_w ? (fz_hit ? fz_end : n_eoff_p) : fo_w ? ((fo_hd && ir_den) ? {2'd0, off} + fk_len(fk) : n_eoff_p) : ((capok_i && ir_den) || use_pfx) ? n_eoff_c : n_eoff_p))
       $fatal(1, "decode: the position differs");
     if (fo_hit && ir_den && (eos_p || eas_p || p0f_p)) $fatal(1, "decode: a prefix state with a piece");
     if (fz_hit && (eos_p || eas_p || p0f_p)) $fatal(1, "decode: a prefix state with a pixel");
@@ -1183,13 +1197,12 @@ module tetrium_decode #(
   // (fz_w, fo_w: nothing but the pixel / the piece can be taken)
   wire [4:0] n_eoff_c = pt_end ? n_eoff_t : l_sk ? iend1 : iend;
   // the position: what comes last selects last (kept apart, or the choices are merged into one deep select).
-  // A piece taken (dk_go, fo_go), else a pixel taken or a wait for one (blk), else an instruction or a prefix
-  (* keep = "true" *) wire       dk_go_k  = dk_go;
-  (* keep = "true" *) wire       fo_go_k  = fo_hd && ir_den;
+  // A piece taken (pc_go), else a pixel taken or a wait for one (blk), else an instruction or a prefix
+  (* keep = "true" *) wire       pc_go_k  = pc_go;
   (* keep = "true" *) wire       blk_k    = fz_w || fo_w;
   (* keep = "true" *) wire [4:0] n_eoff_i = ((capok_x && ir_den) || use_pfx) ? n_eoff_c : n_eoff_p;
   (* keep = "true" *) wire [4:0] n_eoff_x = fz_hit ? fz_end : blk_k ? n_eoff_p : n_eoff_i;
-  wire [4:0] n_eoff = dk_go_k ? dk_ie : fo_go_k ? fo_ie : n_eoff_x;
+  wire [4:0] n_eoff = pc_go_k ? dk_ie : n_eoff_x;
   // prefix state after a capture (only a skipped prefix) / otherwise
   // (pieces and pixels begin without a prefix state and leave none: only an instruction's capture counts)
   wire       sk66 = l_sk && pc66(n_skb), sk67 = l_sk && pc67(n_skb), sk0f = l_sk && pc0f(n_skb);
@@ -1328,7 +1341,7 @@ module tetrium_decode #(
   // 0F 38 / E0-FF reads 0F 3F (#UD), as 0F 40-7F does
   wire       esc1  = HAS_FPU && !pg1 && (f0[7:3] == 5'b11011) && !fpnm;
   wire       ud1   = pg1 && (f0[7:6] == 2'b01 || f0[7:5] == 3'b111 || f0 == 8'h38);
-  wire [9:0] da10  = fp_v ? {3'b101, 3'd7, 1'b0, fp_2nd, fp_pr, 1'b0} : fo_w ? {3'b101, 3'd7, dk_w ? dk_c[3:1] : {1'b1, fo_k}, dk_w && dk_c[0]} : grp1 ? {3'b101, gsel1, f1[5:3], m3_1} :
+  wire [9:0] da10  = fp_v ? {3'b101, 3'd7, 1'b0, fp_2nd, fp_pr, 1'b0} : fo_w ? {3'b101, 3'd7, fo_on ? {1'b1, fo_k, 1'b0} : dk_c} : grp1 ? {3'b101, gsel1, f1[5:3], m3_1} :
                      esc1 ? (m3_1 ? {1'b1, 8'h38, (f0[2:0] == 3'd7) && (f1 == 8'hE0)} : {1'b1, 3'b111, f0[2:0], f1[5:3]}) :
                      ud1 ? {1'b1, 8'h3F, m3_1} : {pg1, f0, m3_1};
   always_ff @(posedge clk) if (ir_den) dtab <= disp_tab({pm, da10});
@@ -1353,7 +1366,7 @@ module tetrium_decode #(
       i_lock     <= pfx_lock;
       ir_b0      <= hbid + {3'd0, cb};
       ir_soff    <= {3'd0, off} - {1'b0, pfx_n};
-      ir_iend    <= bad_q ? badpos + 5'd1 : iend;
+      ir_iend    <= fp_v ? fp0.iend : bad_q ? badpos + 5'd1 : fo_w ? dk_ie : iend;
       ir_pt      <= pt_end && !fo_w;
       ir_bad     <= bad_q;
       if (fp_v) begin
@@ -1362,36 +1375,36 @@ module tetrium_decode #(
         for (int k = 0; k < 4; k++) wb[3 + k] <= fp0.d[k*8 +: 8];
         ir_m <= 1'b1; ir_sibp <= 1'b1; ir_d4 <= 1'b0; ir_immc <= 3'd3; ir_ipos <= 3'd3;
         pg <= 1'b1; os32 <= 1'b1; as32 <= 1'b1; i_sv <= 1'b0; i_rep <= 2'b00; i_lock <= 1'b0;
-        ir_b0 <= fp0.b0; ir_soff <= {3'd0, fp0.off}; ir_iend <= fp0.iend; ir_pt <= 1'b0; ir_bad <= 1'b0; ir_fz <= 1'b1;
+        ir_b0 <= fp0.b0; ir_soff <= {3'd0, fp0.off}; ir_pt <= 1'b0; ir_bad <= 1'b0; ir_fz <= 1'b1;
         ir_fzp <= fp_pr; ir_fz2 <= fp_2nd; ir_fo <= 1'b0;
       end else begin
         ir_fz <= 1'b0; ir_fzp <= 1'b0; ir_fz2 <= 1'b0; ir_fo <= 1'b0;
         if (dk_w && !bad_q) begin
           // (its bytes stay as they are: D2 takes it apart by its number)
-          ir_dk <= 1'b1; ir_fz <= 1'b1; pg <= 1'b1; os32 <= 1'b1; ir_iend <= dk_ie;
+          ir_dk <= 1'b1; ir_fz <= 1'b1; pg <= 1'b1; os32 <= 1'b1;
           ir_m <= 1'b1; ir_sibp <= (dk_s == DS_S3); ir_d4 <= !dk_d8(dk_s); ir_immc <= 3'd3; ir_ipos <= dk_ip(dk_s);
         end else if (fo_w && !bad_q) begin
           // as an instruction 0F xx (never dispatched there): bit 0 a word, 1 EDX (else ECX), 2 a floor's piece,
           // 3 set (a fused pixel's: not), 5 no step of EBP.  W1 18 / 1A, S3 1C / 1E (the step constant as a disp32;
           // W1: imm8), W2 28 ([ESI+ECX], imm32), S1 2C ([EBX]), S2 2F
           ir_fz <= 1'b1; ir_fo <= 1'b1;
-          pg <= 1'b1; os32 <= !fo_s2; ir_iend <= fo_ie;
+          pg <= 1'b1; os32 <= !fk[FK_S];
           ir_m <= 1'b1; ir_sibp <= 1'b0; ir_d4 <= 1'b1; ir_immc <= 3'd0; ir_ipos <= 3'd6;
-          for (int k = 0; k < 4; k++) wb[2 + k] <= fo_s3 ? fw[2 + k] : fw[4 + k];
+          for (int k = 0; k < 4; k++) wb[2 + k] <= fk_s3 ? fw[2 + k] : fw[4 + k];
           wb[0] <= {3'b000, 3'b111, fw[7][1], 1'b0};
           wb[1] <= 8'h83;
-          if (fo_1) begin
-            wb[0] <= {6'b0001_10, fo_1b, 1'b0};
-            wb[1] <= {2'b10, 1'b0, {2{fo_1b}}, 1'b0, fo_cnt[1:0]};     // (the count: 25, 26, 16)
-            wb[6] <= fo_1b ? fw[10] : 8'h00; ir_immc <= 3'd1;
+          if (fk_w1) begin
+            wb[0] <= {6'b0001_10, fk[FK_B], 1'b0};
+            wb[1] <= {2'b10, 1'b0, {2{fk[FK_B]}}, 1'b0, fo_cnt[1:0]};     // (the count: 25, 26, 16)
+            wb[6] <= fk[FK_B] ? fw[10] : 8'h00; ir_immc <= 3'd1;
           end
-          if (fo_2) begin
+          if (fk[FK_2]) begin
             wb[0] <= 8'h28; wb[1] <= 8'h04; wb[2] <= 8'h0E;
             for (int k = 0; k < 4; k++) wb[3 + k] <= fw[5 + k];
             ir_sibp <= 1'b1; ir_d4 <= 1'b0; ir_immc <= 3'd3; ir_ipos <= 3'd3;
           end
-          if (fo_s1) begin wb[0] <= 8'h2C; wb[1] <= 8'h33; ir_d4 <= 1'b0; end
-          if (fo_s2) begin wb[0] <= 8'h2F; wb[1] <= 8'h93; end
+          if (fk[FK_1]) begin wb[0] <= 8'h2C; wb[1] <= 8'h33; ir_d4 <= 1'b0; end
+          if (fk[FK_S]) begin wb[0] <= 8'h2F; wb[1] <= 8'h93; end
         end
       end
     end
