@@ -486,12 +486,12 @@ always@(posedge clk_sys) begin : uio_block
 				'h21: if(PS2DIV) begin
 							if(byte_cnt == 1) begin
 								io_dout <= kbd_data_host;
-								kbd_rd <= 1;
+								kbd_rd <= kbd_data_host[8];   // (a byte that arrives in this very cycle is kept for the next read)
 							end
 							else
 							if(byte_cnt == 2) begin
 								io_dout <= mouse_data_host;
-								mouse_rd <= 1;
+								mouse_rd <= mouse_data_host[8];
 							end
 						end
 
