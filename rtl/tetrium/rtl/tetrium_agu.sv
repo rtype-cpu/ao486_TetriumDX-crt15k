@@ -75,6 +75,9 @@ module tetrium_agu #(
     input  logic        e_byp_t1,
     input  logic        c_fzp,
     input  logic        c_fo,
+    input  logic [118:0] c_dk,          // piece of Build's loops (tetrium_dk.svh, dk_t)
+    input  logic        e_cf, e_valid,
+    output logic [12:0] m_dk,          // dkw_t
     output logic        fz_al,
     input  logic        e_byp_t0,      // plain load into T0 in E (e_byp_d, final with e_byp_ok)
     input  logic [31:0] e_idtb,        // IDTR base (interrupt vector reads)
@@ -228,6 +231,7 @@ module tetrium_agu #(
   localparam int NXW = HAS_FPU ? 7 : 4;
   wire [31:0] c_ip_next = c_ip_nx;
 `include "tetrium_asel.svh"
+`include "tetrium_dk.svh"
 
   // A20 gate on every linear address formed here
   // (paging: A20M# masks the physical address, after translation: tetrium_mmu)
@@ -287,6 +291,9 @@ module tetrium_agu #(
   wire       fo_di  = fo_w2 || (c_fo && c_op[5] && c_op[1]);    // S2: EDI += 2
   wire       fo_ix  = c_fo && !fo_w2;                 // W1, S1, S2, S3: the texel's index ...
   wire       fo_dx  = c_op[1];                        // ... in EDX, else ECX
+  // a piece of Build's loops (decode, "Build's loops"; one uop)
+  dk_t         dk;
+  assign       dk = c_dk;
   wire [6:0] aoff0  = a_af[AF_AOFF_L +: AF_AOFF_W];
   // (a 286 TSS: the SS:SP slots are at half the 386 offsets; TAH (x87 environment fields): half
   //  with a 16-bit operand size, the 16-bit layout)
@@ -532,6 +539,52 @@ module tetrium_agu #(
   // as the 386 microcode reads before it forms the store address: MOVS, PUSH m)
   assign m_xs = !cflt && !q_ud && !pflt && sflt;
 
+  // a piece of Build's loops: X and Y rotated and masked, A added here; B's operands go to A2.
+  // The carry into ADC DH / ADC EBP: a copy of the byte addition's in the piece right before (cf_v),
+  // else the flag itself, once every older uop is through (dk_idle)
+  logic        cf_v, cf_a, dk_idle;
+  logic [31:0] dk_x, dk_y, dk_a;
+  logic [32:0] dk_sum;
+  logic [8:0]  dk_s8;
+  logic [31:0] dk_as, dk_ad, dk_xr;
+  logic [16:0] dk_yr;                 // (bit 0: the last one shifted out)
+  logic [31:0] dk_bs;
+  wire         dk_ci = cf_v ? cf_a : e_cf;
+  always_comb begin
+    logic [31:0] xs, ys;
+    xs = (dk.xs == 3'd1) ? gb[1] : (dk.xs == 3'd5) ? gb[5] : (dk.xs == 3'd2) ? gb[2] : gb[0];
+    ys = (dk.ys == 3'd6) ? gb[6] : (dk.ys == 3'd5) ? gb[5] : gb[3];
+    dk_xr = 32'({xs, xs} >> dk.xr);
+    dk_yr = 17'(ys[31:15] >> dk.yr);
+    dk_x  = dk_xr & dk.xm & {32{!dk.xz}};
+    dk_y  = (dk.ysh ? {16'd0, dk_yr[16:1]} : ys) & dk.ym;
+    case (dk.ar)
+      3'd1:    dk_as = gb[1];
+      3'd2:    dk_as = gb[2];
+      3'd4:    dk_as = gb[4];
+      3'd5:    dk_as = gb[5];
+      3'd6:    dk_as = gb[6];
+      default: dk_as = gb[7];
+    endcase
+    dk_ad = (dk.ak == 2'd0) ? c_imm : (dk.ak == 2'd1) ? c_disp : (dk.ak == 2'd2) ? gb[1] : gb[0];
+    dk_ad ^= {32{dk.sub}};
+    dk_sum = {1'b0, dk_as} + {1'b0, dk_ad} + 33'(dk.sub || (dk.ac && dk_ci));
+    dk_s8  = {1'b0, dk.a8h ? gb[2][15:8] : gb[2][7:0]} + {1'b0, c_imm[7:0]} + 9'(dk.a8h && dk_ci);
+    dk_a   = dk.a8 ? {gb[2][31:8], dk_s8[7:0]} : dk.a8h ? {gb[2][31:16], dk_s8[7:0], gb[2][7:0]} : dk_sum[31:0];
+    dk_bs  = (dk.br == 3'd6) ? gb[6] : (dk.br == 3'd5) ? gb[5] : gb[2];
+  end
+  // its registers: sources and results wait for every older write (no bypass)
+  logic [7:0] dk_rg;
+  always_comb begin
+    dk_rg = {dk.w.d7, dk.w.s6 || dk.w.d6, dk.w.s5, dk.w4, dk.w.s3, dk.w.d2 || dk.w.c2, dk.c1, dk.w.c0};
+    if (dk.xv && !dk.xz) dk_rg[dk.xs] = 1'b1;
+    if (dk.yv)           dk_rg[dk.ys] = 1'b1;
+    if (dk.av)           dk_rg[dk.ar] = 1'b1;
+    if (dk.av && dk.ak == 2'd2) dk_rg[1] = 1'b1;
+    if (dk.av && dk.ak == 2'd3) dk_rg[0] = 1'b1;
+  end
+  wire dk_st = dk.ac && !cf_v && !(dk_idle && !b_valid && !m_valid && !e_valid);
+
   // ---------------------------------------------------------------- A-origin register updates
   logic        spw, siw, diw, cxw;
   logic [31:0] spv, siv, div_, cxv;
@@ -576,6 +629,14 @@ module tetrium_agu #(
       siw  = fo_bp;                  // (EBP)
       siv  = cxs;
       diw  = fo_di;
+    end
+    if (dk.w.v) begin                // (EBX, EDX and the others: dk.w)
+      cxw  = dk.c1;
+      cxv  = dk.ca ? dk_sum[31:0] : dk_x;
+      siv  = dk.yv ? dk_y : dk_sum[31:0];
+      div_ = dk_a;
+      spw  = dk.w4;
+      spv  = dk_sum[31:0];
     end
     if (fz_st) siv = fz_sp ? {gb[3][3:0], gb[1][31:10], gb[1][31:26]} & gb[5] : {25'd0, cxs[31:25]};
   end
@@ -624,8 +685,12 @@ module tetrium_agu #(
   // its register must wait (the load's write lands after it).
   // (T0: a plain load into T0 in E is bypassed, see t0v)
   wire  [15:0] pend_f = pm_b | m_dmask_in | {e_dmask_in[15] && !(e_byp_t0 && e_byp_ok), e_dmask_in[14:0]};
-  wire  [7:0]  pend_g = pm_b[7:0] | m_dmask_in[7:0] | e_dm_e;
-  wire  [7:0]  pend_s = pm_b[7:0] | m_dmask_in[7:0] | (e_dm_e & ~(e_byp_m & {8{e_byp_ok}}));
+  // (B of a piece of Build's loops is written into the A-copy in A2)
+  logic        b_bv;
+  logic [2:0]  b_br;
+  wire  [7:0]  pend_b = (b_valid && b_bv) ? 8'(1) << b_br : 8'h0;
+  wire  [7:0]  pend_g = pend_b | pm_b[7:0] | m_dmask_in[7:0] | e_dm_e;
+  wire  [7:0]  pend_s = pend_b | pm_b[7:0] | m_dmask_in[7:0] | (e_dm_e & ~(e_byp_m & {8{e_byp_ok}}));
   wire cx_rd    = cxw || (abr == ABR_JCXZ) || (repchk && rep);
   wire cx_pend  = pend_f[1] || (aexp_v && aexp_r == 3'd1);
   logic b_l1q, m_l1q;
@@ -651,7 +716,7 @@ module tetrium_agu #(
   wire  lt_i   = ltq && !(|(srci & pend_s & ~(lcl | lca))) && (scl == 2'd0) && !isel[8];
   wire  ea_st  = (p_b && p_i) || (p_b && !lt_b) || (p_i && !lt_i);
   wire [7:0] srcbi = srcb | srci;
-  wire sb_stall = (a_fz && fz_2 && pend_t1) || ea_st || |(srcg & pend_s) || |(dsta & pend_g) || |(srco & pend_f) || (cx_rd && cx_pend);
+  wire sb_stall = (a_fz && fz_2 && pend_t1) || ea_st || |(dk_rg & pend_g) || dk_st || |(srcg & pend_s) || |(dsta & pend_g) || |(srco & pend_f) || (cx_rd && cx_pend);
   // A-execute opportunistically: only if its sources and destination have no
   // older pending E-computed write; otherwise it runs in E as usual (no stall)
   wire [7:0] aex_src = bsel | isel[7:0] | {7'd0, isel[8]};
@@ -661,6 +726,12 @@ module tetrium_agu #(
   // (A1's hold from mem's hold_m, as before (hold_a2m); the B stage's own copy, hold_a2, from exec's terms: below)
   assign hold_a = hold_a2m || (a_vld_eff && sb_stall);
   wire adv = a_vld_eff && !hold_a;
+  always_ff @(posedge clk) begin
+    dk_idle <= !b_valid && !m_valid && !e_valid;
+    if (rst || flush_e) cf_v <= 1'b0;
+    else if (adv)       cf_v <= dk.a8 || dk.a8h;
+    if (adv) cf_a <= dk_s8[8];
+  end
 
   // REP exhausted: kill the iteration, it becomes a retire marker
   assign a_repkill = a_vld_eff && repchk && rep && cnt_z;
@@ -792,6 +863,12 @@ module tetrium_agu #(
     logic        fz, fzs;            // fused pixel (span)
     logic [3:0]  fza;                // its addition's operands: bits 31 and 4
     logic        fo, fo2, fo1, foa;  // piece of Doom's loops: any, W2, W1, S1 / S2
+    dkw_t        dk;                 // piece of Build's loops
+    logic [3:0]  dkf;                // its flags' kind,
+    logic        dkh, dkby, dks, dkb, dkc; // a high byte's, a byte's, a subtraction's; B's carry in, the bit shifted out
+    logic [2:0]  dkz;                // B's register,
+    logic        dkv, dkd;           // B: there, to dvv (else siv),
+    logic [31:0] bs;                 // its register's value
     logic [31:0] tgt;
     logic        teq;
     logic [31:0] brlin;
@@ -817,7 +894,7 @@ module tetrium_agu #(
   // plain load into a GPR (E passes the memory operand unchanged): 16 / 32 bit, or a byte into AL CL DL BL
   wire ldlo = (d1 == 5'(D_REG)) ? !c_modrm[5] : (d1 == 5'(D_RM)) ? !c_modrm[2] : (d1 == 5'(D_OPR)) ? !c_op[2] : 1'b1;
   // (and the load of a piece of Doom's loops, whose uop only adds flags)
-  wire ldp = u_mrd && ((eop == E_PASSB) || c_fo) && (a_uw[UW_SB_L +: UW_SB_W] == 5'(S_MEM)) && (d2 == 5'(D_NONE)) && (w || ldlo) &&
+  wire ldp = u_mrd && ((eop == E_PASSB) || c_fo || dk.w.v) && (a_uw[UW_SB_L +: UW_SB_W] == 5'(S_MEM)) && (d2 == 5'(D_NONE)) && (w || ldlo) &&
              ((d1 == 5'(D_REG)) || (d1 == 5'(D_OPR)) || (d1 == 5'(D_ACC)));
   logic [15:0] d1bit;
   always_comb d1bit = dbit(d1);
@@ -872,6 +949,14 @@ module tetrium_agu #(
     a1p.fz       = a_fz;  a1p.fzs = fz_sp;  a1p.fza = {gb[1][31], gb[2][31], gb[1][4], gb[2][4]};
     a1p.fo       = c_fo;  a1p.fo2 = fo_w2;  a1p.fo1 = fo_bp && !c_op[2];  a1p.foa = c_fo && c_op[5] && c_op[2];
     if (c_fo) a1p.fza = fo_w2 ? {ga[7][31], c_imm[31], ga[7][4], c_imm[4]} : {1'b0, c_op[2] ? fo_x[4] : c_modrm[1] ? gb[5][25] : c_modrm[0] ? gb[5][24] : gb[5][15], gb[5][4], c_disp[4]};
+    a1p.dk = dk.w; a1p.dkf = dk.fk; a1p.dkh = dk.a8h; a1p.dkby = dk.a8 || dk.a8h; a1p.dks = dk.sub; a1p.dkb = dk.bc && dk_sum[32]; a1p.dkz = dk.br;
+    a1p.dkc = (dk.fk == DF_SX) ? dk_xr[31] : dk_yr[0];
+    a1p.dkv = dk.bv; a1p.dkd = dk.bd; a1p.bs = dk_bs;
+    if (dk.w.v)
+      a1p.fza = (dk.fk == DF_B) ? {dk_bs[31], c_imm[31] ^ dk.sub, dk_bs[4], c_imm[4] ^ dk.sub} : dk.a8 ? {gb[2][7], c_imm[7], gb[2][4], c_imm[4]} :
+                dk.a8h ? {gb[2][15], c_imm[7], gb[2][12], c_imm[4]} : {dk_as[31], dk_ad[31], dk_as[4], dk_ad[4]};
+    a1p.dk.fe  = (dk.fk == DF_E);
+    a1p.dk.fwe = (dk.fk == DF_NO || dk.fk == DF_E) ? 3'b000 : (dk.fk == DF_SX || dk.fk == DF_SY) ? 3'b011 : (dk.fk == DF_RX) ? 3'b001 : 3'b111;
     a1p.tgt      = tgt;
     a1p.teq      = t_eq;
     a1p.brlin    = brlin;
@@ -1073,11 +1158,18 @@ module tetrium_agu #(
     if (b_valid && bp.ldt1) fz_al <= (bp.off[11:0] == bp.soff[11:0]);
   end
 
+  // a piece of Build's loops: B
+  wire [31:0] b_bsum = bp.bs + (bp.imm ^ {32{bp.dks}}) + 32'(bp.dkb);
+  assign b_bv = bp.dkv;
+  assign b_br = bp.dkz;
+
   // flags of a fused pixel, as its last arithmetic instruction leaves them: SHR EBX, 25 (OF is 0,
   // AF stays that of the ADD EDX, ECX before it) / ADD ECX, EDX
   logic [5:0] n_fzf, q_fzf;
   always_comb begin
     logic [31:0] r;
+    logic ad, s, by;
+    ad = 1'b0; s = 1'b0; by = 1'b0;
     r = bp.fzs ? bp.cxv : bp.siv;
     n_fzf[4] = r[31];
     n_fzf[3] = (r == 32'd0);
@@ -1094,6 +1186,21 @@ module tetrium_agu #(
       n_fzf[2] = (bp.fo2 || bp.fo1) && (bp.fza[1] ^ bp.fza[0] ^ (bp.fo2 ? bp.dvv[4] : bp.siv[4]));
       n_fzf[0] = bp.fo2 ? (bp.fza[3] && bp.fza[2]) || ((bp.fza[3] || bp.fza[2]) && !r[31]) : (bp.fo1 || bp.foa) && bp.fza[2];
       n_fzf[5] = bp.fo2 ? (bp.fza[3] == bp.fza[2]) && (r[31] != bp.fza[3]) : bp.foa && (r[31] ^ bp.fza[2]);
+    end
+    // a piece of Build's loops ({OF SF ZF AF PF CF}; fza: the sign bits and bits 4 of the addition's operands)
+    if (bp.dk.v) begin
+      ad = (bp.dkf == DF_A) || (bp.dkf == DF_B);
+      by = (bp.dkf == DF_A) && bp.dkby;
+      r  = (bp.dkf == DF_LX || bp.dkf == DF_SX || bp.dkf == DF_RX) ? bp.cxv : (bp.dkf == DF_B) ? b_bsum :
+           !by ? bp.siv : bp.dkh ? {24'd0, bp.dvv[15:8]} : {24'd0, bp.dvv[7:0]};        // (siv: Y or A)
+      s  = by ? r[7] : r[31];
+      n_fzf[4] = s;
+      n_fzf[3] = (r == 32'd0);
+      n_fzf[1] = ~^r[7:0];
+      n_fzf[2] = ad && (bp.fza[1] ^ bp.fza[0] ^ r[4] ^ bp.dks);
+      n_fzf[0] = ad ? ((bp.fza[3] && bp.fza[2]) || ((bp.fza[3] || bp.fza[2]) && !s)) ^ bp.dks :
+                 (bp.dkf == DF_RX) ? r[0] : (bp.dkf == DF_SX || bp.dkf == DF_SY) && bp.dkc;
+      n_fzf[5] = ad ? (bp.fza[3] == bp.fza[2]) && (s != bp.fza[3]) : (bp.dkf == DF_RX) && (r[31] ^ r[0]);
     end
   end
 
@@ -1415,6 +1522,8 @@ module tetrium_agu #(
   always_ff @(posedge clk) begin
     if (!hold_m) begin
       mp      <= bp;
+      if (b_bv && bp.dkd)  mp.dvv <= b_bsum;
+      if (b_bv && !bp.dkd) mp.siv <= b_bsum;
       q_fzf   <= n_fzf;
       q_pf    <= n_pf;
       q_sf    <= n_sf;
@@ -1491,7 +1600,7 @@ module tetrium_agu #(
   assign m_inj = mp.inj;     assign m_abr = mp.abr;       assign m_off = mp.off;
   assign m_spw = mp.spw;     assign m_spv = mp.spv;       assign m_siw = mp.siw;
   assign m_siv = mp.siv;     assign m_diw = mp.diw;       assign m_div = mp.dvv;
-  assign m_fzf = q_fzf;
+  assign m_fzf = q_fzf;      assign m_dk = mp.dk;
   assign m_cxw = mp.cxw;     assign m_cxv = mp.cxv;       assign m_tgt = mp.tgt;     assign m_teq = mp.teq;
   assign m_brlin = mp.brlin;   assign m_cxnz = mp.cxnz;
   assign m_ataken = mp.ataken; assign m_aex = mp.aex;     assign m_dmask = mp.dmask;
@@ -1505,14 +1614,18 @@ module tetrium_agu #(
   logic [31:0] gn [8];
   always_comb begin
     for (int i = 0; i < 8; i++) gn[i] = gb[i];
+    if (b_valid && b_bv) gn[b_br] = b_bsum;       // (the uop in A1, which waits if it needs it, writes another register)
     if (adv && !killrep) begin
       if (spw && !uskip) gn[4] = spv;
-      if (siw && !a_fz && !c_fo) gn[6] = siv;
-      if (siw && c_fo) gn[5] = siv;
-      if (fo_ix && fo_dx) gn[2] = cxv;
-      if (diw && !a_fz) gn[7] = div_;
-      if (siw && a_fz) gn[3] = siv;
-      if (diw && a_fz) gn[2] = div_;
+      // (a piece of Build's loops: B's register is written in A2)
+      if ((siw && !a_fz && !c_fo) || (dk.w.s6 && !(dk.bv && !dk.bd))) gn[6] = siv;
+      if ((siw && c_fo) || (dk.w.s5 && !(dk.bv && !dk.bd)))           gn[5] = siv;
+      if ((siw && a_fz) || dk.w.s3)                                   gn[3] = siv;
+      if ((fo_ix && fo_dx) || dk.w.c2)                                gn[2] = cxv;
+      if ((diw && a_fz) || (dk.w.d2 && !(dk.bv && dk.bd)))            gn[2] = div_;
+      if ((diw && !a_fz) || dk.w.d7)                                  gn[7] = div_;
+      if (dk.w.d6 && !(dk.bv && dk.bd))                               gn[6] = div_;
+      if (dk.w.c0)                                                    gn[0] = cxv;
       if (cxw) gn[1] = cxv;
     end
   end

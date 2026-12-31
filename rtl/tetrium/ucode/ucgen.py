@@ -138,7 +138,7 @@ def assemble():
     for idx in sorted(mc.disp_pm):
         img.place(mc.disp_pm[idx], org='pm ' + didx_name(idx))
         img.pm_ent[idx] = mc.disp_pm[idx][0]
-    for q in (mc.FZ_SEQ, mc.FZP_SEQ, mc.FZC_SEQ, mc.FO_ST, mc.FO_LD, mc.FO_RG):
+    for q in (mc.FZ_SEQ, mc.FZP_SEQ, mc.FZC_SEQ, mc.FO_ST, mc.FO_LD, mc.FO_RG, mc.DK_ST, mc.DK_STX, mc.DK_SH):
         img.place(q, org='fused pixel')
     for n, sq in mc.INJ:
         img.place(sq, org='inject ' + n)
@@ -270,7 +270,7 @@ def outputs(img, log=print):
         if pg and (op >> 6) == 1:
             g, r = (op >> 3) & 7, op & 7
             if g == 7:                      # the fused pixel (not an opcode)
-                q = {1: mc.FZP_SEQ, 2: mc.FZC_SEQ, 4: mc.FO_ST, 5: mc.FO_LD, 6: mc.FO_RG}.get(r, mc.FZ_SEQ)      # alone, first / second of a pair
+                q = {1: mc.FZP_SEQ, 2: mc.FZC_SEQ, 4: mc.FO_ST, 5: mc.FO_LD, 6: mc.FO_RG, 3: mc.DK_STX if m else mc.DK_ST, 7: mc.DK_SH}.get(r, mc.FZ_SEQ)      # alone, first / second of a pair
                 # (amode 16 and up is no other first uop's: decode adds the bit for the second pixel of a
                 #  pair, and the table stays one memory block smaller)
                 ents[a] = (q[0].addr, af_val(q[0]) & ~(16 if q is mc.FZC_SEQ else 0))

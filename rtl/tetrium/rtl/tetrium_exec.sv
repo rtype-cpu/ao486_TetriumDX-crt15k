@@ -58,6 +58,8 @@ module tetrium_exec #(
     input  logic        m_siw, input logic [31:0] m_siv,
     input  logic        m_diw, input logic [31:0] m_div,
     input  logic [5:0]  m_fzf,
+    input  logic [12:0] m_dk,           // piece of Build's loops (tetrium_dk.svh, dkw_t)
+    output logic        e_cf,
     output logic        e_fzok,
     input  logic        m_cxw, input logic [31:0] m_cxv,
     input  logic [31:0] m_tgt,
@@ -343,6 +345,7 @@ module tetrium_exec #(
     output logic [31:0] f_fdp,
     output logic [15:0] f_fds
 );
+`include "tetrium_dk.svh"
   genvar i;
   // ================================================================ architectural state
   logic [31:0] g [8];
@@ -442,6 +445,8 @@ module tetrium_exec #(
   logic        fzq;             // second uop of a fused pixel (siw: EBX, diw: EDX)
   logic        foq, fodx;       // piece of the original Doom's loops (siw: EBP; fodx: cxv into EDX)
   logic [5:0]  fzf;
+  dkw_t        dk;              // piece of Build's loops: its registers and flags from A
+  assign       e_cf = cf;
   logic [31:0] mdat;
   logic        ld32, ld8;
   logic [1:0]  sz;             // operand size of the uop in E: 0 byte, 1 word, 2 dword
@@ -523,7 +528,7 @@ module tetrium_exec #(
   // operand-derived special values; the logic unit is one LUT of A, B, its code and x0r)
   logic [1:0]  c_rk;           // Rn: 0 logic unit, 1 adder, 2 shifter, 3 x0c
   logic [2:0]  c_lc;           // logic unit: 0 and, 1 or, 2 xor, 3 ~A, 4 A, 5 B, 6 zero, 7 x0r
-  logic [7:0]  c_xk;           // x0c one-hot: AAD, CBW, CWD, MOVX, BT, BTADR, BSF, BSWAP
+  logic [8:0]  c_xk;           // x0c one-hot: AAD, CBW, CWD, MOVX, BT, BTADR, BSF, BSWAP, DK
   logic        c_rf6, c_rf9;   // R also: the flags image / the flag-dependent value
   logic        c_swo;          // the segment register write value is not Rn
   logic [9:0]  c_x0;           // x0r one-hot (registered at E entry; the eop / size / rfix case off the result path)
@@ -545,13 +550,15 @@ module tetrium_exec #(
   always_comb begin
     for (int i = 0; i < 8; i++) ge[i] = gm[i];
     if (v && spw) ge[4] = spv;
-    if (v && siw && !fzq && !foq) ge[6] = siv;
-    if (v && siw && foq) ge[5] = siv;
-    if (v && fodx) ge[2] = cxv;
-    if (v && diw && !fzq) ge[7] = divv;
-    if (v && siw && fzq) ge[3] = siv;
-    if (v && diw && fzq) ge[2] = divv;
+    if (v && ((siw && !fzq && !foq) || dk.s6)) ge[6] = siv;
+    if (v && ((siw && foq) || dk.s5)) ge[5] = siv;
+    if (v && (fodx || dk.c2)) ge[2] = cxv;
+    if (v && ((diw && !fzq) || dk.d7)) ge[7] = divv;
+    if (v && ((siw && fzq) || dk.s3)) ge[3] = siv;
+    if (v && ((diw && fzq) || dk.d2)) ge[2] = divv;
     if (v && cxw) ge[1] = cxv;
+    if (v && dk.c0) ge[0] = cxv;
+    if (v && dk.d6) ge[6] = divv;
   end
 
   // source descriptor: kind, register, width, lane
@@ -731,7 +738,7 @@ module tetrium_exec #(
   logic       n_asub, n_acf, n_logic;
   logic [1:0] n_rk;
   logic [2:0] n_lc;
-  logic [7:0] n_xk;
+  logic [8:0] n_xk;
   logic       n_rf6, n_rf9;
   always_comb begin
     logic [2:0] mo3;
@@ -773,7 +780,8 @@ module tetrium_exec #(
       E_BT:    begin n_rk = 2'd3; n_xk = 8'h10; end
       E_BTADR: begin n_rk = 2'd3; n_xk = 8'h20; end
       E_BSF:   begin n_rk = 2'd3; n_xk = 8'h40; end
-      E_BSWAP: begin n_rk = 2'd3; n_xk = 8'h80; end
+      E_BSWAP: begin n_rk = 2'd3; n_xk = 9'h80; end
+      E_DK:    begin n_rk = 2'd3; n_xk = 9'h100; end
       default: ;
     endcase
   end
@@ -791,7 +799,7 @@ module tetrium_exec #(
         E_FPQ, E_FPD, E_FPS: n_x0[4'd4 + 4'(m_rfix[1:0])] = 1'b1;
         E_FPP:  n_x0[8] = 1'b1;
         E_IN:   n_x0[9] = 1'b1;
-        E_AAD, E_CBW, E_CWD, E_MOVX, E_BT, E_BTADR, E_BSF, E_BSWAP: ;      // (x0c)
+        E_AAD, E_CBW, E_CWD, E_MOVX, E_BT, E_BTADR, E_BSF, E_BSWAP, E_DK: ;      // (x0c)
         default: n_x0[3] = 1'b1;
       endcase
   end
@@ -904,7 +912,7 @@ module tetrium_exec #(
       spw <= m_spw; spv <= m_spv; siw <= m_siw; siv <= m_siv; diw <= m_diw;
       divv <= m_div; cxw <= m_cxw; cxv <= m_cxv; tgt <= m_tgt; tbad <= m_tbad; brlin <= m_brlin;
       tgteq <= m_teq;
-      fzq <= (m_eop == E_FZ) && !m_op[3]; fzf <= m_fzf;
+      fzq <= (m_eop == E_FZ) && !m_op[3]; fzf <= m_fzf; dk <= m_dk;
       foq <= (m_eop == E_FZ) && m_op[3]; fodx <= (m_eop == E_FZ) && m_op[3] && m_op[1];
       cxnz <= m_cxnz; ataken <= m_ataken; dmask <= m_dmask; aex <= m_aex; xc <= m_xc; amis <= m_amis;
       ld32 <= m_ld32; ld8 <= m_ld8;
@@ -1821,6 +1829,7 @@ module tetrium_exec #(
           ({32{c_xk[5]}} & (A + ((sz == 2'd2) ? {{3{B[31]}}, B[31:5], 2'b00} : {{19{B[15]}}, B[15:4], 1'b0})) &
                            (as32 ? 32'hFFFF_FFFF : 32'h0000_FFFF)) |
           ({32{c_xk[6]}} & (bs_zero ? A : {27'd0, bs_idx})) |
+          ({32{c_xk[8]}} & (op[5] ? {24'h0, A[6:0], B[7:0] != 8'hFF} : op[4] ? {24'h0, A[3:0], 4'h0} : {A[15:0], 16'h0})) |   // DK
           ({32{c_xk[7]}} & {A[7:0], A[15:8], A[23:16], A[31:24]});                              // BSWAP
     x1 = (eop == E_MUL) ? ((sz == 2'd2) ? mp[63:32] : {16'h0, mp[31:16]}) : drem[31:0];
   end
@@ -1909,7 +1918,17 @@ module tetrium_exec #(
       E_ADD, E_SUB, E_NEG, E_XADD: begin {n_cf, n_af, n_of} = ar[2:0]; f_we = 9'b1_0000_0101; sres = 1'b1; end
       E_CMP: begin {n_cf, n_af, n_of} = ar[2:0]; f_we = 9'b1_0000_0101; sres = 1'b1; fsv = ar[34:3]; end
       E_BT:  begin n_cf = A[bt_iq]; f_we = 9'b0_0000_0001; end
-      E_FZ:  begin {n_of, n_sf, n_zf, n_af, n_pf, n_cf} = fzf; f_we = 9'b1_0001_1111; end
+      // (XCHG: only the store of a piece of Build's loops that also moves ESI into ECX)
+      E_FZ, E_XCHG: begin {n_of, n_sf, n_zf, n_af, n_pf, n_cf} = fzf; f_we = !dk.v ? {9{eop == E_FZ}} & 9'b1_0001_1111 : {dk.fwe[0], 3'b000, {2{dk.fwe[1]}}, dk.fwe[2], dk.fwe[1], dk.fwe[0]}; end
+      // ADC DL,DL with the carry of CMP x,FF; SHL r,16; SHL DL,4 (its flags are never the piece's last)
+      E_DK:
+        if (dk.fe) begin
+          n_cf = op[5] ? A[7] : A[16]; n_of = op[5] ? (A[7] ^ A[6]) : (A[16] ^ A[15]); n_af = A[3];
+          f_we = {8'b1_0000_000, 1'b1}; f_we[2] = op[5]; sres = 1'b1;
+        end else begin
+          {n_of, n_sf, n_zf, n_af, n_pf, n_cf} = fzf;
+          f_we = {dk.fwe[0], 3'b000, {2{dk.fwe[1]}}, dk.fwe[2], dk.fwe[1], dk.fwe[0]};
+        end
       E_BSF: begin n_zf = bs_zero; f_we = 9'b0_0000_1000; end
       E_INC, E_DEC: begin {n_af, n_of} = ar[1:0]; f_we = 9'b1_0000_0100; sres = 1'b1; end
       E_SHIFT, E_SHXD: begin
@@ -3077,12 +3096,14 @@ module tetrium_exec #(
     for (int i = 0; i < 8; i++) gn[i] = gm[i];
     // (a conditional branch writes only (E)CX: LOOPcc)
     if (wcommit_x && spw) gn[4] = spv;
-    if (wcommit_x && siw && !fzq && !foq) gn[6] = siv;
-    if (wcommit_x && siw && foq) gn[5] = siv;
-    if (wcommit_x && fodx) gn[2] = cxv;
-    if (wcommit_x && diw && !fzq) gn[7] = divv;
-    if (wcommit_x && siw && fzq) gn[3] = siv;
-    if (wcommit_x && diw && fzq) gn[2] = divv;
+    if (wcommit_x && ((siw && !fzq && !foq) || dk.s6)) gn[6] = siv;
+    if (wcommit_x && ((siw && foq) || dk.s5)) gn[5] = siv;
+    if (wcommit_x && (fodx || dk.c2)) gn[2] = cxv;
+    if (wcommit_x && ((diw && !fzq) || dk.d7)) gn[7] = divv;
+    if (wcommit_x && ((siw && fzq) || dk.s3)) gn[3] = siv;
+    if (wcommit_x && ((diw && fzq) || dk.d2)) gn[2] = divv;
+    if (wcommit_x && dk.c0) gn[0] = cxv;
+    if (wcommit_x && dk.d6) gn[6] = divv;
     // a fault undoes the stack pointer changes of the instruction's earlier uops
     if (complete && fault_x) begin
       gn[4] = first ? gm[4] : esp0;
