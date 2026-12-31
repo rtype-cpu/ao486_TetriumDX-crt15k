@@ -3,7 +3,7 @@
 """Random programs for pairs (rtl/tetrium_pair.svh): 32-bit protected mode, flat; dense simple
 instructions with and without dependences, memory operands, partial registers, stack, short and
 near branches (loops, so that the predictor learns them), faults (#GP) in the first instruction of
-a pair, self-modified immediates, an interrupt handler.
+a pair, self-modified immediates and jump targets, an interrupt handler.
 usage: pairgen.py seed > x.s   (tests/pair.sh)"""
 import random, sys
 R = random.Random(int(sys.argv[1]))
@@ -105,6 +105,8 @@ for blk in range(R.randrange(40, 60)):
     e = R.randrange(4)
     if e == 0: p('    pushf; pop 0x6f010')
     elif e == 1: p(f'    call s{L}\n    jmp f{L}\ns{L}: add %eax, %ebx\n    ret\nf{L}:')
+    # a taken Jcc whose target changes every turn: the predictor's target is the old one
+    if L % 2: p(f'    xorb $3, j{L}+1\n    jmp k{L}\nk{L}: nop\n    test %esp, %esp\nj{L}: .byte 0x75, 1\n    inc %eax\n    inc %ebx\n    inc %ecx')
     p(f'    decl 0x6f000\n    jnz top{L}')
 p('''    cli
     hlt
