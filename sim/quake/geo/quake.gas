@@ -151,6 +151,7 @@ idle:   wp t0
         li t0, 0x7FFF
         sth t0, r0, SURF+4+2     ; the background, surface 1
         sth r0, r0, SURF+4+3
+        st r0, r0, SURF+4
         li t0, HEAD
         li t1, HEAD+256
 clrh:   st r0, t0, 0
@@ -280,7 +281,7 @@ f_two:  mov pb, t0
         and t1, t1, clip
         or t2, t0, t1
         beq t2, r0, f_all        ; none
-        beq t0, t1, f_af         ; both outside of the same
+        beq t0, t1, f_dr         ; both outside of the same
 f_sl:   jal edge
 f_af:   ld t0, r0, CCH
         ld t1, r0, CNZ
@@ -302,6 +303,11 @@ f_nx:   addi i, i, -1
         bne.l t0, r0, f_edge
         bge.l r0, vb, f_edge
         j f_more                 ; a half is done
+
+; not kept for the face on the other side: a point next to a clip plane can be outside for one face and
+; inside for the other, whose node is not cut by that plane. Then the other face would miss an edge
+f_dr:   ld t1, r0, CNZ
+        j f_nc
 
 ; the edge was done for the face on its other side
 f_hit:  mov t2, t3
@@ -339,6 +345,7 @@ fbegin: ld t1, r0, CMD+2
         sll t2, ns, 2
         sth t1, t2, SURF+2
         sth r0, t2, SURF+3
+        st r0, t2, SURF          ; next, previous: surface 0, which nobody reads
         li nzi, 0
         st r0, r0, FLG         ; left, right clipped
         link lr
@@ -349,6 +356,8 @@ f_end:  li sw, 0
         li pa, 0
         li pb, 0
         ld t0, r0, FLG
+        srl t1, t0, 2            ; a side needs both its points
+        and t0, t0, t1
         beq.l t0, r0, f_out
         ext t1, t0, 0, 1
         beq t1, r0, f_right
@@ -362,6 +371,8 @@ f_end:  li sw, 0
         li lr2, 0
         jal edge
         ld t0, r0, FLG
+        srl t1, t0, 2
+        and t0, t0, t1
 f_right: ext t1, t0, 1, 1
         beq t1, r0, f_out
         ld ax, r0, CVR+6
@@ -371,6 +382,7 @@ f_right: ext t1, t0, 1, 1
         ld by, r0, CVR+2
         ld bz, r0, CVR+4
         li k, 2
+        li pb, 0                 ; the left side's edge has left a line number here: it isn't a place in VC
         li lr2, 1                ; only its 1/z
         jal edge
 f_out:  st nzi, ebp, 0
@@ -538,7 +550,7 @@ e_d:    fadd t0, t0, az
         or t2, t0, t1
         bge.l t2, r0, e_pn       ; both inside
         and t2, t0, t1
-        blt.l t2, r0, e_ret      ; both outside
+        blt t2, r0, e_out        ; both outside
         mov dd, t0
         fsub t0, t0, t1
         rot t0, t0, 0, 0, 30
@@ -578,12 +590,17 @@ e_cw:   bne t0, r0, e_ce
 e_ce:   st t1, dd, 0
         st t2, dd, 2
         st t3, dd, 4
-        ld t0, r0, FLG
-        addi t1, k, 1            ; bit 0 left, bit 1 right
+        addi t1, k, 1            ; bit 0 left exit, 1 right exit, 2 left enter, 3 right enter
+        beq t0, r0, e_cx
+        sll t1, t1, 2
+e_cx:   ld t0, r0, FLG
         or t0, t0, t1
         st t0, r0, FLG
 e_pn:   addi k, k, 1
         j e_pl
+e_out:  st r0, r0, CCH
+        ld lr, r0, LRS
+        jr lr
 
 ; projection
 e_in:   beq pa, r0, e_pa

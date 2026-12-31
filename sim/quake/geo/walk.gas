@@ -4,7 +4,7 @@
 ; Walks the BSP tree front to back as R_RecursiveWorldNode does, writes a surf_t for every face in view and clips its
 ; edges. Result: number of the next free surface, 0.
 .def BITS   0x1100       ; a bit per surface: in a leaf that is in view
-.def STK    0x1300       ; per node (64): first surface | number << 16, far side, clip | side << 8, plane
+.def STK    0x1300       ; per node (128, HE_WalkOK looks at the tree's depth): first surface | number << 16, far side | side | clip << 28
 .def WN     0x1600       ; a node or leaf
 .def WP     0x1620       ; a plane
 .def WS     0x1630       ; a msurface_t
@@ -161,9 +161,6 @@ w_in:   ld t1, r0, WN
         ld t1, r0, WN+18
         st t1, sp, 0
         fadd ax, ax, ay
-        ld t2, r0, WN+12
-        add t2, t2, ofs
-        st t2, sp, 6
         fadd ax, ax, az
         li t3, f(0.01)
         fsub ax, ax, bx          ; distance from the plane
@@ -178,14 +175,14 @@ w_in:   ld t1, r0, WN
 w_s0:   add by, cur, ofs
         li t3, WN
         mrd by, t3, 5
-        st t2, sp, 2
-        mov t3, clip
+        sll t3, clip, 28
+        or t3, t3, t2
         blt r0, t0, w_s1
-        addi t3, t3, 256
+        addi t3, t3, 1
         blt t1, r0, w_s1
-        addi t3, t3, 256
-w_s1:   st t3, sp, 4
-        addi sp, sp, 8
+        addi t3, t3, 1
+w_s1:   st t3, sp, 2
+        addi sp, sp, 4
         j w_nd1
 
 ; plane at t0: normal, distance in ax ay az bx
@@ -234,14 +231,14 @@ w_ml:   ld t1, t2, 0
 ; back at a node: its faces, then the far side
 w_pop:  li t0, STK
         beq sp, t0, w_end
-        addi sp, sp, -8
-        ld cur, sp, 2            ; the far side: ask for it now
+        addi sp, sp, -4
+        ld t2, sp, 2             ; the far side: ask for it now
         li t1, WN
+        rot cur, t2, 0, 2, 27
         add t0, cur, ofs
         mrd t0, t1, 5
-        ld t1, sp, 4
         ld num, sp, 0
-        ext t1, t1, 8, 2
+        ext t1, t2, 0, 2
         li t2, 2
         beq t1, t2, w_far
         ext idx, num, 0, 16
@@ -257,9 +254,9 @@ w_fl:   rot pa, idx, 4, 1, 8
 w_fn:   addi idx, idx, 1
         addi num, num, -1
         bne.l num, r0, w_fl
-w_far:  ld clip, sp, 4
-        ld cur, sp, 2
-        ext clip, clip, 0, 4
+w_far:  ld cur, sp, 2
+        srl clip, cur, 28
+        rot cur, cur, 0, 2, 27
         j w_nd1
 w_fc:   ld t0, r0, CW+8
         sll t1, idx, 6
@@ -267,9 +264,9 @@ w_fc:   ld t0, r0, CW+8
         add t0, cur, ofs
         li t1, WS
         mrd t0, t1, 4
-        ld t2, sp, 4
+        ld t2, sp, 2
         st idx, r0, WV
-        ext t2, t2, 8, 2
+        ext t2, t2, 0, 2
         st num, r0, WV+2
         st sp, r0, WV+4
         mwait
@@ -288,7 +285,8 @@ w_fc:   ld t0, r0, CW+8
         st cur, r0, WO+14
         ld t0, r0, WV+10
         bne.l t0, r0, w_gr
-        ld t0, sp, 6             ; 1/z of the node's plane
+        ld t0, r0, WS+6          ; 1/z of the plane
+        add t0, t0, ofs
         jal w_pl
         li t3, 1
         st t3, r0, WV+10
@@ -340,9 +338,9 @@ w_gr:   ld t1, r0, WV+6          ; key
         sll t0, ns, 6
         add t0, t0, sfb
         mwr t0, t2, 8
-        ld clip, sp, 4
+        ld clip, sp, 2
         ld t0, r0, WS+12
-        ext clip, clip, 0, 4
+        srl clip, clip, 28
         sll clip, clip, 16
         or t0, t0, clip
         j face2
