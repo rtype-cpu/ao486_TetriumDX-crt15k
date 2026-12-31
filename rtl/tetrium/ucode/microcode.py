@@ -108,6 +108,11 @@ FZP_SEQ = [U(a='EA', mrd=1, e='PASSB', sb='MEM', d1='T0'),
            U(a='FZB', mrd=1, e='PASSB', sb='MEM', d1='T1'),
            U(a='FZ', mrd=1, sec='STDI', e='FZ', sb='MEM', d1='ACC', wr='SEC')]
 FZC_SEQ = [U(a='FZ', mrd=1, sec='STDI', e='FZ', sb='MEM', d1='ACC', wr='SEC')]
+# Pieces of the rolled loops of the original DOOM.EXE (tetrium_decode.sv, "Doom's rolled loops"), one uop
+# each: a store to [EDI+imm8], a load, or neither.  A steps their registers (tetrium_agu.sv, c_fo).
+FO_ST = [U(sec='STDI', e='FZ', sb='REG', wr='SEC')]
+FO_LD = [U(a='EA', mrd=1, e='FZ', sb='MEM', d1='REG')]
+FO_RG = [U(e='FZ', sb='ZERO')]
 
 
 # ================================================================= one-byte opcodes

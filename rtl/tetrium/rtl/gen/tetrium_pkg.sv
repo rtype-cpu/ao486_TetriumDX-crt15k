@@ -6,7 +6,7 @@ package tetrium_pkg;
   localparam int ROM_DEPTH = 2048;
   localparam int ROM_AW = 11;
   localparam int GROUP_BASE = 1024;
-  localparam int INT_ENTRY = 1535;
+  localparam int INT_ENTRY = 1538;
   localparam int AF_BITS = 23;
   localparam int UW_NA_AMODE_L = 0, UW_NA_AMODE_W = 5;
   localparam int UW_NA_SEC_L = 5, UW_NA_SEC_W = 2;
@@ -301,44 +301,44 @@ package tetrium_pkg;
   // I/O instructions with the permission bitmap check: {hit, ROM address, first-uop A fields}
   function automatic logic [ROM_AW+AF_BITS:0] io_ent(input logic [7:0] op);
     case (op)
-      8'h6C: return {1'b1, 11'd1821, 23'd3342354};
-      8'h6D: return {1'b1, 11'd1824, 23'd3342354};
-      8'h6E: return {1'b1, 11'd1827, 23'd3342354};
-      8'h6F: return {1'b1, 11'd1830, 23'd3342354};
-      8'hE4: return {1'b1, 11'd1833, 23'd3342354};
-      8'hE5: return {1'b1, 11'd1836, 23'd3342354};
-      8'hE6: return {1'b1, 11'd1839, 23'd3342354};
-      8'hE7: return {1'b1, 11'd1842, 23'd3342354};
-      8'hEC: return {1'b1, 11'd1845, 23'd3342354};
-      8'hED: return {1'b1, 11'd1848, 23'd3342354};
-      8'hEE: return {1'b1, 11'd1851, 23'd3342354};
-      8'hEF: return {1'b1, 11'd1854, 23'd3342354};
+      8'h6C: return {1'b1, 11'd1823, 23'd3342354};
+      8'h6D: return {1'b1, 11'd1826, 23'd3342354};
+      8'h6E: return {1'b1, 11'd1829, 23'd3342354};
+      8'h6F: return {1'b1, 11'd1832, 23'd3342354};
+      8'hE4: return {1'b1, 11'd1835, 23'd3342354};
+      8'hE5: return {1'b1, 11'd1838, 23'd3342354};
+      8'hE6: return {1'b1, 11'd1841, 23'd3342354};
+      8'hE7: return {1'b1, 11'd1844, 23'd3342354};
+      8'hEC: return {1'b1, 11'd1847, 23'd3342354};
+      8'hED: return {1'b1, 11'd1850, 23'd3342354};
+      8'hEE: return {1'b1, 11'd1853, 23'd3342354};
+      8'hEF: return {1'b1, 11'd1856, 23'd3342354};
       default: return '0;
     endcase
   endfunction
   // inject entry points: ROM address and first-uop A fields by id
   function automatic logic [ROM_AW+AF_BITS-1:0] inj_ent(input logic [4:0] id);
     case (id)
-      5'd0: return {11'd1535, 23'd7};
-      5'd1: return {11'd1540, 23'd15};
-      5'd2: return {11'd1542, 23'd14};
-      5'd3: return {11'd1550, 23'd0};
-      5'd4: return {11'd1555, 23'd0};
-      5'd5: return {11'd1562, 23'd0};
-      5'd6: return {11'd1582, 23'd0};
-      5'd7: return {11'd1600, 23'd0};
-      5'd8: return {11'd1613, 23'd0};
-      5'd9: return {11'd1626, 23'd0};
-      5'd10: return {11'd1652, 23'd8195};
-      5'd11: return {11'd1661, 23'd0};
-      5'd12: return {11'd1664, 23'd14};
-      5'd13: return {11'd1666, 23'd18};
-      5'd14: return {11'd1669, 23'd0};
-      5'd15: return {11'd1697, 23'd0};
-      5'd16: return {11'd1723, 23'd917522};
-      5'd17: return {11'd1765, 23'd524306};
-      5'd18: return {11'd1799, 23'd917522};
-      5'd19: return {11'd1820, 23'd2048};
+      5'd0: return {11'd1538, 23'd7};
+      5'd1: return {11'd1543, 23'd15};
+      5'd2: return {11'd1545, 23'd14};
+      5'd3: return {11'd1553, 23'd0};
+      5'd4: return {11'd1558, 23'd0};
+      5'd5: return {11'd1564, 23'd0};
+      5'd6: return {11'd1584, 23'd0};
+      5'd7: return {11'd1602, 23'd0};
+      5'd8: return {11'd1615, 23'd0};
+      5'd9: return {11'd1628, 23'd0};
+      5'd10: return {11'd1654, 23'd8195};
+      5'd11: return {11'd1663, 23'd0};
+      5'd12: return {11'd1666, 23'd14};
+      5'd13: return {11'd1668, 23'd18};
+      5'd14: return {11'd1671, 23'd0};
+      5'd15: return {11'd1699, 23'd0};
+      5'd16: return {11'd1725, 23'd917522};
+      5'd17: return {11'd1767, 23'd524306};
+      5'd18: return {11'd1801, 23'd917522};
+      5'd19: return {11'd1822, 23'd2048};
       default: return '0;
     endcase
   endfunction

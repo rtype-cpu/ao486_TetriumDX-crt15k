@@ -74,6 +74,7 @@ module tetrium_agu #(
     input  logic [31:0] e_t1,          // T1, and a plain load into it in E (fused pixels)
     input  logic        e_byp_t1,
     input  logic        c_fzp,
+    input  logic        c_fo,
     output logic        fz_al,
     input  logic        e_byp_t0,      // plain load into T0 in E (e_byp_d, final with e_byp_ok)
     input  logic [31:0] e_idtb,        // IDTR base (interrupt vector reads)
@@ -279,6 +280,12 @@ module tetrium_agu #(
   wire       a_fzb  = (amode == AM_FZB);           // the second pixel's texel
   wire       fz_st  = a_fz || a_fza;
   logic [31:0] fz_nbx;
+  // a piece of the original Doom's loops (decode, "Doom's rolled loops"; one uop): what it steps
+  wire       fo_bp  = c_fo && !c_op[5];               // W1, S3: EBP += disp32
+  wire       fo_w2  = c_fo && c_op[5] && !c_op[2];    // W2: EDI += imm32
+  wire       fo_di  = fo_w2 || (c_fo && c_op[5] && c_op[1]);    // S2: EDI += 2
+  wire       fo_ix  = c_fo && !fo_w2;                 // W1, S1, S2, S3: the texel's index ...
+  wire       fo_dx  = c_op[1];                        // ... in EDX, else ECX
   wire [6:0] aoff0  = a_af[AF_AOFF_L +: AF_AOFF_W];
   // (a 286 TSS: the SS:SP slots are at half the 386 offsets; TAH (x87 environment fields): half
   //  with a 16-bit operand size, the 16-bit layout)
@@ -454,7 +461,7 @@ module tetrium_agu #(
   // secondary (store) address offset: PUSH (SP - size) or (E)DI; segment SS / ES
   wire        s_push = (sec == SEC_PUSH);
   wire        s_dsca = (sec == SEC_DSCA);
-  wire        s_fz   = a_fz || a_fzb;                  // DS:EDI + imm32
+  wire        s_fz   = a_fz || a_fzb || c_fo;                  // DS:EDI + imm32
   // selector of a descriptor access (DSC* modes): its TI picks the GDT or LDT; the
   // secondary address of DSCA is its access byte
   wire [15:0] dsc_sel = (amode == AM_DSCI) ? c_imm[15:0] : (amode == AM_DSCT) ? t0v[15:0] : rsel[0][15:0];
@@ -518,7 +525,8 @@ module tetrium_agu #(
   // ---------------------------------------------------------------- A-origin register updates
   logic        spw, siw, diw, cxw;
   logic [31:0] spv, siv, div_, cxv;
-  wire  [31:0] step = df ? -{29'd0, szb} : {29'd0, szb};
+  wire  [31:0] step = c_fo ? (c_op[2] ? 32'd2 : c_imm) : df ? -{29'd0, szb} : {29'd0, szb};
+  wire  [31:0] fo_x = fo_dx ? gb[2] : gb[1];
   // count register: (E)CX by the address size
   // (E)CX of REP / LOOP / JCXZ from the A-copy itself (no bypass: the count
   // feeds the REP kill to decode); such uops wait for every older CX write
@@ -537,7 +545,7 @@ module tetrium_agu #(
     // (16-bit address size: the low half of the same sum, the upper half kept)
     sis  = ga[6] + step;
     dis  = ga[7] + step;
-    cxs  = (fz_st ? gb[1] : g[1]) + (fz_st ? gb[2] : 32'hFFFF_FFFF);
+    cxs  = (c_fo ? gb[5] : fz_st ? gb[1] : g[1]) + (c_fo ? c_disp : fz_st ? gb[2] : 32'hFFFF_FFFF);
     siw  = (amode == AM_SI);
     siv  = {c_as32 ? sis[31:16] : ga[6][31:16], sis[15:0]};
     diw  = (amode == AM_DI) || (sec == SEC_STDI);
@@ -550,6 +558,14 @@ module tetrium_agu #(
       diw  = !fz_sp;
       siw  = 1'b1;
       div_ = cxs;
+    end
+    // W1: EBP >> 25; S1, S2: SHLD x,EBP,22 and 6; S3: x & 0FFFh
+    if (c_fo) begin
+      cxw  = fo_ix && !fo_dx;
+      cxv  = !c_op[2] ? {25'd0, gb[5][31:25]} : c_op[5] ? {fo_x[3:0], gb[5][31:10], gb[5][31:26]} : {20'd0, fo_x[11:0]};
+      siw  = fo_bp;                  // (EBP)
+      siv  = cxs;
+      diw  = fo_di;
     end
     if (fz_st) siv = fz_sp ? {gb[3][3:0], gb[1][31:10], gb[1][31:26]} & gb[5] : {25'd0, cxs[31:25]};
   end
@@ -576,14 +592,15 @@ module tetrium_agu #(
     if (s_push) begin srcg[4] = 1'b1; srcs[2] = 1'b1; end
     // stack uops use SS.B here (stack address size): wait for a pending SS write
     if (is_stk || s_push || amode == AM_TAS) srco[10] = 1'b1;
-    if (sec == SEC_STDI) begin srcg[7] = 1'b1; srcs[0] = !a_fz; srco[14] = !a_fz; end
+    if (sec == SEC_STDI) begin srcg[7] = 1'b1; srcs[0] = !a_fz && !c_fo; srco[14] = !a_fz && !c_fo; end
+    if (c_fo) begin srcs[3] = 1'b1; srcg[5] = 1'b1; end
     if (a_fz && !fz_2) srco[15] = 1'b1;
     if (a_fz && fz_2) srcg[0] = 1'b0;   // (only AL of EAX can be pending, from the pair's first pixel: not used)
     if (a_fza) srcg = srcg | 8'b1010_1110;
     if (cxw || abr == ABR_JCXZ || (repchk && rep)) srcg[1] = 1'b1;
     if (abr == ABR_JMPD || abr == ABR_LOOP || abr == ABR_JCXZ || (abr == ABR_NONE && c_pt))
       srco[9] = 1'b1;   // CS for redirect / BTB address
-    dsta = fz_st ? 8'b0010_1110 : {diw, siw, 1'b0, spw, 2'b00, cxw, 1'b0};
+    dsta = c_fo ? {fo_di, 1'b0, fo_bp, 2'b00, fo_ix && fo_dx, fo_ix && !fo_dx, 1'b0} : fz_st ? 8'b0010_1110 : {diw, siw, 1'b0, spw, 2'b00, cxw, 1'b0};
   end
   // destinations of the older uops in A2 / M / E (+ pending)
   logic        b_valid;
@@ -741,6 +758,7 @@ module tetrium_agu #(
     logic        cxw;  logic [31:0] cxv;
     logic        fz, fzs;            // fused pixel (span)
     logic [3:0]  fza;                // its addition's operands: bits 31 and 4
+    logic        fo, fo2, fo1, foa;  // piece of Doom's loops: any, W2, W1, S1 / S2
     logic [31:0] tgt;
     logic        teq;
     logic [31:0] brlin;
@@ -764,7 +782,8 @@ module tetrium_agu #(
   ap_t a1p, bp, mp;
   // plain load into a GPR (E passes the memory operand unchanged): 16 / 32 bit, or a byte into AL CL DL BL
   wire ldlo = (d1 == 5'(D_REG)) ? !c_modrm[5] : (d1 == 5'(D_OPR)) ? !c_op[2] : 1'b1;
-  wire ldp = u_mrd && (eop == E_PASSB) && (a_uw[UW_SB_L +: UW_SB_W] == 5'(S_MEM)) && (d2 == 5'(D_NONE)) && (w || ldlo) &&
+  // (and the load of a piece of Doom's loops, whose uop only adds flags)
+  wire ldp = u_mrd && ((eop == E_PASSB) || c_fo) && (a_uw[UW_SB_L +: UW_SB_W] == 5'(S_MEM)) && (d2 == 5'(D_NONE)) && (w || ldlo) &&
              ((d1 == 5'(D_REG)) || (d1 == 5'(D_OPR)) || (d1 == 5'(D_ACC)));
   logic [15:0] d1bit;
   always_comb d1bit = dbit(d1);
@@ -817,6 +836,8 @@ module tetrium_agu #(
     a1p.diw      = diw && !killrep;  a1p.dvv = div_;
     a1p.cxw      = cxw && !killrep;  a1p.cxv = cxv;
     a1p.fz       = a_fz;  a1p.fzs = fz_sp;  a1p.fza = {gb[1][31], gb[2][31], gb[1][4], gb[2][4]};
+    a1p.fo       = c_fo;  a1p.fo2 = fo_w2;  a1p.fo1 = fo_bp && !c_op[2];  a1p.foa = c_fo && c_op[5] && c_op[2];
+    if (c_fo) a1p.fza = fo_w2 ? {ga[7][31], c_imm[31], ga[7][4], c_imm[4]} : {1'b0, c_op[2] ? fo_x[4] : gb[5][24], gb[5][4], c_disp[4]};
     a1p.tgt      = tgt;
     a1p.teq      = t_eq;
     a1p.brlin    = brlin;
@@ -986,6 +1007,16 @@ module tetrium_agu #(
     n_fzf[2] = bp.fza[1] ^ bp.fza[0] ^ (bp.fzs ? bp.cxv[4] : bp.dvv[4]);
     n_fzf[0] = bp.fzs ? (bp.fza[3] && bp.fza[2]) || ((bp.fza[3] || bp.fza[2]) && !r[31]) : bp.dvv[24];
     n_fzf[5] = bp.fzs && (bp.fza[3] == bp.fza[2]) && (r[31] != bp.fza[3]);
+    // W2: ADD EDI,imm32; W1: SHR x,25 (AF of the ADD EBP); S1, S2: SHLD x,EBP,6; S3: AND x,0FFFh
+    if (bp.fo) begin
+      r = bp.fo2 ? bp.dvv : bp.cxv;
+      n_fzf[4] = r[31];
+      n_fzf[3] = (r == 32'd0);
+      n_fzf[1] = ~^r[7:0];
+      n_fzf[2] = (bp.fo2 || bp.fo1) && (bp.fza[1] ^ bp.fza[0] ^ (bp.fo2 ? bp.dvv[4] : bp.siv[4]));
+      n_fzf[0] = bp.fo2 ? (bp.fza[3] && bp.fza[2]) || ((bp.fza[3] || bp.fza[2]) && !r[31]) : (bp.fo1 || bp.foa) && bp.fza[2];
+      n_fzf[5] = bp.fo2 ? (bp.fza[3] == bp.fza[2]) && (r[31] != bp.fza[3]) : bp.foa && (r[31] ^ bp.fza[2]);
+    end
   end
 
   // ---------------------------------------------------------------- paging: D-TLB check
@@ -1398,7 +1429,9 @@ module tetrium_agu #(
     for (int i = 0; i < 8; i++) gn[i] = gb[i];
     if (adv && !killrep) begin
       if (spw && !uskip) gn[4] = spv;
-      if (siw && !a_fz) gn[6] = siv;
+      if (siw && !a_fz && !c_fo) gn[6] = siv;
+      if (siw && c_fo) gn[5] = siv;
+      if (fo_ix && fo_dx) gn[2] = cxv;
       if (diw && !a_fz) gn[7] = div_;
       if (siw && a_fz) gn[3] = siv;
       if (diw && a_fz) gn[2] = div_;

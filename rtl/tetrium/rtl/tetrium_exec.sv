@@ -439,6 +439,7 @@ module tetrium_exec #(
   logic [31:0] imm;
   logic [31:0] spv, siv, divv, cxv;
   logic        fzq;             // second uop of a fused pixel (siw: EBX, diw: EDX)
+  logic        foq, fodx;       // piece of the original Doom's loops (siw: EBP; fodx: cxv into EDX)
   logic [5:0]  fzf;
   logic [31:0] mdat;
   logic        ld32, ld8;
@@ -543,7 +544,9 @@ module tetrium_exec #(
   always_comb begin
     for (int i = 0; i < 8; i++) ge[i] = gm[i];
     if (v && spw) ge[4] = spv;
-    if (v && siw && !fzq) ge[6] = siv;
+    if (v && siw && !fzq && !foq) ge[6] = siv;
+    if (v && siw && foq) ge[5] = siv;
+    if (v && fodx) ge[2] = cxv;
     if (v && diw && !fzq) ge[7] = divv;
     if (v && siw && fzq) ge[3] = siv;
     if (v && diw && fzq) ge[2] = divv;
@@ -900,7 +903,8 @@ module tetrium_exec #(
       spw <= m_spw; spv <= m_spv; siw <= m_siw; siv <= m_siv; diw <= m_diw;
       divv <= m_div; cxw <= m_cxw; cxv <= m_cxv; tgt <= m_tgt; tbad <= m_tbad; brlin <= m_brlin;
       tgteq <= m_teq;
-      fzq <= (m_eop == E_FZ); fzf <= m_fzf;
+      fzq <= (m_eop == E_FZ) && !m_op[3]; fzf <= m_fzf;
+      foq <= (m_eop == E_FZ) && m_op[3]; fodx <= (m_eop == E_FZ) && m_op[3] && m_op[1];
       cxnz <= m_cxnz; ataken <= m_ataken; dmask <= m_dmask; aex <= m_aex; xc <= m_xc; amis <= m_amis;
       ld32 <= m_ld32; ld8 <= m_ld8;
       e_off <= m_off;
@@ -3071,7 +3075,9 @@ module tetrium_exec #(
     for (int i = 0; i < 8; i++) gn[i] = gm[i];
     // (a conditional branch writes only (E)CX: LOOPcc)
     if (wcommit_x && spw) gn[4] = spv;
-    if (wcommit_x && siw && !fzq) gn[6] = siv;
+    if (wcommit_x && siw && !fzq && !foq) gn[6] = siv;
+    if (wcommit_x && siw && foq) gn[5] = siv;
+    if (wcommit_x && fodx) gn[2] = cxv;
     if (wcommit_x && diw && !fzq) gn[7] = divv;
     if (wcommit_x && siw && fzq) gn[3] = siv;
     if (wcommit_x && diw && fzq) gn[2] = divv;
