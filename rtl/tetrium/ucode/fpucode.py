@@ -1346,6 +1346,7 @@ def emit(outdir):
             f.write('localparam logic [2:0] FS_%s = 3\'d%d;\n' % (n, v))
         for n, v in CC.items():
             f.write('localparam logic [5:0] FC_%s = 6\'d%d;\n' % (n, v))
+        f.write("localparam logic [10:0] FX_ADDR = 11'd%d;       // (fs_st0: finishes an overlapped sum / product)\n" % labels['fs_st0'])
     return words, labels
 
 

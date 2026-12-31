@@ -73,7 +73,9 @@ reports an i486DX: `CPUID` EDX bit 0 and signature 0480h. With `HAS_FPU = 0` (Te
   moves their operands. It checks and translates a memory operand before the unit changes any
   state, so a fault leaves the FPU as it was. Integer instructions go on while the unit works.
   With all exceptions masked, an x87 instruction can also wait in a one-entry command buffer
-  behind the running one.
+  behind the running one. `FADD`, `FSUB` and `FMUL` of ordinary operands are then
+  overlapped: the next instruction starts two clocks later, while the sum or product is being
+  finished and rounded, and waits only if it needs the result.
 - **Errors.** As on the i486: with `CR0.NE` = 1, an unmasked exception raises `#MF` at the
   next waiting x87 instruction. With `CR0.NE` = 0 it drives the `ferr` output (`FERR#`, for a
   PC's IRQ 13 logic), and the next waiting x87 instruction waits, taking interrupts, until the
@@ -139,7 +141,8 @@ precision (`CW.PC`, the default). The i486 column is the low end of the data she
 A form that pushes or pops is measured together with its inverse, and the row gives both.
 Divide and square root compute only the bits the precision needs: at 53 bits (double)
 `FDIV` takes 58 and `FSQRT` 57, at 24 bits (single) 29 and 28. `FADD` and `FMUL` take the
-same at every precision.
+same at every precision. The rows below give the time until the result can be used; an
+`FADD` or `FMUL` that doesn't need the one before can follow after 2 clocks.
 
 | Instruction | Tetrium | i486 |
 |---|---|---|
@@ -256,7 +259,7 @@ tests/probe.sh      # 486 behaviour probes: the core against a Bochs 486 PC (boo
 tests/perf.sh       # Dhrystone and CoreMark
 tests/fpbench.sh    # x87 C programs (Whetstone, LINPACK, FFT, n-body, Mandelbrot): lockstep, then free-running
 tests/fpu.sh        # x87: the FPU alone against vector sets from 86Box (tb/fpu), directed tests
-                    #   (tests/fpu) and generated programs with every form, in lockstep
+                    #   (tests/fpu) and generated programs (every form; overlapped sequences), in lockstep
 ```
 
 Known differences from a 486:

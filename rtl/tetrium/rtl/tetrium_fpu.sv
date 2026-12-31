@@ -213,6 +213,29 @@ module tetrium_fpu #(
   logic [2:0]  ms_cnt;          // multiplier / shifter: cycles until its result lands (0: none runs)
   logic        acc, qk;         // a command taken (idle, or in the last word's cycle); quick (FXCH)
 
+  // ---- overlapped FADD / FSUB / FMUL (the tail)
+  // With every exception masked and ordinary operands (as judged by the safe recognition: exponents
+  // 3000h-4FFFh or one zero), an FADD / FSUB / FMUL leaves the sequencer in its second word (rel: ALIGN /
+  // MUL): its stack change is made there and the next command taken.  The rest runs beside that command's
+  // first words: t1 the sum / product into R, t2 the rounding (one place of cancellation normalized with it),
+  // then the register write (pw_v, forwarded from R).  A deeper cancellation or a borrow (t_bad, in t2) stops
+  // the sequencer before its word: the microcode finishes the result (fx: NEGR / NORM, RND, WR to t_a) and the
+  // stopped command starts again from its first word, which has changed nothing outside the working registers.
+  logic        tk;              // this cycle: the second word of an instruction that may leave
+  logic        tk_mul;          // (it is a product)
+  logic        tl;              // this cycle: its ALIGN lands (the shift took a cycle of its own)
+  logic        t1, t2, t_mul;   // the tail's stages; a product
+  logic [2:0]  t_a;             // its register RAM entry
+  logic        t_kc;            // a later instruction has ended: C1 is that one's
+  logic        fx, fx_ret;      // the microcode finishes a tail; a stopped command starts again after it
+  logic [11:0] fx_sv;           // the running command's dispatch
+  logic        da_i, da_p;      // the running command's destination ST(i) (else ST(0)), pops
+  logic        ov_ok, hua, hub; // the running command may run beside a tail; its first word reads port a / b
+  logic        frst;            // the first word has not run yet
+  wire         t_bad = t2 && (borrow || (!rzf && !R.m[67] && !R.m[66] && !R.m[65]));
+  wire         t_shl = t2 && !R.m[67] && !R.m[66];     // (one place left; R = 0: harmless)
+  wire         rel, fhold;
+  wire         blk = fhold || t_bad;                   // (no word runs)
   assign o_cw = cw;
   assign o_cwm = cwm;
   assign o_sw = {sw[15:14], top, sw[10:0]};
@@ -250,7 +273,7 @@ module tetrium_fpu #(
   always_ff @(posedge clk) begin
     nx_new <= nx_adv && !rst;
     if (nx_new) dsp_sv <= dsp_q;
-    if (rst || !run || acc) bv <= 1'b0;           // (!run: taken now, by the accept below)
+    if (rst || acc) bv <= 1'b0;
     else if (cmd_v && !bv) begin
       bv <= 1'b1;
       b_op <= cmd_op; b_modrm <= cmd_modrm; b_m80 <= cm80; b_fu <= cm_fu; b_dsp <= dsp_o;
@@ -428,7 +451,11 @@ module tetrium_fpu #(
   // ends for sure: END, or ENDC by one of the conditions of a small mux (the big one stays out of the
   // accept's enables).  The command's reads are addressed at the state after the word (rt_n / ri_n: the
   // RAM ports, e0_n / ei_n), a register the word writes is forwarded (fw_a / fw_b below).
-  wire [2:0] wr_ph = (u_a == 3'd2) ? top - 3'd1 : top + ((u_a == 3'd1) ? ii : 3'd0);
+  // (rel: the destination and the pop from registers, not from the word)
+  wire       w_ii  = rel ? da_i : (u_a == 3'd1);
+  wire       w_ps  = !rel && (u_a == 3'd2);
+  wire       w_pop = rel ? da_p : u_imm[2];
+  wire [2:0] wr_ph = w_ps ? top - 3'd1 : top + (w_ii ? ii : 3'd0);
   wire       wr_ok = u_imm[1] ? !(pend[0] && !cw[0]) : wok(pend, cw, 1'b0);
   wire       wr_t  = u_a[2];
   wire       cc_ok = wok(pend, cw, 1'b0);
@@ -449,27 +476,32 @@ module tetrium_fpu #(
   wire ovl_op = (u_op == FO_WR) || (u_op == FO_POP) || (u_op == FO_NOP) || (u_op == FO_RNDW) ||
                 ((u_op == FO_CC) && ((u_a[1:0] == 2'b11) || (u_a[2:1] == 2'b00)));     // (CC 0 1 3 7: no C1)
   wire wr_hold = pw_v && (u_op == FO_WR);
-  wire ovl_ok = run && (ms_cnt == 3'd0) && ovl_op && !wr_hold &&
-                ((u_seq == FS_END) || ((u_seq == FS_ENDC) && !cnd_s));
-  wire ce     = !run || ovl_ok;          // (the ROM and the RAM ports addressed at the command)
+  wire ovl_ok = rel || (run && (ms_cnt == 3'd0) && ovl_op && !wr_hold && !blk && !fx &&
+                ((u_seq == FS_END) || ((u_seq == FS_ENDC) && !cnd_s)));
+  wire ce     = (!run && !t_bad) || ovl_ok;          // (the ROM and the RAM ports addressed at the command)
   // the last word's stack change (run: valid when ovl_ok, none while idle)
-  wire o_wr   = run && ((u_op == FO_WR) || (u_op == FO_RNDW)) && wr_ok && !wr_t;
-  wire o_pop  = (o_wr && u_imm[2]) || (run && (u_op == FO_POP) && wok(pend, cw, u_imm[0])) ||
-                (run && (u_op == FO_CC) && !u_a[2] && u_imm[2] && cc_ok);
-  wire o_push = o_wr && (u_a == 3'd2) && !u_imm[2];
+  wire o_wr   = rel || (run && ((u_op == FO_WR) || (u_op == FO_RNDW)) && wr_ok && !wr_t);
+  wire o_pop  = (o_wr && w_pop) || (!rel && run && (u_op == FO_POP) && wok(pend, cw, u_imm[0])) ||
+                (!rel && run && (u_op == FO_CC) && !u_a[2] && u_imm[2] && cc_ok);
+  wire o_push = o_wr && w_ps && !u_imm[2];
   // the command's ST(0) / ST(i) empty after the word (e0_n / ei_n), per change from registers (the
   // empty bits at TOP, TOP + 1, TOP + ST(i) - 1 .. + 1), the WR's hit (its entry - TOP: 7, ii or 0 by a)
   // and the change selecting last (the ROM -> o_pop / o_push -> 3:1, no TOP adder / 8:1 behind them)
-  wire       wh0 = (u_a == 3'd1) ? (ii == 3'd0) : (u_a != 3'd2);                                   // TOP
-  wire       wh1 = (u_a == 3'd1) && (ii == 3'd1);                                                   // TOP + 1
-  wire       whc = (u_a == 3'd2) ? (ii_c == 3'd7) : (u_a == 3'd1) ? (ii == ii_c) : (ii_c == 3'd0);  // + ST(i)
-  wire       whp = (u_a == 3'd2) ? (ii_c == 3'd6) : (u_a == 3'd1) ? (ii == ii_c + 3'd1) : (ii_c == 3'd7);
+  wire       wh0 = w_ii ? (ii == 3'd0) : !w_ps;                                   // TOP
+  wire       wh1 = w_ii && (ii == 3'd1);                                                   // TOP + 1
+  wire       whc = w_ps ? (ii_c == 3'd7) : w_ii ? (ii == ii_c) : (ii_c == 3'd0);  // + ST(i)
+  wire       whp = w_ps ? (ii_c == 3'd6) : w_ii ? (ii == ii_c + 3'd1) : (ii_c == 3'd7);
   wire       e0_n = o_pop  ? (empty[top + 3'd1] && !(o_wr && wh1)) :
                     o_push ? 1'b0 :                                     // (the push's WR fills it)
                              (empty[top] && !(o_wr && wh0));
   wire       ei_n = o_pop  ? ((ii_c == 3'd7) || (empty[top + ii_c + 3'd1] && !(o_wr && whp))) :
                     o_push ? (empty[top + ii_c - 3'd1] && (ii_c != 3'd0)) :
                              (empty[top + ii_c] && !(o_wr && whc));
+  // (the same bit for FXCH alone, whose ST(i) is modrm[2:0]: qk -> run, off ii_c's decode of the D9 F0-FF group)
+  wire [2:0] ik    = c_modrm[2:0];
+  wire       ek_n  = o_pop  ? ((ik == 3'd7) || (empty[top + ik + 3'd1] && !(o_wr && (w_ps ? (ik == 3'd6) : w_ii ? (ii == ik + 3'd1) : (ik == 3'd7))))) :
+                     o_push ? (empty[top + ik - 3'd1] && (ik != 3'd0)) :
+                              (empty[top + ik] && !(o_wr && (w_ps ? (ik == 3'd7) : w_ii ? (ii == ik) : (ik == 3'd0))));
   // TOP and TOP + ST(i) after the word, one-hot (the rmap swap's enables)
   wire [7:0] oh_t  = 8'd1 << top;
   wire [7:0] oh_i  = 8'd1 << (top + ii_c);
@@ -486,6 +518,8 @@ module tetrium_fpu #(
     if (!rst && ce && c_v && (e0_n != empty_n[top_n] || ei_n != empty_n[top_n + ii_c] ||
                               oh_tn != 8'd1 << top_n || oh_in != 8'd1 << (top_n + ii_c)))
       $fatal(1, "FPU: e0_n / ei_n / one-hot after the word differ from the reference");
+    else if (!rst && ce && c_v && ek_n != ei_n && !(c_op == 3'd1 && c_modrm[7:4] == 4'hF))
+      $fatal(1, "FPU: ek_n differs from ei_n");
 `endif
   // the command's ST(0) / ST(i) entries: the candidates for TOP - 1, TOP, TOP + 1 from registers, the
   // last mux by the word's change
@@ -557,6 +591,11 @@ module tetrium_fpu #(
   //  from R, rounded there; the other side of the same 2:1, the RAM outputs untouched)
   wire fw_a = (fq_we && (fq_a == pa_q)) || (pw_v && ({5'd0, pw_a} == pa_q));
   wire fw_b = (fq_we && (fq_a == pb_q)) || (pw_v && ({5'd0, pw_a} == pb_q));
+  // the first word beside a tail: it waits for an entry the tail has not computed (t1 / t2: in pw_v's cycle
+  // it is forwarded), for a stack write in t2's cycle that it reads (one forwarding path), and an instruction
+  // that may use R or the adder until the tail is through; the ports read again every cycle
+  assign fhold = run && frst && (((t1 || t2) && (!ov_ok || (hua && pa_q == {5'd0, t_a}) || (hub && pb_q == {5'd0, t_a}))) ||
+                                 (pw_v && fq_we && (!ov_ok || (hua && fq_a == pa_q) || (hub && fq_a == pb_q))));
   logic [2:0] rfmt;       // rounding format: 0 CW.PC, 1 m32, 2 m64, 3 integer, 4 64 bits, 5 FIX, 7 64 bits chopped
   ur_t uw;
   always_comb begin
@@ -624,11 +663,13 @@ module tetrium_fpu #(
   logic [17:0] r_adj;
   logic        r_regd, r_carry, r_tiny, r_le0, r_ovf;
   logic [1:0]  r_p;                        // precision: 0 24, 1 53, 2 64 bits (3: FIX, no rounding)
+  // (the tail rounds by CW.PC, whatever the next command's format: held for its t2, and in fx)
+  wire [2:0] rfmt_e = (fx || t_bad) ? 3'd0 : rfmt;
   always_ff @(posedge clk) begin
     r_maxe <= r_emax1 + r_b;
     r_dene <= 18'sd1 + r_b;
-    rc <= (rfmt == 3'd7) ? 2'd3 : cw[11:10];
-    case (rfmt)
+    if (!t1) rc <= (rfmt_e == 3'd7) ? 2'd3 : cw[11:10];
+    if (!t1) case (rfmt_e)
       // (FIX: RNDF only renormalizes the carry)
       3'd5:    begin r_p <= 2'd3; r_b <= 18'sd0; r_emax1 <= 18'sh7FFE; r_regd <= 1'b1; r_adj <= 18'h6000; end
       3'd1:    begin r_p <= 2'd0; r_b <= 18'sd16256; r_emax1 <= 18'sh0FE; r_regd <= 1'b0; r_adj <= 18'd192; end
@@ -636,7 +677,7 @@ module tetrium_fpu #(
       // (integer store: 64 bits at the integer position, DENR to exponent 403Eh)
       3'd3:    begin r_p <= 2'd2; r_b <= 18'sd16445; r_emax1 <= 18'sh7FFE; r_regd <= 1'b0; r_adj <= 18'd0; end
       default: begin                    // (CW.PC, or 4: 64 bits)
-        r_p <= (cw[9:8] == 2'b00 && !rfmt[2]) ? 2'd0 : (cw[9:8] == 2'b10 && !rfmt[2]) ? 2'd1 : 2'd2;
+        r_p <= (cw[9:8] == 2'b00 && !rfmt_e[2]) ? 2'd0 : (cw[9:8] == 2'b10 && !rfmt_e[2]) ? 2'd1 : 2'd2;
         r_b <= 18'sd0; r_emax1 <= 18'sh7FFE; r_regd <= 1'b1; r_adj <= 18'h6000;
       end
     endcase
@@ -644,7 +685,7 @@ module tetrium_fpu #(
   always_comb begin
     rmask = (r_p == 2'd0) ? ((68'd1 << 43) - 68'd1) : (r_p == 2'd1) ? ((68'd1 << 14) - 68'd1) :
             (r_p == 2'd2) ? 68'd7 : 68'd0;
-    r_m0 = R.m[67] ? {1'b0, R.m[67:2], R.m[1] | R.m[0]} : R.m;
+    r_m0 = R.m[67] ? {1'b0, R.m[67:2], R.m[1] | R.m[0]} : t_shl ? {R.m[66:0], 1'b0} : R.m;
   end
   // guard bit, sticky below it, lsb, all ones above (precision 24 / 53 / 64; FIX: none)
   wire r_g    = (r_p == 2'd0) ? r_m0[42] : (r_p == 2'd1) ? r_m0[13] : r_m0[2] && !r_p[0];
@@ -669,7 +710,7 @@ module tetrium_fpu #(
   //  the constant's decode off the RND -> rnd_we path)
   logic signed [18:0] k_le, k_lt, k_ge, k_gt;
   always_ff @(posedge clk)
-    case (rfmt)
+    if (!t1) case (rfmt_e)
       3'd1:    begin k_lt <= -19'sd16256; k_le <= -19'sd16257; k_ge <= -19'sd16510; k_gt <= -19'sd16511; end
       3'd2:    begin k_lt <= -19'sd15360; k_le <= -19'sd15361; k_ge <= -19'sd17406; k_gt <= -19'sd17407; end
       3'd3:    begin k_lt <= -19'sd16445; k_le <= -19'sd16446; k_ge <= -19'sd49211; k_gt <= -19'sd49212; end
@@ -688,7 +729,7 @@ module tetrium_fpu #(
   // RND: to the microcode (not by the rounding carry: at the largest exponent too, rnf)
   wire r_special = r_le0 || r_geM;
   wire is_rndf   = u_op == FO_RNDF;
-  wire signed [17:0] r_efin = r_carry ? (R.m[67] ? r_e2 : r_e1) : (R.m[67] ? r_e1 : R.e);
+  wire signed [17:0] r_efin = r_carry ? (R.m[67] ? r_e2 : t_shl ? R.e : r_e1) : (R.m[67] ? r_e1 : t_shl ? R.e - 18'sd1 : R.e);
   wire rnd_we = (u_op == FO_RND || u_op == FO_RNDF || u_op == FO_RNDW) && r_nz && !(!is_rndf && r_special);
   assign bzr_c = borrow || nn_r || (!rzf && r_special);
   // the pending exceptions the commit takes: STM INTN's range (IE alone), RNDW's rounding (PE / C1: not
@@ -964,10 +1005,13 @@ module tetrium_fpu #(
   // (a WR in RNDW's write cycle: one cycle later, the register RAM has one write port)
   // (in_q: in_v registered, off the run's enables; the strobe one cycle late, MIN taken at most once a strobe)
   logic       in_q;
-  wire        io_hold = !annul && ((is_stm && st_v) || ((u_op == FO_MIN) && !in_q) || wr_hold);
-  assign      exec   = run && (ms_cnt == 3'd0) && !annul && !io_hold;   // operation runs this cycle
-  assign      exec_r = run_r && (ms_cnt == 3'd0) && !annul && !io_hold;   // (= exec, for R.m)
-  wire        launch = exec && is_ms && ms_need;
+  wire        io_hold = !annul && ((is_stm && st_v) || ((u_op == FO_MIN) && !in_q) || wr_hold ||
+              (t2 && !tk && (u_op == FO_MUL)));       // (a product that stays writes R.s / R.e: after the tail's rounding)
+  assign      exec   = run && (ms_cnt == 3'd0) && !annul && !io_hold && !blk;   // operation runs this cycle
+  assign      exec_r = run_r && (ms_cnt == 3'd0) && !annul && !io_hold && !blk;   // (= exec, for R.m)
+  assign      rel    = (tk && !t_bad && (tk_mul || al_q)) || tl;
+  // (a product that leaves lands in t1, not as an operation of the running instruction)
+  wire        launch = exec && is_ms && ms_need && !rel;
   // (the next sh_l / ms_d, as written below: sh_a's input)
   wire        sh_l_n = rst || (launch ? (u_op == FO_NORM) : (ms_cnt == 3'd0 || ms_cnt == 3'd1) ? !(exec && (u_op == FO_LD2)) : sh_l);
   wire [6:0]  ms_d_n = (launch && u_op == FO_ALIGN) ? al_d : (launch && u_op == FO_MOV) ? 7'd0 : (launch && u_op == FO_LD) ? ld_dc :
@@ -988,7 +1032,7 @@ module tetrium_fpu #(
       $fatal(1, "FPU: ALIGN after LD2 with ms_d %0d (%0d), sh_l %0d, ms_a %h, Y.m %h", ms_d, al_d, sh_l, ms_a, Y.m);
 `endif
   wire        dv_hold = (u_op == FO_DIVL) && !dv_last;           // (the loop word repeats)
-  wire        step   = run && ((ms_cnt == 3'd0) ? (!launch && !dv_hold && !io_hold) : (ms_cnt == 3'd1));
+  wire        step   = rel || (run && ((ms_cnt == 3'd0) ? (!launch && !dv_hold && !io_hold && !blk) : (ms_cnt == 3'd1)));
   wire        ceff   = (ms_cnt == 3'd1) ? ms_cl : cnd;
   logic [10:0] stk0, stk1;
   logic        fin;
@@ -1004,14 +1048,20 @@ module tetrium_fpu #(
       FS_ENDC:         if (ceff) npc = u_addr; else fin = 1'b1;
       default: ;
     endcase
+    if (rel) fin = 1'b1;
   end
+  // the microcode finishes a tail: from t_bad's cycle; at its end the stopped command starts again (fx_go: its
+  // reads addressed as the running instruction's)
+  wire fx_go = fx && step && fin && fx_ret;
   always_comb begin
-    if (ce) rom_a = dsp_e[10:0];             // (also with no command: the unit is idle next)
+    if (t_bad) rom_a = FX_ADDR;
+    else if (fx_go) rom_a = fx_sv[10:0];
+    else if (ce) rom_a = dsp_e[10:0];             // (also with no command: the unit is idle next)
     else if (step && !fin) rom_a = npc;
     else rom_a = upc;
   end
-  assign busy = run_o;
-  assign last = run && step && fin;
+  assign busy = run_o || t1 || t2;
+  assign last = run && step && fin && !fx;
   // FXCH (D9 / DD / DF C8-CF) of two valid registers, no exception pending: only the map entries
   // swap and C1 is cleared (an empty one: the microcode, stack underflow)
   function automatic logic fxchf(input logic [2:0] o, input logic [7:0] m);
@@ -1023,7 +1073,7 @@ module tetrium_fpu #(
   wire [5:0] es_up = pend[5:0] & ~cw[5:0] & ((pend[0] || pend[2]) ? 6'h05 : 6'h3F);
   assign     acc   = c_v && ce;
   // (RNDW's PE is not in pend: none at an unmasked PE)
-  assign     qk    = fxchf(c_op, c_modrm) && !e0_n && !ei_n && !sw[7] && !(run && (es_up != 6'd0)) &&
+  assign     qk    = fxchf(c_op, c_modrm) && !e0_n && !ek_n && !sw[7] && !(run && (es_up != 6'd0)) &&
                      !(run && (u_op == FO_RNDW) && !cw[5]);
   assign nx_quick = fxchf(nx_op, nx_modrm) && !empty[top] && !empty[top + nx_modrm[2:0]] && !sw[7];
 
@@ -1073,8 +1123,28 @@ module tetrium_fpu #(
       default: return SK_NEVER;
     endcase
   endfunction
+  // the instructions whose first words run beside a tail: FADD / FSUB / FMUL and compares of registers and
+  // m32 / m64, FLD m32 / m64 / ST(i), FST(P) ST(i), FCHS / FABS (none writes R before the tail's register write)
+  function automatic logic ovf_f(input logic [2:0] o, input logic [7:0] m);
+    if (m[7:6] != 2'b11)
+      return ((o == 3'd0 || o == 3'd4) && (m[5:4] != 2'b11)) || ((o == 3'd1 || o == 3'd5) && (m[5:3] == 3'd0));
+    case (o)
+      3'd0, 3'd4: return m[5:4] != 2'b11;
+      3'd6:       return (m[5:4] != 2'b11) && ((m[5:3] != 3'd3) || (m == 8'hD9));
+      3'd1:       return (m[5:3] == 3'd0) || (m == 8'hE0) || (m == 8'hE1);
+      3'd5:       return (m[5:4] == 2'b01) || (m[5:4] == 2'b10);
+      default:    return 1'b0;
+    endcase
+  endfunction
+  // ... and the ports of their first word: ST(0), ST(i) (a register it writes too)
+  function automatic logic h0_f(input logic [2:0] o, input logic [7:0] m);
+    return !((o == 3'd1 || o == 3'd5) && (m[5:3] == 3'd0));
+  endfunction
+  function automatic logic hi_f(input logic [2:0] o, input logic [7:0] m);
+    return (m[7:6] == 2'b11) && !(o == 3'd1 && m[5]);
+  endfunction
   logic [3:0] sk;
-  logic       smem, frst, safe_r;
+  logic       smem, safe_r;
   // operand checks: ST(0) / ST(i) at the ports (swapped: X reads ST(i)), the memory operand (an
   // integer: exact, its class zero or DEN)
   ur_t  sa, sb;
@@ -1142,8 +1212,8 @@ module tetrium_fpu #(
   wire [4:0] tw_x = tagu(unpack80(rf_wd[82:3]));
   always_ff @(posedge clk)
     if (!rst) begin
-      if (frst && (pot_ref & ~pot) != 6'd0) $fatal(1, "FPU: tag check less strict (pot %h, operands %h)", pot, pot_ref);
-      if (frst) begin fa_n <= fa_n + 1; if (pot != pot_ref) fa_st <= fa_st + 1; end
+      if (frst && !blk && (pot_ref & ~pot) != 6'd0) $fatal(1, "FPU: tag check less strict (pot %h, operands %h)", pot, pot_ref);
+      if (frst && !blk) begin fa_n <= fa_n + 1; if (pot != pot_ref) fa_st <= fa_st + 1; end
       if (rf_we && ((rf_wd[83] && !tw_x[0]) || (rf_wd[84] && !tw_x[1]) || (rf_wd[85] && !tw_x[2]) || (rf_wd[86] && !tw_x[3]) ||
                     (rf_wd[84] && (rf_wd[87] != tw_x[4]))))
         $fatal(1, "FPU: RAM write %02h tags %b, the word's %b", rf_wa, rf_wd[87:83], tw_x);
@@ -1151,22 +1221,31 @@ module tetrium_fpu #(
   final if (fa_n != 0) $display("FPU tags: %0d first cycles, %0d judged stricter than the operands", fa_n, fa_st);
 `endif
   always_ff @(posedge clk) begin
-    frst <= acc && !qk && !rst;
+    frst <= !rst && ((acc && !qk) || fx_go || (run && frst && fhold && !t_bad));
+    // (ordinary operands, all exceptions masked: the second word may leave; FIADD .. FIMUL convert first)
+    tk <= !rst && frst && !blk && !annul && cwm && !fx && (sk == SK_ADD || sk == SK_MUL) && !stk2 && a_ar && b_ar && !bint && !(ta[2] && tb[2]);
+    tk_mul <= sk == SK_MUL;
+    tl <= !rst && tk && !t_bad && !tk_mul && !al_q;
     if (acc) begin
+      da_i  <= (c_op[2:1] == 2'b10 || c_op == 3'd6) && (c_modrm[7:6] == 2'b11);
+      da_p  <= (c_op == 3'd6) && (c_modrm[7:6] == 2'b11);
+      ov_ok <= ovf_f(c_op, c_modrm);
+      hua   <= dsp_e[11] ? hi_f(c_op, c_modrm) : h0_f(c_op, c_modrm);
+      hub   <= dsp_e[11] ? h0_f(c_op, c_modrm) : hi_f(c_op, c_modrm);
       sk <= skf(c_op, c_modrm);
       smem <= c_modrm[7:6] != 2'b11;
     end
     // (cleared at the end and at the accept: 0 while idle and in the first cycle)
-    if (rst || acc || (run && step && fin)) safe_r <= 1'b0;
-    else if (frst) safe_r <= (sk != SK_NEVER) && !(|(pot & ~cw[5:0]));
+    if (rst || acc || t_bad || (run && step && fin)) safe_r <= 1'b0;
+    else if (frst && !blk) safe_r <= (sk != SK_NEVER) && !(|(pot & ~cw[5:0]));
   end
   assign safe = safe_r;
   // exec's wait condition as one register, from the next states of bv / run / safe_r (safe_r ->
   // exec fp_wt -> tblock -> complete / hold was a worst path)
   logic wblk_r;
-  wire  bv_n   = !(rst || !run || acc) && (bv || cmd_v);
-  wire  run_n  = !rst && (acc ? !qk : (run && !(step && fin)));
-  wire  safe_n = !(rst || acc || (run && step && fin)) && (frst ? ((sk != SK_NEVER) && !(|(pot & ~cw[5:0]))) : safe_r);
+  wire  bv_n   = !(rst || acc) && (bv || cmd_v);
+  wire  run_n  = !rst && (t_bad || fx_go || (acc ? !qk : (run && !(step && fin))));
+  wire  safe_n = !(rst || acc || t_bad || (run && step && fin)) && ((frst && !blk) ? ((sk != SK_NEVER) && !(|(pot & ~cw[5:0]))) : safe_r);
   always_ff @(posedge clk) wblk_r <= bv_n || (run_n && !safe_n);
   assign wblk = wblk_r;
 `ifdef SIM
@@ -1186,10 +1265,10 @@ module tetrium_fpu #(
   logic       pv, esl, esn_q;
   always_ff @(posedge clk) begin
     if (acc) pv <= 1'b0;
-    else if (frst) begin pv <= 1'b1; pot_r <= pot; end
+    else if (t_bad) pv <= 1'b0; else if (frst && !blk) begin pv <= 1'b1; pot_r <= pot; end
     if (run && pv && |(pend[5:0] & ~pot_r))
       $fatal(1, "FPU safe: kind %0d raised %02x outside %02x", sk, pend[5:0], pot_r);
-    esl <= run && step && fin && !u_imm[3] && !(u_op == FO_CTL);
+    esl <= run && step && fin && !rel && !u_imm[3] && !(u_op == FO_CTL);
     esn_q <= es_n;
     if (esl && sw[7] != esn_q) $fatal(1, "FPU es_n %0d, SW.ES %0d", esn_q, sw[7]);
   end
@@ -1275,7 +1354,7 @@ module tetrium_fpu #(
       $fatal(1, "FPU: STM / RND directly after a format change (k_* registered)");
     if (run && u_cond == FC_FLDU && mfu != (um.c[0] || um.c[2]))
       $fatal(1, "FPU: FLDU flag %0d, memory operand class %0d", mfu, um.c);
-    if (ovl_ok && !(step && fin && !annul))
+    if (ovl_ok && !(step && fin && (rel || !annul)))
       $fatal(1, "FPU: overlap at a word that does not end the instruction");
     if (cwm != (cw[5:0] == 6'h3F))
       $fatal(1, "FPU: cwm out of step with CW");
@@ -1305,10 +1384,30 @@ module tetrium_fpu #(
     endcase
   end
 
-  wire [7:0]  wr_a = wr_t ? {6'b000010, u_a[1:0]} : {5'd0, rmap[wr_ph]};
+`ifdef SIM
+  int unsigned tn_rel = 0, tn_bad = 0, tn_ret = 0, tn_hold = 0;
+  always_ff @(posedge clk) if (!rst) begin
+    if (rel) tn_rel <= tn_rel + 1;
+    if (t_bad) tn_bad <= tn_bad + 1;
+    if (t_bad && run) tn_ret <= tn_ret + 1;
+    if (fhold) tn_hold <= tn_hold + 1;
+    if (tk && !t_bad && !(exec && (u_op == FO_MUL || u_op == FO_ALIGN))) $fatal(1, "FPU tail: word %0d is not the ALIGN / MUL", u_op);
+    if (tl && !(run && ms_cnt == 3'd1)) $fatal(1, "FPU tail: no ALIGN lands");
+    if (rel && (t1 || fx || !cwm)) $fatal(1, "FPU tail: two instructions in one stage");
+    if ((t1 || t2) && !cwm) $fatal(1, "FPU tail: CW changed under a tail");
+    if (t_bad && (ms_cnt != 3'd0)) $fatal(1, "FPU tail: stopped with a shift under way");
+    if (t2 && !t_bad && r_nz && r_special) $fatal(1, "FPU tail: a special result");
+    if (t2 && (rzf != (R.m == 68'd0))) $fatal(1, "FPU tail: rzf %0d, R.m %h", rzf, R.m);
+    if (t2 && !t_bad && !cw[5]) $fatal(1, "FPU tail: PE unmasked");
+    if ((t1 || t2) && exec && ((rm_xw && u_op != FO_NOP) || (u_op == FO_MUL && !rel))) $fatal(1, "FPU tail: word %0d writes R beside it", u_op);
+    if (pw_v && fq_we && fw_a && fw_b && !fhold && run && frst && hua && hub && ((fq_a == pa_q) != (fq_a == pb_q))) $fatal(1, "FPU tail: two forwarding sources");
+  end
+  final if (tn_rel != 0) $display("FPU tail: %0d overlapped, %0d finished by the microcode (%0d stopped a command), %0d held cycles", tn_rel, tn_bad, tn_ret, tn_hold);
+`endif
+  wire [7:0]  wr_a = wr_t ? {6'b000010, u_a[1:0]} : {5'd0, fx ? t_a : rmap[wr_ph]};
   always_ff @(posedge clk) begin
-    pw_v <= !rst && exec && (u_op == FO_RNDW) && wr_ok;
-    pw_a <= rmap[wr_ph];
+    pw_v <= !rst && ((exec && (u_op == FO_RNDW) && wr_ok) || (t2 && !t_bad));
+    pw_a <= t2 ? t_a : rmap[wr_ph];
   end
 `ifdef SIM
   assign rf_we = we || pw_v || ld_rv;
@@ -1325,16 +1424,17 @@ module tetrium_fpu #(
   always_comb begin
     rr_s = R;
     if (zadd) rr_s.s = cw[11:10] == 2'b01;
-    if (rnd_we) begin rr_s.m = r_m2; rr_s.e = r_efin; end
+    if (rnd_we || (t2 && r_nz)) begin rr_s.m = r_m2; rr_s.e = r_efin; end
   end
   always_ff @(posedge clk) begin
     if (rf_we && rf_wa[7:3] == 5'd0) rf_sh[rf_wa[2:0]] <= rf_wd[82:3];
     if (exec && (u_op == FO_RNDW) && wr_ok) rf_sh[rmap[wr_ph]] <= pack80(rr_s);
+    if (t2 && !t_bad) rf_sh[t_a] <= pack80(rr_s);
     if (!rst) begin
       if (pw_v && rf_sh[pw_a] != pack80(R))
         $fatal(1, "FPU: RNDW's write %h differs from the register copy %h", pack80(R), rf_sh[pw_a]);
-      if (pw_v && (we || ld_rv || fq_we))
-        $fatal(1, "FPU: RNDW's write with another register write (we %0d ld_rv %0d fq_we %0d)", we, ld_rv, fq_we);
+      if (pw_v && (we || ld_rv))
+        $fatal(1, "FPU: RNDW's write with another register write (we %0d ld_rv %0d)", we, ld_rv);
       if (pw_v && exec && (u_op == FO_STM) && (u_a == 3'd3))
         $fatal(1, "FPU: STM S80 in RNDW's write cycle (wr_val is R)");
       if (exec && (u_op == FO_RNDW) && (rzf != (R.m == 68'd0)))
@@ -1398,9 +1498,10 @@ module tetrium_fpu #(
   end
 
   always_ff @(posedge clk) begin
-    done <= 2'(run && step && fin) + 2'(acc && qk && !rst);
+    done <= 2'(run && step && fin && !rel) + 2'(acc && qk && !rst) + 2'(t2 && !t_bad);
     if (rst) begin
       run <= 1'b0; run_o <= 1'b0; run_r <= 1'b0; ms_cnt <= 3'd0; in_q <= 1'b0; sh_r <= 1'b1; sh_l <= 1'b1; lz_ok <= 1'b0; st_v <= 1'b0; in_ack <= 1'b0; lm <= 2'd0;
+      t1 <= 1'b0; t2 <= 1'b0; fx <= 1'b0; fx_ret <= 1'b0; t_kc <= 1'b0;
       // RESET state of the i486 (86Box SF_FPU_reset): CW 0040h, SW 0, every register +0 and
       // tagged valid (the register RAM powers up zero; a later reset keeps its contents)
       cw <= 16'h0040; cwm <= 1'b0; sw <= 16'h0000; top <= 3'd0; empty <= 8'h00; dv_pr <= 68'd0; ka <= 1'b0; kb <= 1'b0;
@@ -1426,11 +1527,16 @@ module tetrium_fpu #(
         run <= !qk; run_o <= !qk; run_r <= !qk;
         upc <= dsp_e[10:0];
         swp <= dsp_e[11];
+        fx_sv <= dsp_e;
+      end
+      if (acc || fx_go) begin
         pend <= 8'd0; sf <= 1'b0; ovf <= 1'b0; denc <= 1'b0; dmode <= 1'b0; uadj <= 1'b0; oadj <= 1'b0; rnf <= 1'b0;
         // (rzf too, as ucode/fpmodel.py: a NORM RX / RY after a DIVL in a later instruction read the
         //  previous instruction's R = 0 and skipped the normalization: FPATAN's quotient)
         borrow <= 1'b0; negp <= 1'b0; cmpq <= 1'b0; tiny <= 1'b0; sq <= 1'b0; rem <= 1'b0; qh <= 3'd0; rzf <= 1'b0;
         zadd <= 1'b0; lm <= 2'd0; uf <= 3'd0; d67 <= 1'b0;
+      end
+      if (acc) begin
         ii <= ii_c;
         mem <= c_m80; m_den <= cm_den; mfu <= bv ? b_fu : cm_fu;
         kmode <= kmode_c;
@@ -1455,8 +1561,10 @@ module tetrium_fpu #(
       // sequencing
       if (run && step) begin
         if (fin) begin
-          if (!acc) begin run <= 1'b0; run_o <= 1'b0; run_r <= 1'b0; end
-          if (!u_imm[3]) sw <= commit(sw, pend_e, cw, u_imm[0]);   // (CC: bits 14, 10, 8 below)
+          if (!acc && !fx_go) begin run <= 1'b0; run_o <= 1'b0; run_r <= 1'b0; end
+          if (fx_go) upc <= fx_sv[10:0];
+          fx <= 1'b0;
+          if (!u_imm[3] && !rel) sw <= commit(sw, pend_e, cw, u_imm[0]);   // (CC: bits 14, 10, 8 below)
         end else begin
           upc <= npc;
           case (u_seq)
@@ -1468,15 +1576,32 @@ module tetrium_fpu #(
           endcase
         end
       end
+      if (fx && step && fin && t_kc) sw[9] <= sw[9];
       if (acc && qk) sw[9] <= 1'b0;           // (FXCH's C1: after the last word's commit)
+      // the tail's rounding into SW: PE; C1 unless a later instruction has ended (now or before)
+      if (t2 && !t_bad) begin
+        if (rw_fl[5]) sw[5] <= 1'b1;
+        if (!t_kc && !(run && step && fin && !rel) && !(acc && qk)) sw[9] <= rw_fl[7];
+      end
+      if (rel) t_kc <= acc && qk;
+      else if ((run && step && fin && !fx) || (acc && qk)) t_kc <= 1'b1;
+      t1 <= rel; t2 <= t1;
+      if (rel) begin t_mul <= tk_mul && tk; t_a <= rmap[wr_ph]; end
+      // a result the tail cannot finish: the microcode takes over, the running command starts again after it
+      if (t_bad) begin
+        fx <= 1'b1; fx_ret <= run;
+        run <= 1'b1; run_o <= 1'b1; run_r <= 1'b1;
+        upc <= FX_ADDR; pend <= 8'd0;
+      end
       // R.m: one mux, exec at its last 2:1 (rm_xw / rm_xv above; the shifter's result one input, rm_shr)
-      R.m <= (exec_r && rm_xw && (u_op != FO_NORM)) ? rm_xv : rm_shr ? sh_res : rm_ld ? ms_res : dv_upd;
+      R.m <= (t1 || t2) ? (t_bad ? R.m : t2 ? (r_nz ? r_m2 : R.m) : t_mul ? ms_res : ad_s[67:0]) :
+             (exec_r && rm_xw && (u_op != FO_NORM)) ? rm_xv : rm_shr ? sh_res : rm_ld ? ms_res : dv_upd;
       // multiplier / shifter
       lzr <= nlz;
       sh_a <= sh_l_n ? nlz : ms_d_n;
       // (sh_l off: lzr counted ms_a, not R.m; after an executed LD2: sh_l off in the next cycle, the
       //  shifter not a left shift of R.m there either)
-      lz_ok <= (ms_cnt == 3'd0) && !(exec && (rmw_op || (u_op == FO_LD2))) && sh_l;
+      lz_ok <= (ms_cnt == 3'd0) && !(t1 || t2) && !(exec && (rmw_op || (u_op == FO_LD2))) && sh_l;
       // (after an executed LD2 a right shift of ms_a by ms_d: an ALIGN there in its own cycle, al_q)
       if (launch) begin sh_r <= 1'b0; sh_l <= u_op == FO_NORM; end
       else if (ms_cnt == 3'd0 || ms_cnt == 3'd1) begin sh_r <= 1'b1; sh_l <= !(exec && (u_op == FO_LD2)); end
@@ -1571,7 +1696,7 @@ module tetrium_fpu #(
               if ((u_b == 3'd0 && e0) || (u_b == 3'd1 && ei)) sf <= 1'b1;
             end
           end
-          FO_WR: if (wr_ok && !wr_t) begin
+          FO_WR: if (wr_ok && !wr_t && !fx) begin
             if (u_a == 3'd2) top <= top - 3'd1;
             empty[wr_ph] <= 1'b0;
             if (u_imm[2]) begin
@@ -1698,7 +1823,7 @@ module tetrium_fpu #(
             rzf <= ad_s[67:0] == 68'd0;
             negp <= x_eff_sub && !ad_s[68];
           end
-          FO_MUL: begin                  // (the adder set up for HADD: X +- R)
+          FO_MUL: if (!rel) begin        // (the adder set up for HADD: X +- R)
             R.s <= (u_a[1] ? R.s : X.s) ^ Y.s; R.e <= (u_a[1] ? R.e : X.e) + Y.e - 18'sd16383;
             // (rzf: MUL X * Y with a zero operand, the product zero: RNDW's BZR; MULR clears it)
             sq <= 1'b1; negp <= 1'b0; cmpq <= 1'b0; rzf <= !u_a[1] && ((X.c == CZERO) || (Y.c == CZERO));
@@ -1712,8 +1837,9 @@ module tetrium_fpu #(
             // for the microcode with its case (DENR, OVFR, BIAS); RNDF: rounding only
             ovf <= 1'b0; denc <= 1'b0; uadj <= 1'b0; oadj <= 1'b0; rnf <= 1'b0;
             dmode <= 1'b0;
-            if (!is_rndf) tiny <= r_tiny;     // (a special result stays in R unrenormalized)
-            if (rfmt == 3'd3) negp <= 1'b1;   // (an integer store: NEGR may follow)
+            if (!is_rndf) tiny <= r_tiny && r_nz;     // (a special result stays in R unrenormalized; a zero product is not tiny:
+                                              //  an FRNDINT taken with this word would have raised UE)
+            if (rfmt_e == 3'd3) negp <= 1'b1;   // (an integer store: NEGR may follow)
             if (!is_rndf && zadd) R.s <= cw[11:10] == 2'b01;   // (an exact zero sum: +0, -0 rounding down)
             if (r_nz) begin
               if (!is_rndf && r_special) begin
@@ -1824,6 +1950,30 @@ module tetrium_fpu #(
         if (xld) begin X.s <= ldx.s; X.c <= ldx.c; X.z <= ldx.z; end
         // RND's rounded R last (one enable, not by the carry: the late r_carry / r_m2 at the final 2:1)
         if (rnd_we) R.e <= r_efin;      // (R.m: rm_xv)
+      end
+      // the tail (after the accept's resets): the stack change as it leaves
+      if (rel) begin
+        empty[wr_ph] <= 1'b0;
+        if (da_p) begin
+          empty[top] <= 1'b1;
+          top <= top + 3'd1;
+        end
+      end
+      // ... the sum / product (X, Y as the ALIGN / LD2 left them: the next command loads them at this edge at the earliest)
+      if (t1) begin
+        R.e <= t_mul ? X.e + Y.e - 18'sd16383 : X.e;
+        R.s <= t_mul ? X.s ^ Y.s : X.s;
+        borrow <= !t_mul && x_eff_sub && !ad_s[68];
+        negp   <= !t_mul && x_eff_sub && !ad_s[68];
+        rzf    <= t_mul ? ((X.c == CZERO) || (Y.c == CZERO)) : ad_s[67:0] == 68'd0;
+        zadd   <= !t_mul && ad_s[67:0] == 68'd0;
+      end
+      // ... rounded
+      if (t2 && !t_bad) begin
+        // (the flags as an accept leaves them, for the command after: FDIV / FSQRT do not set them)
+        borrow <= 1'b0; negp <= 1'b0; rzf <= 1'b0; zadd <= 1'b0;
+        if (r_nz) R.e <= r_efin;
+        if (zadd) R.s <= cw[11:10] == 2'b01;
       end
     end
   end
