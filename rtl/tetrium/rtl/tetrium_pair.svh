@@ -89,16 +89,17 @@ function automatic logic [RIDER_W-2:0] rider_nv(input rider_t r); rider_nv = r[R
 // can the rider with these two bytes go with a first instruction that writes the registers w (fw: and
 // the flags; fj: in a way a Jcc in the same cycle can use)
 function automatic logic rider_ok(input logic [7:0] o, input logic [7:0] m, input logic [7:0] w, input logic fw, input logic fj);
-  logic a, b;
-  a = 1'b0; b = 1'b0;
+  logic rm, rg, rx, ro;          // (which registers it reads; each looked up by itself, w is early)
+  rm = 1'b0; rg = 1'b0; rx = 1'b0; ro = 1'b0;
   casez (o)
-    8'b00??_?0?1, 8'h85, 8'h89, 8'h8B: begin a = w[m[2:0]]; b = w[m[5:3]]; end
-    8'b00??_?101, 8'hA9: a = w[0];
-    8'h81, 8'h83:        a = w[m[2:0]];
-    8'h4?, 8'b1011_1???: a = w[o[2:0]];
-    default: a = fw && !fj;
+    8'b00??_?0?1, 8'h85, 8'h89, 8'h8B: begin rm = 1'b1; rg = 1'b1; end
+    8'b00??_?101, 8'hA9: rx = 1'b1;
+    8'h81, 8'h83:        rm = 1'b1;
+    8'h4?, 8'b1011_1???: ro = 1'b1;
+    default: ;
   endcase
-  return !a && !b;
+  return !((rm && w[m[2:0]]) || (rg && w[m[5:3]]) || (rx && w[0]) || (ro && w[o[2:0]]) ||
+           (!rm && !rx && !ro && fw && !fj));
 endfunction
 
 // first instruction of a pair: {ok, writes flags, a Jcc may use them, registers written}

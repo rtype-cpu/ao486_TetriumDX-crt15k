@@ -261,15 +261,13 @@ module tetrium_agu #(
   // write select made a path from decode's selects to the A-copy among the slowest)
   logic        aexp_v, aexp_d32;
   logic [2:0]  aexp_r;
+  logic [7:0]  aexp_l, aexp_h;        // (aexp_r one-hot: its low half / its upper half too)
   logic [31:0] aexp_val;
   logic [31:0] gb [8], ga [8];
   always_comb begin
-    for (int i = 0; i < 8; i++) gb[i] = g[i];
-    if (aexp_v) begin
-      gb[aexp_r][15:0] = aexp_val[15:0];
-      if (aexp_d32) gb[aexp_r][31:16] = aexp_val[31:16];
-    end
     for (int i = 0; i < 8; i++) begin
+      gb[i][15:0]  = (aexp_v && aexp_l[i]) ? aexp_val[15:0]  : g[i][15:0];
+      gb[i][31:16] = (aexp_v && aexp_h[i]) ? aexp_val[31:16] : g[i][31:16];
       if (ewh0[3*i])   gb[i][7:0]   = ewv0[7:0];
       if (ewh0[3*i+1]) gb[i][15:8]  = ewv0[15:8];
       if (ewh0[3*i+2]) gb[i][31:16] = ewv0[31:16];
@@ -1661,6 +1659,8 @@ module tetrium_agu #(
     if (rst || flush_e) aexp_v <= 1'b0;
     else                aexp_v <= adv && !killrep && aex_ok;
     aexp_r   <= areg;
+    aexp_l   <= 8'd1 << areg;
+    aexp_h   <= c_os32 ? 8'd1 << areg : 8'd0;
     aexp_d32 <= c_os32;
     aexp_val <= off;                                   // (LEA: the effective address)
   end
