@@ -625,8 +625,8 @@ module tetrium_agu #(
   wire  ltq    = (amode == AM_EA) && c_as32 && flat3 && !segp && !(|ssel[8:4]) && !ssel[1] && (sec == SEC_NONE) &&
                  (u_mrd || (u_wr == WR_PRI)) && !c_esc && !c_fzp;
   // (a load of part of the register: the rest of it must not be pending in E)
-  assign lcl    = {8{m_valid}} & mp.ldm & ~pm_b[7:0] & ({8{mp.ld32}} | ~e_dm_e);
-  assign lcl_be = {mp.ld32, !mp.ld8, 1'b1};
+  assign lcl    = {8{m_valid}} & m_ldm & ~pm_b[7:0] & ({8{m_ld32}} | ~e_dm_e);
+  assign lcl_be = {m_ld32, !m_ld8, 1'b1};
   assign lca    = al_q & e_dm_e & ~pm_b[7:0] & ~m_dmask_in[7:0];
   assign lca_be = {al_32, !al_8, 1'b1};
   wire  p_b    = |(srcb & pend_s), p_i = |(srci & pend_s);
