@@ -59,7 +59,8 @@ module mem_simple_dual_port #(
 );
     logic [DATA_WIDTH-1:0] dob_p0;
 
-    logic [DATA_WIDTH-1:0] ram [DEPTH-1:0] = '{default: DEFAULT_VALUE};
+    // up to 32 words in MLABs: a memory block each would be nearly empty
+    (* ramstyle = (DEPTH <= 32) ? "MLAB" : "AUTO" *) logic [DATA_WIDTH-1:0] ram [DEPTH-1:0] = '{default: DEFAULT_VALUE};
 
     always_ff @(posedge clka)
         if (wea)

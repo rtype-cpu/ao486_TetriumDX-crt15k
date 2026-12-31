@@ -166,6 +166,12 @@ ao486 by Aleksander Osman, MiSTer port by Sorgelig and contributors. Tetrium by
 ZbuntowanyKamulec, written largely with Claude (Anthropic) and verified by lockstep testing
 against 86Box and on hardware. The core is distributed under GPL-3.0-or-later; see `LICENSE`.
 
+Space savings in this fork come from [P2i Lab's z486 for MiSTer](https://github.com/P2i-Lab/z486_MiSTer), a core based on
+nand2mario's [z486](https://github.com/nand2mario/z486): the menu drawn with one adder (`sys/osd.v`), the keyboard and mouse
+queues in MLABs (`sys/hps_io.sv`), and the OPL3's registers in memory blocks (`rtl/soc/sound/opl3`; its one memory for all banks
+is nand2mario's). Two OPL3 corrections that came with them are by Greg Taylor
+([opl3_fpga](https://github.com/gtaylormb/opl3_fpga)).
+
 ---
 
 # ao486 port for MiSTer by Sorgelig.

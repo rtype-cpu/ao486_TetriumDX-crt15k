@@ -728,7 +728,9 @@ module ps2_device #(parameter PS2_FIFO_BITS=5)
 );
 
 
-(* ramstyle = "logic" *) reg [7:0] fifo[1<<PS2_FIFO_BITS];
+// In MLABs, not registers (P2i Lab, z486_MiSTer 15364b5): read without a clock, and only while wptr != rptr, so never a byte
+// that is being written in the same clock.
+(* ramstyle = "MLAB, no_rw_check" *) reg [7:0] fifo[1<<PS2_FIFO_BITS];
 
 reg [PS2_FIFO_BITS-1:0] wptr;
 reg [PS2_FIFO_BITS-1:0] rptr;
