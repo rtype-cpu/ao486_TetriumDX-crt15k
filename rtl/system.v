@@ -327,6 +327,32 @@ wire  [7:0] dd_st_be;
 wire        dd_snp_v, dd_snp_rdy;
 wire [27:7] dd_snp_a;
 
+`ifdef CPU_ONLY
+// CPU-only version (VERILOG_MACRO CPU_ONLY=1): no drawing unit.  Its ports read as unused, so a BIOS or
+// game that looks for it takes the normal way; the memory path goes straight to the DDR3 port.
+always @(posedge clk_sys) begin
+	dd_cs     <= 1'b0;
+	dd_cs1    <= 1'b0;
+	dd_busy_s <= 1'b0;
+	dd_busy_c <= 1'b0;
+	dd_en     <= 1'b0;
+end
+assign dd_hold        = 1'b0;
+assign dd_vga_we      = 1'b0;
+assign dd_vga_addr    = 16'd0;
+assign dd_vga_data    = 32'd0;
+assign dd_vga_mask    = 4'd0;
+assign dd_snp_v       = 1'b0;
+assign dd_snp_a       = 21'd0;
+assign DDRAM_DIN      = ram_din;
+assign DDRAM_BE       = ram_be;
+assign DDRAM_RD       = ram_rd;
+assign DDRAM_WE       = ram_we;
+assign DDRAM_ADDR     = ram_addr;
+assign DDRAM_BURSTCNT = ram_burstcnt;
+assign ram_busy       = DDRAM_BUSY;
+assign ram_ready      = DDRAM_DOUT_READY;
+`else
 always @(posedge clk_sys) begin
 	dd_cs     <= (iobus_address == 16'hD0D0);
 	dd_cs1    <= (iobus_address == 16'hD0D1);
@@ -403,6 +429,7 @@ doom_ddr_arb doom_ddr_arb
 	.m_busy            (DDRAM_BUSY),
 	.m_valid           (DDRAM_DOUT_READY)
 );
+`endif
 
 ram_direct cache
 (
