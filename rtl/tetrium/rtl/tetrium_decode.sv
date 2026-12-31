@@ -401,10 +401,14 @@ module tetrium_decode #(
   logic [7:0]  ir_np;          // hints of the first instruction's block, its offset
   logic [2:0]  ir_off;
   logic        ir_rid;         // a rider behind the instruction (tetrium_pair.svh), at byte ir_rk
-  logic [3:0]  ir_rk;
+  logic [2:0]  ir_rk;          // (less 1: 0..7)
   logic [47:0] rwb;
   always_comb
-    for (int k = 0; k < 6; k++) rwb[k*8 +: 8] = ({1'b0, ir_rk} + 5'(k) <= 5'd10) ? wb[4'(ir_rk + 4'(k))] : 8'h0;
+    for (int k = 0; k < 6; k++) begin
+      logic [7:0] m [8];
+      for (int i = 0; i < 8; i++) m[i] = wb[(1 + i + k <= 10) ? 1 + i + k : 10];    // (a rider ends within the 11 bytes)
+      rwb[k*8 +: 8] = m[ir_rk];
+    end
   wire [7:0] w0 = wb[0], w1 = wb[1], w2 = wb[2];
 
   // ------------------------------------------------------------ D2: fields of the instruction in IR
@@ -1217,7 +1221,7 @@ module tetrium_decode #(
       ir_off     <= off;
       ir_pt      <= cpt;
       ir_rid     <= rgo && !bad_q && !fp_v;
-      ir_rk      <= {1'b0, lf.la} + {1'b0, lf.lb} + 4'd1 + {1'b0, {1'b0, lf.l4d} + {1'b0, lf.l4i}, 2'b00};
+      ir_rk      <= 3'({1'b0, lf.la} + {1'b0, lf.lb} + {1'b0, {1'b0, lf.l4d} + {1'b0, lf.l4i}, 2'b00});
       ir_bad     <= bad_q;
       if (fp_v) begin
         // as an instruction 0F 10 - 16 (never dispatched there) with modrm + SIB [ESI+EBX] and an imm32
