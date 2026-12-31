@@ -325,7 +325,6 @@ module tetrium_decode #(
   wire        fz_w  = hv && fzok && !fz_t && !fz_pf && !cb_pt && (fz_c1 || fz_c2 || fz_cs);
   // the pattern at off of block 0, and its last byte there with no predicted-taken end up to it
   logic       z_m, z_s;
-  logic [4:0] z_len;
   logic [31:0] z_d;
   always_comb begin
     logic c1, c2, s1, s2, e8, e32;
@@ -340,32 +339,36 @@ module tetrium_decode #(
     z_s = fz_cs;
     if (fz_cs && zw[7] == 8'h0F) begin
       z_m   = s2 && (zw[18] == 8'h47 || zw[18] == 8'h87);
-      z_len = zw[18][7] ? 5'd23 : 5'd20;
       z_d   = {zw[22], zw[21], zw[20], zw[19]};
       if (!zw[18][7]) z_d[31:8] = {24{zw[19][7]}};
     end else if (fz_cs) begin
       z_m   = s1 && (e8 || e32);
-      z_len = zw[14][7] ? 5'd23 : 5'd20;
       z_d   = {zw[18], zw[17], zw[16], zw[15]};
       if (!zw[14][7]) z_d[31:8] = {24{zw[15][7]}};
     end else begin
       z_m   = c1 || c2;
-      z_len = 5'd18;
       z_d   = {zw[17], zw[16], zw[15], zw[14]};
     end
   end
-  logic [4:0] z_l;
-  logic       z_av;
-  always_comb begin
-    z_l  = {2'd0, off} + z_len - 5'd1;
-    z_av = !qpt[0] && !qpt[1] && (cnt > {1'b0, z_l[4:3]}) &&
-           ((z_l[4:3] == 2'd2) ? (!qpt[2] || z_l[2:0] < qe[2]) : (!qpt[2] && (!qpt[3] || z_l[2:0] < qe[3])));
-  end
+  // (for each of the three lengths, which is known last: the position loop runs through here)
+  logic [2:0] z_avk;
+  logic [4:0] z_ek [3];
+  always_comb
+    for (int i = 0; i < 3; i++) begin
+      logic [4:0] n, l;
+      n = (i == 0) ? 5'd18 : (i == 1) ? 5'd20 : 5'd23;
+      z_ek[i] = {2'd0, off} + n;
+      l = {2'd0, off} + n - 5'd1;
+      z_avk[i] = !qpt[0] && !qpt[1] && (cnt > {1'b0, l[4:3]}) &&
+                 ((l[4:3] == 2'd2) ? (!qpt[2] || l[2:0] < qe[2]) : (!qpt[2] && (!qpt[3] || l[2:0] < qe[3])));
+    end
+  wire        z_23 = (zw[7] == 8'h0F) ? zw[18][7] : zw[14][7];
+  wire        z_av = !fz_cs ? z_avk[0] : z_23 ? z_avk[2] : z_avk[1];
   // give up: a predicted-taken end among the blocks, or the blocks do not come (a fetch fault)
   wire        fz_x  = (cnt == 3'd4) || (cnt >= 3'd2 && qpt[1]) || (cnt >= 3'd3 && qpt[2]) || (fz_n == 3'd7);
   wire        fz_hit  = fz_w && !cb && z_m && z_av && !fp_n[1];
   wire        fz_done = fz_w && !cb && fz_x && !(z_m && z_av);
-  wire [4:0]  fz_end  = {2'd0, off} + z_len;             // (block 0)
+  wire [4:0]  fz_end  = !fz_cs ? z_ek[0] : z_23 ? z_ek[2] : z_ek[1];    // (block 0)
   always_ff @(posedge clk) begin
     if (rst || flush_front || !fz_w) fz_n <= 3'd0;
     else if (!(&fz_n)) fz_n <= fz_n + 3'd1;
@@ -1043,9 +1046,10 @@ module tetrium_decode #(
 
 
   // ------------------------------------------------------------ registers
-  wire       sk       = cx_sk && !fz_hit;
+  wire       sk       = cx_sk && !fz_w;
   wire       cpt      = cx_pt;
-  wire [4:0] n_eoff_c = fz_hit ? fz_end : cpt ? n_eoff_t : cx_n;
+  wire [4:0] n_eoff_c = cpt ? n_eoff_t : cx_n;
+  wire [4:0] n_eoff_z = fz_hit ? fz_end : n_eoff_p;       // (fz_w: nothing else is taken)
   wire [4:0] c_skb    = n_skb;
   wire       cons_n   = use_pfx || cap_nh || fz_hit;
   wire       cons_h   = use_pfx || cap_h || fz_hit;
@@ -1058,7 +1062,7 @@ module tetrium_decode #(
   wire       p0f_p = (pr_0f && !fl_q) || (use_pfx && (l_esc || sk0f));
   always_ff @(posedge clk) begin
     // position, skipped prefix (both outcomes of hold_a are formed first; hold_a, the latest, selects last)
-    eoff   <= hold_a_l ? (cons_h ? n_eoff_c : n_eoff_p) : (cons_n ? n_eoff_c : n_eoff_p);
+    eoff   <= fz_w ? n_eoff_z : ((hold_a_l ? cap_h : cap_nh) || use_pfx) ? n_eoff_c : n_eoff_p;
     eo_os  <= cs_d ^ (hold_a_l ? (cap_h ? sk66 : eos_p) : (cap_nh ? sk66 : eos_p));
     eo_as  <= cs_d ^ (hold_a_l ? (cap_h ? sk67 : eas_p) : (cap_nh ? sk67 : eas_p));
     pr_0f  <= hold_a_l ? (cap_h ? sk0f : p0f_p) : (cap_nh ? sk0f : p0f_p);
