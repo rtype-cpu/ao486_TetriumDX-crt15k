@@ -435,15 +435,19 @@ module tetrium_decode #(
   localparam int FK_A = 0, FK_B = 1, FK_2 = 2, FK_1 = 3, FK_3 = 4, FK_S = 5, FK_4 = 6;
   logic [6:0]  fk;                               // the piece expected (one-hot)
   logic        fo_on, fk_f;                      // (S1 with the load first)
+  logic        pc_ok;                            // pieces are looked for at all (see pc_miss)
   logic [23:0] fk_p;                             // its first three bytes (S3: two)
   wire         fk_w1 = fk[FK_A] || fk[FK_B], fk_s3 = fk[FK_3] || fk[FK_4];
   wire   [7:0] fo_cnt = fk[FK_B] ? fw[13] : fw[12];
   wire         fo_c = (fo_cnt == 8'd25 || fo_cnt == 8'd26 || fo_cnt == 8'd16);
-  wire         pc_en = hv && fzok && !fz_t && !fz_pf && !cb_pt;
+  wire         pc_en = hv && pc_ok && fzok && !fz_t && !fz_pf && !cb_pt;
   wire         fo_d  = pc_en && fo_on && ({fw[0], fw[1]} == fk_p[23:8]) && (fk_s3 || fw[2] == fk_p[7:0]);
   wire         dk_w;                             // (a piece of Build's loops, below)
   assign       fo_w  = fo_d || dk_w;
-  // the rest of it
+  // (enough of it to take it, and all of it: that is known in D2 only, see pc_miss)
+  // (a floor's last pixel starts like S1: six bytes)
+  wire         fo_m4 = fk_s3 ? (fw[6] == 8'h81 && (fw[7] == 8'hE1 || fw[7] == 8'hE2)) :
+                       !fk[FK_1] || ({fw[4], fw[5]} == (fk_f ? 16'hE916 : 16'h8A33));
   wire         fo_m  = (fk[FK_A] && ({fw[3], fw[8], fw[9], fw[10], fw[11]} == 40'hC5_8807_C1E9) && fo_c) ||
                        (fk[FK_B] && ({fw[3], fw[8], fw[9], fw[11], fw[12]} == 40'hC5_885F_C1EA) && !fw[10][7] && fo_c) ||
                        (fk[FK_2] && ({fw[3], fw[4]} == 16'h81C7)) ||
@@ -462,9 +466,9 @@ module tetrium_decode #(
   endfunction
   wire        dk_hit, dk_done;
   wire        dk_av;                             // (all bytes of the piece expected are there)
-  wire        fo_hd   = fo_d && dk_av && fo_m && !fp_v;
+  wire        fo_hd   = fo_d && dk_av && fo_m4 && !fp_v;
   wire        fo_hit  = fo_hd || dk_hit;
-  wire        fo_done = (fo_d && (dk_av ? !fo_m : !cb && fz_x)) || dk_done;
+  wire        fo_done = (fo_d && (dk_av ? !fo_m4 : !cb && fz_x)) || dk_done;
   wire [1:0]  fo_k    = (fk_w1 || fk[FK_S]) ? 2'd0 : fk_s3 ? 2'd2 : 2'd1;   // FO_ST, FO_RG, FO_LD
 
   // ------------------------------------------------------------ Build's loops
@@ -502,8 +506,10 @@ module tetrium_decode #(
   // one taken last (dk_s, tetrium_dk.svh).  Plain instructions may lie between them.  An instruction pair
   // of each loop that went through D2 alone sets dk_s to the piece behind it (dk_at): so a loop is found
   // in its first turn, and again when it is entered elsewhere.  dk_s is a guess, the bytes decide.
-  // With the first two bytes there (dk_w) D1 waits for the rest, or gives up when the rest differs (fz_t):
-  // so everything but the taking itself (dk_hit) looks at two bytes only.
+  // With the first two bytes there (dk_w) D1 waits for the rest, and takes the piece if the first four are
+  // right, else gives up (fz_t).  All its bytes together are compared on the way to IR: if the rest differs
+  // it leaves D2 as a bad prediction (ir_bad: fetched again), and no piece is looked for until dk_at / fk_at
+  // see a loop again, 64 clocks later at the earliest (pc_miss).
   logic [1:0]   dk_run;                          // a piece was just taken: 3 plain instructions without pairs
   wire  [127:0] dk_fw = {fw[0], fw[1], fw[2], fw[3], fw[4], fw[5], fw[6], fw[7], fw[8], fw[9], fw[10], fw[11], fw[12], fw[13], fw[14], fw[15]};
   wire  [127:0] dk_ok;
@@ -523,8 +529,9 @@ module tetrium_decode #(
   // (H5's flags are the rotation's: by 2 and more)
   wire         dk_m  = &dk_ok && (dk_s != DS_H5 || |fw[10][4:1]);
   assign       dk_w    = pc_en && !fo_on && &dk_ok[127:112];
-  assign       dk_hit  = pc_en && !fo_on && dk_av && dk_m && !fp_v;
-  assign       dk_done = dk_w && (dk_av ? !dk_m : !cb && fz_x);
+  wire         dk_m4   = &dk_ok[127:96];
+  assign       dk_hit  = pc_en && !fo_on && dk_av && dk_m4 && !fp_v;
+  assign       dk_done = dk_w && (dk_av ? !dk_m4 : !cb && fz_x);
 `ifdef SIM
   always_ff @(posedge clk) if (!rst && dk_w && (fz_w || fo_d)) $fatal(1, "decode: two kinds of pieces at once");
 `endif
@@ -669,6 +676,8 @@ module tetrium_decode #(
   wire  [3:0] dk_l1 = 4'(dk_len(dk_s1) - 5'd1), dk_l0 = 4'(dk_len(dk_s0) - 5'd1);
   wire        dk_go = dk_hit && ir_den;
   wire        pc_go = fo_hit && ir_den;
+  logic       pc_miss;                           // a piece in D2 was none
+  logic [5:0] pc_tm;
   // Doom's: the piece in D2 in plain instructions, the next one
   wire [31:0] k_4    = {w0, w1, w2, wb[3]};
   wire        k_s3   = ({w0, w1, wb[6]} == 24'h81C581) && (wb[7] == 8'hE1 || wb[7] == 8'hE2);
@@ -694,6 +703,12 @@ module tetrium_decode #(
     fk_p  <= (pc_go && fo_on) ? fk_pat(fk1, fk_f) : fk_pat(fk0, fk_f0);
     fk_f  <= fk_f0;
     fo_on <= fo_n && !rst;
+    pc_miss <= ir_issue && !kill_a && ir_bad && (ir_fo || ir_dk);
+    if (rst || pc_miss) begin pc_tm <= 6'h3F; pc_ok <= 1'b0; end
+    else begin
+      if (pc_tm != 6'd0) pc_tm <= pc_tm - 6'd1;
+      if (pc_tm == 6'd0 && (|fk_at || |dk_at)) pc_ok <= 1'b1;
+    end
     dk_c  <= dk_go ? {dk_cls(dk_s1), dk_s1 == DS_V8L} : {dk_cls(dk_s0), dk_s0 == DS_V8L};
   end
   logic [31:0] dw, iw;       // 4 bytes at the displacement / immediate position
@@ -963,19 +978,16 @@ module tetrium_decode #(
     logic [263:0] qa;
     qa = {8'h0, qd[3], qd[2], qd[1], qd[0]};
     for (int p = 0; p < RP; p++) begin
-      logic [7:0] o, m, z;
+      logic [7:0] o, m;
       logic m3, mx;
-      o = qa[p*8 +: 8]; m = qa[p*8 + 8 +: 8]; z = qa[p*8 + 16 +: 8];
+      o = qa[p*8 +: 8]; m = qa[p*8 + 8 +: 8];
       m3 = (m[7:6] == 2'd3); mx = m3 && (m[5:4] != 2'b01);
       x1[p]  = (o[7:4] == 4'h4);
       x2j[p] = (o[7:4] == 4'h7);
-      x2[p]  = m3 && ((o[7:6] == 2'b00 && o[5:4] != 2'b01 && !o[2] && o[0]) || o == 8'h85 || o == 8'h89 || o == 8'h8B) &&
-               !(o == 8'h01 && m == 8'hCA && z == 8'h8A) &&        // (not the first instruction of a fused pixel,
-               !(o == 8'h8B && (m == 8'hCD || m == 8'hD5) && z == 8'h81) &&   // of a piece of Doom's rolled loops, or of
-               !(o == 8'h03 && m == 8'hF8 && z == 8'h81);          //  the pairs dk_at looks for)
-      x3[p]  = mx && (o == 8'h83) && (m != 8'hEF);
+      x2[p]  = m3 && ((o[7:6] == 2'b00 && o[5:4] != 2'b01 && !o[2] && o[0]) || o == 8'h85 || o == 8'h89 || o == 8'h8B);
+      x3[p]  = mx && (o == 8'h83);
       x5[p]  = (o[7:6] == 2'b00 && o[5:4] != 2'b01 && o[2:0] == 3'd5) || (o == 8'hA9) || (o[7:3] == 5'b10111);
-      x6[p]  = mx && (o == 8'h81) && (m != 8'hC5) && (m != 8'hC2);
+      x6[p]  = mx && (o == 8'h81);
       x6j[p] = qpd[p/8][(p%8)*PDW + 1] && (m[7:4] == 4'h8);
     end
     xj = x2j | x6j;
@@ -1059,7 +1071,12 @@ module tetrium_decode #(
   wire [15:0] rp_om;                            // the rider's first two bytes
   tetrium_lsel u_rgo (.v(kx_go), .d4(lf.l4d), .i4(lf.l4i), .la(lf.la), .lb(lf.lb), .y(rgo));
   tetrium_lsel u_cpt (.v(kx_pt), .d4(lf.l4d), .i4(lf.l4i), .la(lf.la), .lb(lf.lb), .y(cx_pt));
-  tetrium_lsel u_csk (.v(kx_sk), .d4(lf.l4d), .i4(lf.l4i), .la(lf.la), .lb(lf.lb), .y(cx_sk));
+  assign cx_sk = l_sk && !rgo;                  // (rgo last)
+`ifdef SIM
+  wire   cx_skr;
+  tetrium_lsel u_csk (.v(kx_sk), .d4(lf.l4d), .i4(lf.l4i), .la(lf.la), .lb(lf.lb), .y(cx_skr));
+  always_ff @(posedge clk) if (!rst && hv && l_ok && cx_skr != cx_sk) $fatal(1, "decode: skipped prefix");
+`endif
   generate
   for (gp = 0; gp < 5; gp = gp + 1) begin : g_rp
     tetrium_lsel u_n (.v(kx_n[gp]), .d4(lf.l4d), .i4(lf.l4i), .la(lf.la), .lb(lf.lb), .y(cx_n[gp]));
@@ -1108,8 +1125,12 @@ module tetrium_decode #(
   assign ir_issue = ir_v && !seq_more && !hold_a_l;
   wire ir_sp    = ir_issue && ir_two;             // ... issues the first of two
   // (the hint table; a wrong hint costs time only)
+  // It also keeps riders off the first instruction of a fused pixel (01 CA 8A), of a piece of a loop, and
+  // off the pairs dk_at looks for: such a pair goes once, its hint sends the first one alone from then on.
+  wire rx_pc = (rwb[23:0] == 24'h8A_CA01) || (rwb[23:16] == 8'h81 && (rwb[15:0] == 16'hCD8B || rwb[15:0] == 16'hD58B || rwb[15:0] == 16'hF803)) ||
+               (rwb[15:0] == 16'hEF83) || (rwb[15:0] == 16'hC581) || (rwb[15:0] == 16'hC281);
   always_ff @(posedge clk) begin
-    np_we <= ir_sp && !kill_a && !rst;
+    np_we <= (ir_sp || (ir_issue && ir_rid && !ir_two && !ir_h2 && rx_pc)) && !kill_a && !rst;
     np_a  <= ir_bip[12:3];
     np_d  <= ir_np | (8'd1 << ir_off);
   end
@@ -1326,30 +1347,32 @@ module tetrium_decode #(
   wire       sk       = cx_sk && !fz_w && !fo_w;
   wire       cpt      = cx_pt;
   // (a pixel or a piece there: nothing else is taken; that is known last and selects last)
-  // (behind the instruction: cx_n comes last of all and selects by itself)
+  // (behind the instruction: cx_n and cpt come last of all, one level in front of the register)
   wire       n_eoff_g = (capok_b && ir_den) || pfx_b;
-  wire [4:0] n_eoff_o = fz_hit ? fz_end : n_eoff_p;
   wire       n_eoff_s = fz_w || fo_w;
-  wire [4:0] n_eoff_e = pc_go ? dk_ie : n_eoff_s ? n_eoff_o : n_eoff_g ? n_eoff_t : n_eoff_p;
-  wire       n_eoff_x = n_eoff_g && !n_eoff_s && !cpt;
+  wire [4:0] n_eoff_e = pc_go ? dk_ie : fz_hit ? fz_end : n_eoff_p;
+  wire       n_eoff_x = n_eoff_g && !n_eoff_s;
   wire [4:0] c_skb    = n_skb;
   wire       cons_n   = use_pfx || cap_nh || fz_hit;
   wire       cons_h   = use_pfx || cap_h || fz_hit;
   // prefix state after a capture (only a skipped prefix) / otherwise
-  wire       sk66 = sk && pc66(c_skb), sk67 = sk && pc67(c_skb), sk0f = sk && pc0f(c_skb);
   wire [4:0] pc0  = pcode(f0);
   wire       pcap = capok_i && (hold_a_l ? !ir_v : (!ir_v || ir_go_nh));
-  wire       eos_p = pfx_os || (use_pfx && (pc66(pc0) || sk66));
-  wire       eas_p = pfx_as || (use_pfx && (pc67(pc0) || sk67));
+  // The prefix state: what stays without a skipped prefix, and that prefix if there is no rider (rgo:
+  // late, selects last).  Neither for a pixel or a piece.
   // (pr_0f already belongs to the next instruction after an issue; only a flush voids it)
-  wire       p0f_p = (pr_0f && !fl_q) || (use_pfx && (l_esc || sk0f));
+  wire       sk_g  = (pcap || use_pfx) && l_sk;
+  wire       sk66  = sk_g && pc66(c_skb), sk67 = sk_g && pc67(c_skb), sk0f = sk_g && pc0f(c_skb);
+  wire       eos_p = !pcap && (pfx_os || (use_pfx && pc66(pc0)));
+  wire       eas_p = !pcap && (pfx_as || (use_pfx && pc67(pc0)));
+  wire       p0f_p = !pcap && ((pr_0f && !fl_q) || (use_pfx && l_esc));
   always_ff @(posedge clk) begin
     // position, skipped prefix (both outcomes of hold_a are formed first; hold_a, the latest, selects last)
-    eoff   <= n_eoff_x ? cx_n : n_eoff_e;
+    eoff   <= n_eoff_x ? (cpt ? n_eoff_t : cx_n) : n_eoff_e;
     // (pr: not for a piece, which has no prefix in front of it: nothing to clear)
-    eo_os  <= cs_d ^ (pcap ? sk66 : eos_p);
-    eo_as  <= cs_d ^ (pcap ? sk67 : eas_p);
-    pr_0f  <= pcap ? sk0f : p0f_p;
+    eo_os  <= cs_d ^ ((sk66 && !rgo) || eos_p);
+    eo_as  <= cs_d ^ ((sk67 && !rgo) || eas_p);
+    pr_0f  <= (sk0f && !rgo) || p0f_p;
 `ifdef SIM
     if (!rst && !flush_front && fo_w && (eos_p || eas_p || p0f_p)) $fatal(1, "decode: a piece behind a prefix");
 `endif
@@ -1557,7 +1580,7 @@ module tetrium_decode #(
       ir_pt      <= cpt && !fo_w;
       ir_rid     <= rgo && !bad_q && !fp_v && !fo_w;
       ir_rk      <= 3'({1'b0, lf.la} + {1'b0, lf.lb} + {1'b0, {1'b0, lf.l4d} + {1'b0, lf.l4i}, 2'b00});
-      ir_bad     <= bad_q;
+      ir_bad     <= bad_q || (fo_w && !(fo_on ? fo_m : dk_m));
       if (fp_v) begin
         // as an instruction 0F 10 - 16 (never dispatched there) with modrm + SIB [ESI+EBX] and an imm32
         wb[0] <= {5'b0001_0, fp_2nd, fp0.s, 1'b0}; wb[1] <= 8'h04; wb[2] <= 8'h1E;
