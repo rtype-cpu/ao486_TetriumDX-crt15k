@@ -1045,7 +1045,7 @@ localparam       comp_b2 = comp_x2 * comp_a2;
 
 always @(posedge clk) begin
 	reg [15:0] v, v1, v2, v3;
-	reg vs, vs1, vs3;
+	(* ramstyle = "logic" *) reg vs, vs1, vs3;
 
 	v   <= inp[15] ? -inp : inp;
 	vs  <= inp[15];

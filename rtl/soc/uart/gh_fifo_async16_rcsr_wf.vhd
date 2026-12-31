@@ -62,6 +62,8 @@ end component;
 	type ram_mem_type is array (15 downto 0) 
 	        of STD_LOGIC_VECTOR (data_width-1 downto 0);
 	signal ram_mem : ram_mem_type; 
+	attribute ramstyle : string;
+	attribute ramstyle of ram_mem : signal is "MLAB, no_rw_check";
 	signal iempty        : STD_LOGIC;
 	signal diempty       : STD_LOGIC;
 	signal ifull         : STD_LOGIC;
