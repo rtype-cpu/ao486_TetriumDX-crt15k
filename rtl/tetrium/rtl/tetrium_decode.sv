@@ -522,7 +522,8 @@ module tetrium_decode #(
   // (H5's flags are the rotation's: by 2 and more)
   wire         dk_m  = dk_s[5] ? &dq_ok : &dk_ok && (dk_s[4:0] != DS_H5[4:0] || |fw[10][4:1]);
   assign       dk_w    = pc_en && !fo_on && (dk_s[5] ? &dq_ok[127:112] : &dk_ok[127:112]);
-  wire         dk_m4   = dk_s[5] ? &dq_ok[127:96] : &dk_ok[127:96];
+  // (Quake's: and one bit each of bytes 6, 7 and 11.  A row's and a span's last turn start like D1, D2 and W1)
+  wire         dk_m4   = dk_s[5] ? &{dq_ok[127:96], dq_ok[79], dq_ok[71], dq_ok[39]} : &dk_ok[127:96];
   assign       dk_hit  = pc_en && !fo_on && dk_av && dk_m4 && !fp_v;
   assign       dk_done = dk_w && (dk_av ? !dk_m4 : !cb && fz_x);
 `ifdef SIM
