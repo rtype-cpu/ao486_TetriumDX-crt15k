@@ -124,6 +124,11 @@ function automatic logic [4:0] dk_len(input logic [5:0] s);
     default: dk_len = '0;
   endcase
 endfunction
+// its bytes less one (a table: no subtraction behind the choice of the piece)
+function automatic logic [3:0] dk_lm(input logic [5:0] s);
+  dk_lm = '0;
+  for (int i = 0; i < 64; i++) if (s == 6'(i)) dk_lm = 4'(dk_len(6'(i)) - 5'd1);
+endfunction
 // its imm32 behind this many bytes (0: 8), where it has one
 function automatic logic [2:0] dk_ip(input logic [5:0] s);
   case (s)

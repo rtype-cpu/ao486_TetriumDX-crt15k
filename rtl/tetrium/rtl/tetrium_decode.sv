@@ -678,7 +678,7 @@ module tetrium_decode #(
   wire  [5:0] dk_s1 = dk_nx(dk_s);
   wire  [5:0] dk_s0 = dk_at[0] ? DS_V2 + 6'd1 : dk_at[1] ? DS_H3 + 6'd1 : dk_at[2] ? DS_M2 + 6'd1 : dk_at[3] ? DS_S2 + 6'd1 :
                       dk_at[4] ? DS_D1 + 6'd1 : dk_at[5] ? DS_L1 : dk_at[6] ? DS_L6 : dk_at[7] ? DS_W1 : dk_s;
-  wire  [3:0] dk_l1 = 4'(dk_len(dk_s1) - 5'd1), dk_l0 = 4'(dk_len(dk_s0) - 5'd1);
+  wire  [3:0] dk_l1 = dk_lm(dk_s1), dk_l0 = dk_lm(dk_s0);
   wire        dk_go = dk_hit && ir_den;
   always_ff @(posedge clk) begin
     dk_s  <= dk_go ? dk_s1 : dk_s0;
@@ -686,7 +686,7 @@ module tetrium_decode #(
     dk_ln <= dk_go ? dk_len(dk_s1) : dk_len(dk_s0);
     dk_c  <= dk_go ? {dk_cls(dk_s1), dk_md(dk_s1)} : {dk_cls(dk_s0), dk_md(dk_s0)};
     // (after a reset W1, whose first two bytes are rare elsewhere)
-    if (rst) begin dk_s <= DS_W1; dk_n1 <= 4'(dk_len(DS_W1) - 5'd1); dk_ln <= dk_len(DS_W1); dk_c <= {dk_cls(DS_W1), dk_md(DS_W1)}; end
+    if (rst) begin dk_s <= DS_W1; dk_n1 <= dk_lm(DS_W1); dk_ln <= dk_len(DS_W1); dk_c <= {dk_cls(DS_W1), dk_md(DS_W1)}; end
   end
   logic [31:0] dw, iw;       // 4 bytes at the displacement / immediate position
   always_comb begin
@@ -970,7 +970,8 @@ module tetrium_decode #(
 `ifdef SIM
   always_ff @(posedge clk) if (!rst && hv && l_pfx && dk_w) $fatal(1, "decode: a prefix taken for a piece");
 `endif
-  wire capok_i  = hv && !l_pfx && !bpfx && l_ok && !fz_w && !fo_w && !fp_v;
+  wire capok_x  = hv && !l_pfx && !bpfx && l_ok && !fp_v;            // (an instruction, if no pixel or piece begins here)
+  wire capok_i  = capok_x && !fz_w && !fo_w;
   wire capok    = capok_i || fo_hit;
   wire cap_nh   = capok && (!ir_v || ir_go_nh);
   wire cap_h    = capok && !ir_v;
@@ -985,6 +986,15 @@ module tetrium_decode #(
   //  empty or issuing last cycle cap was capok; capok, the deepest D1 term, stays out)
   assign d_starve = d_stq && !iss_q && !bad_q && !ir_v && !fp_v && !a_valid && !a_bad;
 `ifdef SIM
+  always_ff @(posedge clk) if (!rst && 3'(dk_go) + 3'(fo_hd && ir_den) + 3'(fz_hit) + 3'((capok_i && ir_den) || use_pfx) > 3'd1) $fatal(1, "decode: two ways on for the position");
+
+  always_ff @(posedge clk) if (!rst) begin
+    if (n_eoff != (dk_go ? dk_ie : fz_w ? (fz_hit ? fz_end : n_eoff_p) : fo_w ? ((fo_hd && ir_den) ? fo_ie : n_eoff_p) : ((capok_i && ir_den) || use_pfx) ? n_eoff_c : n_eoff_p))
+      $fatal(1, "decode: the position differs");
+    if (fo_hit && ir_den && (eos_p || eas_p || p0f_p)) $fatal(1, "decode: a prefix state with a piece");
+    if (fz_hit && (eos_p || eas_p || p0f_p)) $fatal(1, "decode: a prefix state with a pixel");
+    if (fz_t && (fz_hit || fo_hit)) $fatal(1, "decode: a piece after giving up");
+  end
   int fz_cnt [4] /*verilator public*/;
   initial begin fz_cnt[0] = 0; fz_cnt[1] = 0; fz_cnt[2] = 0; fz_cnt[3] = 0; end
   always_ff @(posedge clk) if (!rst) begin
@@ -1172,12 +1182,18 @@ module tetrium_decode #(
   wire       sk       = l_sk && !fz_w && !fo_w;
   // (fz_w, fo_w: nothing but the pixel / the piece can be taken)
   wire [4:0] n_eoff_c = pt_end ? n_eoff_t : l_sk ? iend1 : iend;
-  wire [4:0] n_eoff_z = fz_hit ? fz_end : n_eoff_p;
-  wire [4:0] n_eoff_o = (fo_hd && ir_den) ? fo_ie : n_eoff_p;
-  wire       cons_n   = use_pfx || cap_nh || fz_hit;
-  wire       cons_h   = use_pfx || cap_h || fz_hit;
+  // the position: what comes last selects last (kept apart, or the choices are merged into one deep select).
+  // A piece taken (dk_go, fo_go), else a pixel taken or a wait for one (blk), else an instruction or a prefix
+  (* keep = "true" *) wire       dk_go_k  = dk_go;
+  (* keep = "true" *) wire       fo_go_k  = fo_hd && ir_den;
+  (* keep = "true" *) wire       blk_k    = fz_w || fo_w;
+  (* keep = "true" *) wire [4:0] n_eoff_i = ((capok_x && ir_den) || use_pfx) ? n_eoff_c : n_eoff_p;
+  (* keep = "true" *) wire [4:0] n_eoff_x = fz_hit ? fz_end : blk_k ? n_eoff_p : n_eoff_i;
+  wire [4:0] n_eoff = dk_go_k ? dk_ie : fo_go_k ? fo_ie : n_eoff_x;
   // prefix state after a capture (only a skipped prefix) / otherwise
-  wire       sk66 = sk && pc66(n_skb), sk67 = sk && pc67(n_skb), sk0f = sk && pc0f(n_skb);
+  // (pieces and pixels begin without a prefix state and leave none: only an instruction's capture counts)
+  wire       sk66 = l_sk && pc66(n_skb), sk67 = l_sk && pc67(n_skb), sk0f = l_sk && pc0f(n_skb);
+  wire       capi_nh = capok_i && (!ir_v || ir_go_nh), capi_h = capok_i && !ir_v;
   wire [4:0] pc0  = pcode(f0);
   wire       eos_p = pfx_os || (use_pfx && (pc66(pc0) || sk66));
   wire       eas_p = pfx_as || (use_pfx && (pc67(pc0) || sk67));
@@ -1185,10 +1201,10 @@ module tetrium_decode #(
   wire       p0f_p = (pr_0f && !fl_q) || (use_pfx && (l_esc || sk0f));
   always_ff @(posedge clk) begin
     // position, skipped prefix (both outcomes of hold_a are formed first; hold_a, the latest, selects last)
-    eoff   <= dk_go ? dk_ie : fz_w ? n_eoff_z : fo_w ? n_eoff_o : ((capok_i && ir_den) || use_pfx) ? n_eoff_c : n_eoff_p;
-    eo_os  <= cs_d ^ (hold_a_l ? (cap_h ? sk66 : eos_p) : (cap_nh ? sk66 : eos_p));
-    eo_as  <= cs_d ^ (hold_a_l ? (cap_h ? sk67 : eas_p) : (cap_nh ? sk67 : eas_p));
-    pr_0f  <= hold_a_l ? (cap_h ? sk0f : p0f_p) : (cap_nh ? sk0f : p0f_p);
+    eoff   <= n_eoff;
+    eo_os  <= cs_d ^ (hold_a_l ? (capi_h ? sk66 : eos_p) : (capi_nh ? sk66 : eos_p));
+    eo_as  <= cs_d ^ (hold_a_l ? (capi_h ? sk67 : eas_p) : (capi_nh ? sk67 : eas_p));
+    pr_0f  <= hold_a_l ? (capi_h ? sk0f : p0f_p) : (capi_nh ? sk0f : p0f_p);
     sk_b   <= n_skb;
     pr_n   <= pfx_n + 5'(use_pfx);
     pr_sv  <= pfx_sv   || (use_pfx && pcsg(pc0));
@@ -1202,8 +1218,9 @@ module tetrium_decode #(
     end else begin
       fl_q  <= 1'b0;
       iss_q <= cap;
-      skq   <= sk && (hold_a_l ? cons_h : cons_n);
-      fz_t  <= fz_done || fo_done || (fz_t && !(hold_a_l ? cons_h : cons_n));
+      // (sk: no pixel or piece; fz_t: none can begin)
+      skq   <= sk && (use_pfx || (capok_x && (!ir_v || (!hold_a_l && ir_go_nh))));
+      fz_t  <= fz_done || fo_done || (fz_t && !(use_pfx || (capok_x && (!ir_v || (!hold_a_l && ir_go_nh)))));
       bad_q <= bad;
     end
   end
