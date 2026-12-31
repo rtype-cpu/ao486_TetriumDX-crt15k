@@ -101,6 +101,8 @@ module tetrium_decode #(
     output logic [3:0]  c_bid,         // predictor snapshot id of the block holding the last byte
     output logic        c_inj,
     output logic        c_fzp,         // first pixel of a pair of fused pixels
+    output logic        c_fo,          // piece of the original Doom's loops (c_op: which)
+    output logic [118:0] c_dk,       // piece of Build's loops (tetrium_dk.svh, dk_t)
     input  logic        fz_al,         // the pair's second texel is written by the first pixel: the second starts over
     output logic [5:0]  c_srdm,        // segment registers read as E operands (interlocked in A)
     // a bad prediction (a predicted-taken end inside the instruction or on a prefix): no uop, A
@@ -122,6 +124,7 @@ module tetrium_decode #(
 `include "tetrium_asel.svh"
 `include "tetrium_pdec.svh"
 `include "tetrium_pair.svh"
+`include "tetrium_dk.svh"
 
 
   // ------------------------------------------------------------ block queue (shift register)
@@ -166,18 +169,18 @@ module tetrium_decode #(
 
   // D1: 12-byte window starting at eoff (11 caught in IR; byte 11: a skipped prefix)
   // (a two-stage shifter: 4-byte steps, then bytes; one 4:1 multiplexer = one 6-input LUT each)
-  logic [7:0] fw [12];
+  logic [7:0] fw [16];          // (12 to 15: only for the pieces of Doom's and Build's loops)
   always_comb begin
     logic [255:0] four;
-    logic [119:0] fwa;
+    logic [151:0] fwa;
     four = {qd[3], qd[2], qd[1], qd[0]};
     case (eoff[3:2])
-      2'd0:    fwa = four[0   +: 120];
-      2'd1:    fwa = four[32  +: 120];
-      2'd2:    fwa = four[64  +: 120];
-      default: fwa = four[96  +: 120];
+      2'd0:    fwa = four[0   +: 152];
+      2'd1:    fwa = four[32  +: 152];
+      2'd2:    fwa = four[64  +: 152];
+      default: fwa = four[96  +: 152];
     endcase
-    for (int k = 0; k < 12; k++)
+    for (int k = 0; k < 16; k++)
       case (eoff[1:0])
         2'd0:    fw[k] = fwa[k*8      +: 8];
         2'd1:    fw[k] = fwa[k*8 + 8  +: 8];
@@ -316,9 +319,25 @@ module tetrium_decode #(
   always_comb begin
     logic [255:0] four;
     four = {qd[3], qd[2], qd[1], qd[0]};
-    for (int k = 0; k < 23; k++) zw[k] = (k < 12) ? fw[k] : four[(k + int'(off))*8 +: 8];       // (block 0 only)
+    for (int k = 0; k < 16; k++) zw[k] = fw[k];
+    for (int k = 16; k < 23; k++)                  // (block 0 only; written out: no adder in front of the multiplexer)
+      case (off)
+        3'd0:    zw[k] = four[(k    )*8 +: 8];
+        3'd1:    zw[k] = four[(k + 1)*8 +: 8];
+        3'd2:    zw[k] = four[(k + 2)*8 +: 8];
+        3'd3:    zw[k] = four[(k + 3)*8 +: 8];
+        3'd4:    zw[k] = four[(k + 4)*8 +: 8];
+        3'd5:    zw[k] = four[(k + 5)*8 +: 8];
+        3'd6:    zw[k] = four[(k + 6)*8 +: 8];
+        default: zw[k] = four[(k + 7)*8 +: 8];
+      endcase
   end
   logic       fz_t;
+  wire        fo_w;                              // (see "Doom's rolled loops" below)
+  wire        nb_pt  = cb ? qpt[2] : qpt[1];     // the next block / the one after it ends in a predicted-taken branch ...
+  wire        n2_pt  = cb ? qpt[3] : qpt[2];
+  wire  [2:0] nb_e   = cb ? qe[2]  : qe[1];      // ... where
+  wire  [2:0] n2_e   = cb ? qe[3]  : qe[2];
   logic [2:0] fz_n;
   // the pixels found, on their way to IR (up to two; D1 goes on behind them)
   typedef struct packed { logic s; logic [2:0] off; logic [4:0] iend; logic [31:0] d; logic [3:0] b0; } fzp_t;
@@ -332,7 +351,7 @@ module tetrium_decode #(
   wire        fz_c1 = ({fw[0], fw[1], fw[2], fw[3]} == 32'h01CA_8A04);
   wire        fz_c2 = ({fw[0], fw[1], fw[2], fw[3]} == 32'h8A04_1E03);
   wire        fz_cs = ({fw[0], fw[1], fw[2], fw[3]} == 32'h8A04_1E0F);
-  wire        fz_w  = hv && fzok && !fz_t && !fz_pf && !cb_pt && (fz_c1 || fz_c2 || fz_cs);
+  wire        fz_w  = hv && fzok && !fz_t && !fz_pf && !cb_pt && (fz_c1 || fz_c2 || fz_cs);     // (one of these)
   // the pattern at off of block 0, and its last byte there with no predicted-taken end up to it
   logic       z_m, z_s;
   logic [31:0] z_d;
@@ -380,7 +399,7 @@ module tetrium_decode #(
   wire        fz_done = fz_w && !cb && fz_x && !(z_m && z_av);
   wire [4:0]  fz_end  = !fz_cs ? z_ek[0] : z_23 ? z_ek[2] : z_ek[1];    // (block 0)
   always_ff @(posedge clk) begin
-    if (rst || flush_front || !fz_w) fz_n <= 3'd0;
+    if (rst || flush_front || !(fz_w || fo_w)) fz_n <= 3'd0;
     else if (!(&fz_n)) fz_n <= fz_n + 3'd1;
     if (rst || flush_front) begin
       fp_n <= 2'd0; fp_2nd <= 1'b0;
@@ -394,9 +413,125 @@ module tetrium_decode #(
   end
   assign fz_new = {z_s, off, fz_end, z_d, hbid};
 
+  // ------------------------------------------------------------ Doom's rolled loops
+  // The original DOOM.EXE (its floors: FastDoom's planar modes too) draws two pixels a turn, the
+  // instructions of both mixed and the step constants patched into the code.  A turn is taken in
+  // pieces of 9 to 14 bytes that end where an instruction ends, one uop each (microcode: FO_*),
+  // with the plain instructions between them.  A piece is captured like an instruction, from the
+  // decode window; when its first bytes are there D1 waits for the rest or gives up (fz_t).
+  //   W1 8B CD 81 C5 d32 88 07 C1 E9 19      MOV ECX,EBP  ADD EBP,d32  MOV [EDI],AL     SHR ECX,25
+  //      8B D5 81 C5 d32 88 5F d8 C1 EA 19   MOV EDX,EBP  ADD EBP,d32  MOV [EDI+d8],BL  SHR EDX,25
+  //      (the count also 26 or 16: Rise of the Triad)
+  //   W2 8A 04 0E 81 C7 d32                  MOV AL,[ESI+ECX]  ADD EDI,d32
+  //   S1 0F A4 E9 16 8A 33 0F A4 E9 06       SHLD ECX,EBP,22  MOV DH,[EBX]  SHLD ECX,EBP,6
+  //      8A 33 0F A4 E9 16 0F A4 E9 06       the same with the load first
+  //   S2 66 89 17 0F A4 EA 16 83 C7 02 0F A4 EA 06    MOV [EDI],DX  SHLD EDX,EBP,22  ADD EDI,2  SHLD EDX,EBP,6
+  //   S3 81 C5 d32 81 E1 / E2 FF 0F 00 00    ADD EBP,d32  AND ECX / EDX,0FFFh
+  wire        fo_1  = ({fw[0], fw[2], fw[3]} == 24'h8B_81C5) && (fw[1] == 8'hCD || fw[1] == 8'hD5);
+  wire        fo_1b = fw[1][4];
+  wire  [7:0] fo_cnt = fo_1b ? fw[13] : fw[12];
+  wire        fo_2  = ({fw[0], fw[1], fw[2], fw[3]} == 32'h8A04_0E81);
+  wire        fo_s1 = ({fw[0], fw[1], fw[2], fw[3]} == 32'h0FA4_E916) || ({fw[0], fw[1], fw[2], fw[3]} == 32'h8A33_0FA4);
+  wire        fo_s2 = ({fw[0], fw[1], fw[2], fw[3]} == 32'h6689_170F);
+  wire        fo_s3 = ({fw[0], fw[1]} == 16'h81C5) && ({fw[6], fw[7]} != 16'h81C6);
+  wire        pc_en = hv && fzok && !fz_t && !fz_pf && !cb_pt;
+  wire        fo_d  = pc_en && (fo_1 || fo_2 || fo_s1 || fo_s2 || fo_s3);
+  wire        dk_w;                              // (a piece of Build's loops, below)
+  assign      fo_w  = fo_d || dk_w;
+  // the five lengths side by side: the piece is known late, and the position loop runs through here
+  logic [4:0] fo_is, fo_mk, fo_avk;              // (9, 10, 12, 13, 14 bytes)
+  logic [4:0] fo_ek [5];
+  logic [4:0] fo_ie;
+  wire        fo_c = (fo_cnt == 8'd25 || fo_cnt == 8'd26 || fo_cnt == 8'd16);
+  always_comb begin
+    fo_is = {fo_s2 || (fo_1 && fo_1b), fo_1 && !fo_1b, fo_s3, fo_s1, fo_2};
+    fo_mk[0] = (fw[4] == 8'hC7);
+    fo_mk[1] = (({fw[4], fw[5]} == 16'h8A33 && !fw[0][7]) || ({fw[4], fw[5]} == 16'hE916 && fw[0][7])) &&
+               ({fw[6], fw[7], fw[8], fw[9]} == 32'h0FA4_E906);
+    fo_mk[2] = ({fw[6], fw[8], fw[9], fw[10], fw[11]} == 40'h81FF_0F00_00) && (fw[7] == 8'hE1 || fw[7] == 8'hE2);
+    fo_mk[3] = ({fw[8], fw[9], fw[10], fw[11]} == 32'h8807_C1E9) && fo_c;
+    fo_mk[4] = fo_s2 ? ({fw[4], fw[5], fw[6], fw[7], fw[8], fw[9], fw[10], fw[11], fw[12], fw[13]} == 80'hA4EA_1683_C702_0FA4_EA06)
+                     : ({fw[8], fw[9], fw[11], fw[12]} == 32'h885F_C1EA) && !fw[10][7] && fo_c;
+    fo_ie = '0;
+    for (int i = 0; i < 5; i++) begin
+      logic [4:0] n, l;
+      n = (i == 0) ? 5'd9 : (i == 1) ? 5'd10 : 5'(10 + i);
+      fo_ek[i] = {2'd0, off} + n;
+      // its last byte is there, with no predicted-taken end up to it (it is never in block cb)
+      l = {2'd0, off} + n - 5'd1;
+      fo_avk[i] = (l[4:3] == 2'd1) ? nbv && (!nb_pt || l[2:0] < nb_e) : nbv && !nb_pt && n2v && (!n2_pt || l[2:0] < n2_e);
+      if (fo_is[i]) fo_ie |= fo_ek[i];
+    end
+  end
+  wire        fo_m    = |(fo_is & fo_mk);
+  wire        fo_av   = |(fo_is & fo_avk);
+  wire        dk_hit, dk_done;
+  wire        fo_hit  = (fo_d && |(fo_is & fo_mk & fo_avk) && !fp_v) || dk_hit;
+  wire        fo_done = (fo_d && ((fo_av && !fo_m) || (!cb && fz_x && !fo_av))) || dk_done;
+  wire [1:0]  fo_k    = (fo_1 || fo_s2) ? 2'd0 : fo_s3 ? 2'd2 : 2'd1;       // FO_ST, FO_RG, FO_LD
+
+  // ------------------------------------------------------------ Build's loops
+  // The drawing loops of Ken Silverman's Build engine as in Duke Nukem 3D 1.3D and Blood: walls (four
+  // columns at once), floors (four pixels), walls and sprites with holes, sloped floors.  As above, a turn
+  // is taken in pieces of 4 to 16 bytes (two to four instructions with at most one memory access), one uop
+  // each; what A does for them is in tetrium_dk.svh.  n: a count, i: an immediate, d: a displacement.
+  //   V1 C1 E9 n 8B DE 81 E3 i32          SHR ECX,n  MOV EBX,ESI  AND EBX,i
+  //   V2 81 C2 i32 81 D6 i32              ADD EDX,i  ADC ESI,i
+  //   V3 8A 9B d32 8B C5 C1 E8 n          MOV BL,[EBX+d]  MOV EAX,EBP  SHR EAX,n
+  //   V5 8B DD C1 E1 10 81 E3 i32 80 C2 i8    MOV EBX,EBP  SHL ECX,16  AND EBX,i  ADD DL,i
+  //   V6 8A 80 d32 80 D6 i8               MOV AL,[EAX+d]  ADC DH,i
+  //   V7 8A 9B d32 81 D5 i32              MOV BL,[EBX+d]  ADC EBP,i
+  //   V8L 89 8F d32 81 C7 i32 8B CE       MOV [EDI+d],ECX  ADD EDI,i  MOV ECX,ESI
+  //   H1 89 1F C1 C0 n 25 i32             MOV [EDI],EBX  ROL EAX,n  AND EAX,i
+  //   H2 81 EE i32 81 DA i32              SUB ESI,i  SBB EDX,i
+  //   H3 83 EF i8 8A 88 d32               SUB EDI,i  MOV CL,[EAX+d]
+  //   H4 8B C2 C1 C0 n 25 i32             MOV EAX,EDX  ROL EAX,n  AND EAX,i
+  //   H5 8A 88 d32 8B C2 C1 C0 n (25 i32)     MOV CL,[EAX+d]  MOV EAX,EDX  ROL EAX,n  (AND EAX,i: H5L)
+  //   H6 8A 99 d32 25 i32                 MOV BL,[ECX+d]  AND EAX,i
+  //   H7 C1 E3 10 81 EE i32 81 DA i32     SHL EBX,16  SUB ESI,i  SBB EDX,i
+  //   H8 8A 88 d32 8B C2 83 ED i8         MOV CL,[EAX+d]  MOV EAX,EDX  SUB EBP,i
+  //   M1 8B C5 8B DE C1 E8 n C1 EB n      MOV EAX,EBP  MOV EBX,ESI  SHR EAX,n  SHR EBX,n
+  //   M2 81 C5 i32 81 C6 i32              ADD EBP,i  ADD ESI,i
+  //   M3 3C FF 12 D2 / 80 FB FF 12 D2     CMP AL / BL,FF  ADC DL,DL
+  //   M4 8B C2 C1 E8 n C1 E3 10           MOV EAX,EDX  SHR EAX,n  SHL EBX,16
+  //   M6 8A B8 d32 8B C1 C1 E8 n          MOV BH,[EAX+d]  MOV EAX,ECX  SHR EAX,n
+  //   M7 81 C1 i32 8A 80 d32              ADD ECX,i  MOV AL,[EAX+d]
+  //   M8 C0 E2 04 33 C0 81 C7 i32         SHL DL,4  XOR EAX,EAX  ADD EDI,i
+  //   S1 C1 EB n 03 F1 C1 EA n 81 E3 i32  SHR EBX,n  ADD ESI,ECX  SHR EDX,n  AND EBX,i
+  //   S2 03 F8 81 C5 i32                  ADD EDI,EAX  ADD EBP,i
+  //   S3 8B 9C 24 d32 83 EC 04            MOV EBX,[ESP+d]  SUB ESP,4
+  //   S4 8B DE 88 45 00 8B D7             MOV EBX,ESI  MOV [EBP],AL  MOV EDX,EDI
+  // Each loop runs its pieces in the same order every turn, so D1 only looks for one: the piece behind the
+  // one taken last (dk_s, tetrium_dk.svh).  Plain instructions may lie between them.  An instruction pair
+  // of each loop that went through D2 alone sets dk_s to the piece behind it (dk_at): so a loop is found
+  // in its first turn, and again when it is entered elsewhere.  dk_s is a guess, the bytes decide.
+  // With the first two bytes there D1 waits for the rest or gives up (fz_t).
+  logic [4:0]   dk_s;
+  logic [1:0]   dk_run;                          // a piece was just taken: 3 plain instructions without pairs
+  wire  [127:0] dk_fw = {fw[0], fw[1], fw[2], fw[3], fw[4], fw[5], fw[6], fw[7], fw[8], fw[9], fw[10], fw[11], fw[12], fw[13], fw[14], fw[15]};
+  wire  [127:0] dk_ok;
+  genvar dki;
+  generate
+    for (dki = 0; dki < 128; dki = dki + 1) begin : g_dk  // (one 6-input LUT per bit)
+      localparam logic [63:0] T = dk_bit(dki);
+      assign dk_ok[dki] = T[{dk_fw[dki], dk_s}];
+    end
+  endgenerate
+  logic [3:0]  dk_n1;                            // (length - 1)
+  logic [4:0]  dk_ln;                            // (length)
+  logic [3:0]  dk_c;                             // (class; the piece is V8L)
+  wire  [4:0]  dk_ie = {2'd0, off} + dk_ln;
+  wire  [4:0]  dk_l  = {2'd0, off} + {1'b0, dk_n1};      // its last byte is there, with no predicted-taken end up to it
+  wire         dk_av = (dk_l[4:3] == 2'd0) || ((dk_l[4:3] == 2'd1) ? nbv && (!nb_pt || dk_l[2:0] < nb_e) : nbv && !nb_pt && n2v && (!n2_pt || dk_l[2:0] < n2_e));
+  // (H5's flags are the rotation's: by 2 and more)
+  wire         dk_m  = &dk_ok && (dk_s != DS_H5 || |fw[10][4:1]);
+  assign       dk_w    = pc_en && (dk_av ? dk_m : &dk_ok[127:112]);
+  assign       dk_hit  = pc_en && dk_av && dk_m && !fp_v;
+  assign       dk_done = dk_w && !dk_av && !cb && fz_x;
+
   // ------------------------------------------------------------ instruction register (D1 -> D2)
   logic        ir_v;
-  logic [7:0]  wb [11];
+  logic [7:0]  wb [16];          // (11 to 15: pieces of Build's loops)
   logic        ir_m, ir_d4, ir_sibp;
   logic [2:0]  ir_immc, ir_ipos;
   logic        pg, os32, as32, i_sv, i_lock;
@@ -422,6 +557,9 @@ module tetrium_decode #(
       for (int i = 0; i < 8; i++) m[i] = wb[(1 + i + k <= 10) ? 1 + i + k : 10];    // (a rider ends within the 11 bytes)
       rwb[k*8 +: 8] = m[ir_rk];
     end
+  logic        ir_fo;          // a piece of Doom's rolled loops
+  logic        ir_dk;          // a piece of Build's loops ...
+  logic [4:0]  ir_dki;         // ... which
   wire [7:0] w0 = wb[0], w1 = wb[1], w2 = wb[2];
 
   // ------------------------------------------------------------ D2: fields of the instruction in IR
@@ -449,11 +587,111 @@ module tetrium_decode #(
   // ir_ipos (a far pointer's selector: behind its offset; ENTER's frame size: byte 1).
   wire [1:0] dpos = ir_m ? {1'b1, ir_sibp} : (immc == 3'd6) ? 2'd3 : 2'd1;
   wire [2:0] ipos = ir_ipos;
+  // a piece of Build's loops: its fields and what A does (dk_t)
+  dk_t         k_dk, dk_q;
+  logic [31:0] k_disp, k_imm;
+  logic [2:0]  k_base;
+  logic [7:0]  k_op, k_mrm;
+  assign       c_dk = dk_q;
+  wire [127:0] wbf = {wb[15], wb[14], wb[13], wb[12], wb[11], wb[10], wb[9], wb[8], wb[7], wb[6], wb[5], wb[4], wb[3], wb[2], wb[1], wb[0]};
+  logic        k_ds, k_is;
+  always_comb begin
+    logic [4:0]  nx, ny;           // counts
+    logic        xsh, xa, ya;      // X: a right shift; X, Y: with the mask
+    logic [31:0] mi;               // the mask
+    k_dk = '0; k_dk.w.v = 1'b1;
+    k_base = 3'd0;
+    k_op = 8'h08; k_mrm = 8'h80;   // (bit 0: 32 bits; reg: the register loaded, stored or changed in E)
+    nx = '0; ny = wb[2][4:0]; xsh = 1'b0; xa = 1'b0; ya = 1'b0;
+    case (ir_dki)
+      DK_H1, DK_H4:        mi = wbf[6*8 +: 32];
+      DK_H5L:              mi = wbf[12*8 +: 32];
+      DK_S1:               mi = wbf[10*8 +: 32];
+      default:             mi = wbf[7*8 +: 32];          // V1 V5 H6
+    endcase
+    case (ir_dki)
+      DK_V1: begin k_dk.c1 = 1'b1; k_dk.w.s3 = 1'b1; k_dk.xv = 1'b1; k_dk.xs = 3'd1; nx = wb[2][4:0]; xsh = 1'b1;
+                   k_dk.yv = 1'b1; k_dk.ys = 3'd6; ya = 1'b1; k_dk.fk = DF_LY; end
+      DK_V2: begin k_dk.w.d2 = 1'b1; k_dk.w.s6 = 1'b1; k_dk.av = 1'b1; k_dk.ar = 3'd2; k_dk.ak = 2'd1; k_dk.bv = 1'b1; k_dk.br = 3'd6; k_dk.bc = 1'b1; k_dk.fk = DF_B; end
+      DK_V3: begin k_dk.w.c0 = 1'b1; k_base = 3'd3; k_mrm[5:3] = 3'd3; k_dk.xv = 1'b1; k_dk.xs = 3'd5; nx = wb[10][4:0]; xsh = 1'b1; k_dk.fk = DF_SX; end
+      DK_V5: begin k_dk.w.s3 = 1'b1; k_dk.w.d2 = 1'b1; k_op[0] = 1'b1; k_mrm = 8'hC8; k_dk.yv = 1'b1; k_dk.ys = 3'd5; ya = 1'b1;
+                   k_dk.av = 1'b1; k_dk.ar = 3'd2; k_dk.a8 = 1'b1; k_dk.fk = DF_A; end
+      DK_V6: begin k_dk.w.d2 = 1'b1; k_dk.av = 1'b1; k_dk.ar = 3'd2; k_dk.a8h = 1'b1; k_dk.ac = 1'b1; k_dk.fk = DF_A; end
+      DK_V7: begin k_dk.w.s5 = 1'b1; k_base = 3'd3; k_mrm[5:3] = 3'd3; k_dk.av = 1'b1; k_dk.ar = 3'd5; k_dk.ac = 1'b1; k_dk.fk = DF_A; end
+      DK_V8L: begin k_dk.w.d7 = 1'b1; k_op[0] = 1'b1; k_base = 3'd7; k_mrm[5:3] = 3'd1; k_dk.av = 1'b1; k_dk.ar = 3'd7; k_dk.fk = DF_A; end
+      DK_H1: begin k_dk.w.c0 = 1'b1; k_op[0] = 1'b1; k_base = 3'd7; k_mrm[5:3] = 3'd3; k_dk.xv = 1'b1; nx = -wb[4][4:0]; xa = 1'b1; k_dk.fk = DF_LX; end
+      DK_H2: begin k_dk.w.s6 = 1'b1; k_dk.w.d2 = 1'b1; k_dk.bd = 1'b1; k_dk.av = 1'b1; k_dk.ar = 3'd6; k_dk.ak = 2'd1; k_dk.sub = 1'b1; k_dk.bv = 1'b1; k_dk.br = 3'd2; k_dk.bc = 1'b1; k_dk.fk = DF_B; end
+      DK_H3: begin k_dk.w.d7 = 1'b1; k_mrm[5:3] = 3'd1; k_dk.av = 1'b1; k_dk.ar = 3'd7; k_dk.sub = 1'b1; k_dk.fk = DF_A; end
+      DK_H4: begin k_dk.w.c0 = 1'b1; k_dk.xv = 1'b1; k_dk.xs = 3'd2; nx = -wb[4][4:0]; xa = 1'b1; k_dk.fk = DF_LX; end
+      DK_H5, DK_H5L: begin k_dk.w.c0 = 1'b1; k_mrm[5:3] = 3'd1; k_dk.xv = 1'b1; k_dk.xs = 3'd2; nx = -wb[10][4:0]; xa = (ir_dki == DK_H5L); k_dk.fk = xa ? DF_LX : DF_RX; end
+      DK_H6: begin k_dk.w.c0 = 1'b1; k_base = 3'd1; k_mrm[5:3] = 3'd3; k_dk.xv = 1'b1; xa = 1'b1; k_dk.fk = DF_LX; end
+      DK_H7: begin k_dk.w.s6 = 1'b1; k_dk.w.d2 = 1'b1; k_dk.bd = 1'b1; k_op[0] = 1'b1; k_mrm = 8'hD8; k_dk.av = 1'b1; k_dk.ar = 3'd6; k_dk.ak = 2'd1; k_dk.sub = 1'b1; k_dk.bv = 1'b1;
+                   k_dk.br = 3'd2; k_dk.bc = 1'b1; k_dk.fk = DF_B; end
+      DK_H8: begin k_dk.w.c0 = 1'b1; k_dk.w.s5 = 1'b1; k_mrm[5:3] = 3'd1; k_dk.xv = 1'b1; k_dk.xs = 3'd2; k_dk.av = 1'b1; k_dk.ar = 3'd5; k_dk.sub = 1'b1; k_dk.fk = DF_A; end
+      DK_M1: begin k_dk.w.c0 = 1'b1; k_dk.w.s3 = 1'b1; k_dk.xv = 1'b1; k_dk.xs = 3'd5; nx = wb[6][4:0]; xsh = 1'b1; k_dk.yv = 1'b1; k_dk.ys = 3'd6; ny = wb[9][4:0]; k_dk.ysh = 1'b1; k_dk.fk = DF_SY; end
+      DK_M2: begin k_dk.w.s5 = 1'b1; k_dk.w.d6 = 1'b1; k_dk.bd = 1'b1; k_dk.av = 1'b1; k_dk.ar = 3'd5; k_dk.ak = 2'd1; k_dk.bv = 1'b1; k_dk.br = 3'd6; k_dk.fk = DF_B; end
+      DK_M3, DK_M3B: begin k_op = 8'h28; k_mrm = {5'b11_010, 1'b0, {2{ir_dki == DK_M3B}}}; k_dk.fk = DF_E; end
+      DK_M4: begin k_dk.w.c0 = 1'b1; k_op[0] = 1'b1; k_mrm = 8'hD8; k_dk.xv = 1'b1; k_dk.xs = 3'd2; nx = wb[4][4:0]; xsh = 1'b1; k_dk.fk = DF_E; end
+      DK_M6: begin k_dk.w.c0 = 1'b1; k_mrm[5:3] = 3'd7; k_dk.xv = 1'b1; k_dk.xs = 3'd1; nx = wb[10][4:0]; xsh = 1'b1; k_dk.fk = DF_SX; end
+      DK_M7: begin k_dk.c1 = 1'b1; k_dk.ca = 1'b1; k_dk.av = 1'b1; k_dk.ar = 3'd1; k_dk.fk = DF_A; end
+      DK_M8: begin k_dk.w.c0 = 1'b1; k_dk.w.d7 = 1'b1; k_op = 8'h18; k_mrm = 8'hD0; k_dk.xv = 1'b1; k_dk.xz = 1'b1; k_dk.av = 1'b1; k_dk.ar = 3'd7; k_dk.fk = DF_A; end
+      DK_S1: begin k_dk.w.s3 = 1'b1; k_dk.w.c2 = 1'b1; k_dk.w.d6 = 1'b1; k_dk.xv = 1'b1; k_dk.xs = 3'd2; nx = wb[7][4:0]; xsh = 1'b1; k_dk.yv = 1'b1; k_dk.ys = 3'd3; k_dk.ysh = 1'b1; ya = 1'b1;
+                   k_dk.av = 1'b1; k_dk.ar = 3'd6; k_dk.ak = 2'd2; k_dk.fk = DF_LY; end
+      DK_S2: begin k_dk.w.d7 = 1'b1; k_dk.w.s5 = 1'b1; k_dk.av = 1'b1; k_dk.ar = 3'd7; k_dk.ak = 2'd3; k_dk.bv = 1'b1; k_dk.br = 3'd5; k_dk.fk = DF_B; end
+      DK_S3: begin k_dk.w4 = 1'b1; k_op[0] = 1'b1; k_base = 3'd4; k_mrm[5:3] = 3'd3; k_dk.av = 1'b1; k_dk.ar = 3'd4; k_dk.sub = 1'b1; k_dk.fk = DF_A; end
+      DK_S4: begin k_dk.w.s3 = 1'b1; k_dk.w.d2 = 1'b1; k_base = 3'd5; k_dk.av = 1'b1; k_dk.ar = 3'd7; k_dk.ak = 2'd1; k_dk.yv = 1'b1; k_dk.ys = 3'd6; end
+      default: ;
+    endcase
+    // (the constants at 2 and 3 / 2, 4, 7 and 8 come by dpos / ipos)
+    k_disp = (ir_dki == DK_M7) ? wbf[8*8 +: 32] : wbf[5*8 +: 32];
+    k_ds   = ir_dk && (ir_dki == DK_H3 || ir_dki == DK_H7 || ir_dki == DK_M7);
+    case (ir_dki)
+      DK_H7:   k_imm = wbf[11*8 +: 32];
+      DK_H3:   k_imm = {{24{wb[2][7]}}, wb[2]};
+      DK_H8:   k_imm = {{24{wb[10][7]}}, wb[10]};
+      DK_S3:   k_imm = 32'd4;
+      default: k_imm = {24'd0, wb[13]};                          // V5
+    endcase
+    k_is   = ir_dk && (ir_dki == DK_H7 || ir_dki == DK_H3 || ir_dki == DK_H8 || ir_dki == DK_S3 || ir_dki == DK_V5);
+    k_dk.xr = nx; k_dk.yr = ny[3:0];
+    k_dk.xm = xsh ? 32'hFFFF_FFFF >> nx : mi | {32{!xa}};
+    k_dk.ym = mi | {32{!ya}};
+    // (in A only what is written counts: the rest as it comes)
+    if (!ir_dk) begin k_dk.w = '0; k_dk.c1 = 1'b0; k_dk.w4 = 1'b0; k_dk.av = 1'b0; k_dk.bv = 1'b0; k_dk.xv = 1'b0; k_dk.yv = 1'b0; k_dk.ac = 1'b0; k_dk.a8 = 1'b0; k_dk.a8h = 1'b0; end
+  end
+  // dk_s: behind these the next piece follows (V2, H3, M2, S2 in D2 alone)
+  wire        k_81   = (w0 == 8'h81) && (wb[6] == 8'h81);
+  wire  [3:0] dk_at  = {ir_v && ({w0, w1, w2, wb[3]} == 32'h03F8_81C5), ir_v && k_81 && w1 == 8'hC5 && wb[7] == 8'hC6,
+                        ir_v && ({w0, w1, wb[3]} == 24'h83EF_8A), ir_v && k_81 && w1 == 8'hC2 && wb[7] == 8'hD6};
+  // (both outcomes formed first; dk_hit and ir_den, the latest, select last)
+  wire  [4:0] dk_s1 = dk_nx(dk_s);
+  wire  [4:0] dk_s0 = dk_at[0] ? DS_V2 + 5'd1 : dk_at[1] ? DS_H3 + 5'd1 : dk_at[2] ? DS_M2 + 5'd1 : dk_at[3] ? DS_S2 + 5'd1 : dk_s;
+  wire  [3:0] dk_l1 = 4'(dk_len(dk_s1) - 5'd1), dk_l0 = 4'(dk_len(dk_s0) - 5'd1);
+  wire        dk_go = dk_hit && ir_den;
+  always_ff @(posedge clk) begin
+    dk_s  <= dk_go ? dk_s1 : dk_s0;
+    if (rst)  dk_run <= 2'd0;
+    else if (dk_go || |dk_at)        dk_run <= 2'd3;
+    else if (cap && dk_run != 2'd0)  dk_run <= dk_run - 2'd1;
+    dk_n1 <= dk_go ? dk_l1 : dk_l0;
+    dk_ln <= dk_go ? dk_len(dk_s1) : dk_len(dk_s0);
+    dk_c  <= dk_go ? {dk_cls(dk_s1), dk_s1 == DS_V8L} : {dk_cls(dk_s0), dk_s0 == DS_V8L};
+    if (rst) begin dk_s <= 5'd0; dk_n1 <= 4'(dk_len(5'd0) - 5'd1); dk_ln <= dk_len(5'd0); dk_c <= {dk_cls(5'd0), 5'd0 == DS_V8L}; end
+  end
   logic [31:0] dw, iw;       // 4 bytes at the displacement / immediate position
   always_comb begin
     for (int k = 0; k < 4; k++) begin
       dw[k*8 +: 8] = (dpos == 2'd1) ? wb[1 + k] : (dpos == 2'd2) ? wb[2 + k] : wb[3 + k];
-      iw[k*8 +: 8] = wb[4'({1'b0, ipos} + 4'(k))];             // (ipos + k <= 10)
+      case (ipos)                  // (written out: no adder in front of the multiplexer; 0: 8)
+        3'd1:    iw[k*8 +: 8] = wb[1 + k];
+        3'd2:    iw[k*8 +: 8] = wb[2 + k];
+        3'd3:    iw[k*8 +: 8] = wb[3 + k];
+        3'd4:    iw[k*8 +: 8] = wb[4 + k];
+        3'd5:    iw[k*8 +: 8] = wb[5 + k];
+        3'd6:    iw[k*8 +: 8] = wb[6 + k];
+        3'd7:    iw[k*8 +: 8] = wb[7 + k];
+        default: iw[k*8 +: 8] = wb[8 + k];
+      endcase
     end
   end
   logic [31:0] disp, imm;
@@ -471,6 +709,7 @@ module tetrium_decode #(
     disp[7:0]   = dw[7:0] & {8{dz1}};
     disp[15:8]  = dz2 ? dw[15:8]  : {8{dzs && dw[7]}};
     disp[31:16] = dz4 ? dw[31:16] : {16{dzs && as32 && dw[7]}};
+    if (k_ds) disp = k_disp;
   end
   // immediate field: immediate, far pointer selector, ENTER frame size
   logic iz4, iz2, iss, iz1;
@@ -482,6 +721,7 @@ module tetrium_decode #(
     imm[7:0]   = iw[7:0] & {8{iz1}};
     imm[15:8]  = iz2 ? iw[15:8]  : {8{iss}};
     imm[31:16] = iz4 ? iw[31:16] : {16{iss}};
+    if (k_is) imm = k_imm;
   end
   // EA base / index / scale / default segment (register numbers; a_sel decodes them last)
   logic [3:0] eab;                             // {valid, number}
@@ -504,6 +744,7 @@ module tetrium_decode #(
     end
     dss = ea && (!as32 ? (rm == 3'd2 || rm == 3'd3 || (rm == 3'd6 && mod != 2'd0))
                        : ((sibp && w2[2:0] == 3'd4) || (b5 && mod != 2'd0)));
+    if (ir_dk) begin eab = {1'b1, k_base}; eai = 5'd0; eas = 2'd0; dss = (k_base[2:1] == 2'b10); end      // (SS: ESP, EBP)
   end
   // invalid forms that the microcode dispatch does not see
   logic lock_ok, ud;
@@ -711,10 +952,12 @@ module tetrium_decode #(
       x1[p]  = (o[7:4] == 4'h4);
       x2j[p] = (o[7:4] == 4'h7);
       x2[p]  = m3 && ((o[7:6] == 2'b00 && o[5:4] != 2'b01 && !o[2] && o[0]) || o == 8'h85 || o == 8'h89 || o == 8'h8B) &&
-               !(o == 8'h01 && m == 8'hCA && z == 8'h8A);          // (not the first instruction of a fused pixel)
-      x3[p]  = mx && (o == 8'h83);
+               !(o == 8'h01 && m == 8'hCA && z == 8'h8A) &&        // (not the first instruction of a fused pixel,
+               !(o == 8'h8B && (m == 8'hCD || m == 8'hD5) && z == 8'h81) &&   // of a piece of Doom's rolled loops, or of
+               !(o == 8'h03 && m == 8'hF8 && z == 8'h81);          //  the pairs dk_at looks for)
+      x3[p]  = mx && (o == 8'h83) && (m != 8'hEF);
       x5[p]  = (o[7:6] == 2'b00 && o[5:4] != 2'b01 && o[2:0] == 3'd5) || (o == 8'hA9) || (o[7:3] == 5'b10111);
-      x6[p]  = mx && (o == 8'h81);
+      x6[p]  = mx && (o == 8'h81) && (m != 8'hC5) && (m != 8'hC2);
       x6j[p] = qpd[p/8][(p%8)*PDW + 1] && (m[7:4] == 4'h8);
     end
     xj = x2j | x6j;
@@ -765,7 +1008,8 @@ module tetrium_decode #(
   // Per length k of the first instruction: the end of the pair or of the instruction alone, the next
   // position (with a skipped prefix) and the predicted end, selected once by the length
   wire         np1  = cb ? qnp[1][off] : qnp[0][off];     // hint: not a pair last time
-  wire         r_en = prok && !np1;
+  // (none in Build's loops: a pair could take the first instruction of the next piece)
+  wire         r_en = prok && !np1 && (dk_run == 2'd0);
   logic [14:0] kx_go, kx_pt, kx_sk, kx_n [5], kx_e [5];
   always_comb begin
     kx_go = '0; kx_pt = '0; kx_sk = '0;
@@ -820,9 +1064,7 @@ module tetrium_decode #(
   // prefix / escape byte (consumed on their own, so it can't be a branch).  Nothing is consumed,
   // the state stays: bad_q puts a marker into IR
   wire       bpfx   = cb_pt && (off == cb_e) && lf.praw;
-  wire       nb_pt  = cb ? qpt[2] : qpt[1];
-  wire       n2_pt  = cb ? qpt[3] : qpt[2];
-  wire       bad    = hv && !fz_w && (cb_pt || (nbv && (nb_pt || (n2v && n2_pt)))) && (!l_ok || bpfx);
+  wire       bad    = hv && !fz_w && !fo_w && (cb_pt || (nbv && (nb_pt || (n2v && n2_pt)))) && (!l_ok || bpfx);
   logic      bad_q;
   wire [4:0] badpos = cb_pt ? {2'd0, cb_e} : nb_pt ? {2'd1, cb ? qe[2] : qe[1]} : {2'd2, cb ? qe[3] : qe[2]};
 
@@ -853,8 +1095,13 @@ module tetrium_decode #(
     np_a  <= ir_bip[12:3];
     np_d  <= ir_np | (8'd1 << ir_off);
   end
-  wire use_pfx  = hv && l_pfx && !bpfx;
-  wire capok    = hv && !l_pfx && !bpfx && l_ok && !fz_w && !fp_v;
+  // (fo_d, not fo_w: no piece of Build's loops starts with a prefix)
+  wire use_pfx  = hv && l_pfx && !bpfx && !fo_d;
+`ifdef SIM
+  always_ff @(posedge clk) if (!rst && hv && l_pfx && dk_w) $fatal(1, "decode: a prefix taken for a piece");
+`endif
+  wire capok_i  = hv && !l_pfx && !bpfx && l_ok && !fz_w && !fo_w && !fp_v;
+  wire capok    = capok_i || fo_hit;
   wire cap_nh   = capok && (!ir_v || ir_go_nh);
   wire cap_h    = capok && !ir_v;
   wire cap      = hold_a_l ? cap_h : cap_nh;
@@ -878,7 +1125,7 @@ module tetrium_decode #(
     if (inject && !(flush_front && kill_a)) $fatal(1, "decode: inject without a flush");
     if (flush_front != kill_a) $fatal(1, "decode: flush without a kill");
     // the flags against the direct form: length, end of the sequence, predicted ends
-    if (hv && !fz_w) begin
+    if (hv && !fz_w && !fo_w) begin
       logic [4:0] lim; logic [4:0] lst; logic w_ok, w_pt, w_bad;
       lst = iend - 5'd1;
       lim = !((cb_pt) || (cb ? qe[1] : qe[0]) != 3'd7) && nbv ? (!nb_pt && n2v ? {2'd2, n2_pt ? (cb ? qe[3] : qe[2]) : 3'd7} : {2'd1, cb ? qe[2] : qe[1]}) : {2'd0, cb_e};
@@ -1041,7 +1288,7 @@ module tetrium_decode #(
   wire [ASEL_W-1:0] as_new1 = asel1(aexsele(pg, w0, w1, w2, asele(af1, eab, eai, eas, i_sv, i_s, dss)));
   localparam logic [ASEL_W-1:0] AS_AR = ASEL_W'(7) << AS_AREG;
   always_ff @(posedge clk)
-    if (!rst && ir_issue && !ir_bad && ((as_ref1 ^ as_new1) & ~(as_ref1[AS_AEX] ? '0 : AS_AR)) != '0)
+    if (!rst && ir_issue && !ir_bad && !ir_dk && ((as_ref1 ^ as_new1) & ~(as_ref1[AS_AEX] ? '0 : AS_AR)) != '0)
       $fatal(1, "decode: A selects %h differ from %h (op %h %h %h)", as_new1, as_ref1, w0, w1, w2);
 `endif
 
@@ -1056,10 +1303,11 @@ module tetrium_decode #(
 
 
   // ------------------------------------------------------------ registers
-  wire       sk       = cx_sk && !fz_w;
+  wire       sk       = cx_sk && !fz_w && !fo_w;
   wire       cpt      = cx_pt;
   wire [4:0] n_eoff_c = cpt ? n_eoff_t : cx_n;
   wire [4:0] n_eoff_z = fz_hit ? fz_end : n_eoff_p;       // (fz_w: nothing else is taken)
+  wire [4:0] n_eoff_o = (fo_hit && ir_den) ? (dk_w ? dk_ie : fo_ie) : n_eoff_p;
   wire [4:0] c_skb    = n_skb;
   wire       cons_n   = use_pfx || cap_nh || fz_hit;
   wire       cons_h   = use_pfx || cap_h || fz_hit;
@@ -1072,7 +1320,7 @@ module tetrium_decode #(
   wire       p0f_p = (pr_0f && !fl_q) || (use_pfx && (l_esc || sk0f));
   always_ff @(posedge clk) begin
     // position, skipped prefix (both outcomes of hold_a are formed first; hold_a, the latest, selects last)
-    eoff   <= fz_w ? n_eoff_z : ((hold_a_l ? cap_h : cap_nh) || use_pfx) ? n_eoff_c : n_eoff_p;
+    eoff   <= fz_w ? n_eoff_z : fo_w ? n_eoff_o : ((capok_i && ir_den) || use_pfx) ? n_eoff_c : n_eoff_p;
     eo_os  <= cs_d ^ (hold_a_l ? (cap_h ? sk66 : eos_p) : (cap_nh ? sk66 : eos_p));
     eo_as  <= cs_d ^ (hold_a_l ? (cap_h ? sk67 : eas_p) : (cap_nh ? sk67 : eas_p));
     pr_0f  <= hold_a_l ? (cap_h ? sk0f : p0f_p) : (cap_nh ? sk0f : p0f_p);
@@ -1090,7 +1338,7 @@ module tetrium_decode #(
       fl_q  <= 1'b0;
       iss_q <= cap;
       skq   <= sk && (hold_a_l ? cons_h : cons_n);
-      fz_t  <= fz_done || (fz_t && !(hold_a_l ? cons_h : cons_n));
+      fz_t  <= fz_done || fo_done || (fz_t && !(hold_a_l ? cons_h : cons_n));
       bad_q <= bad;
     end
   end
@@ -1109,6 +1357,8 @@ module tetrium_decode #(
         c_pg       <= 1'b0;
         c_fzp      <= 1'b0;
         c_rid      <= '0;
+        c_fo       <= 1'b0;
+        dk_q       <= '0;
         c_modrm    <= 8'h00;
         // (no constants here, so c_imm / c_disp need no synchronous reset: the stall
         // reaches their enables late)
@@ -1139,11 +1389,13 @@ module tetrium_decode #(
           a_bad_r <= ir_issue && (ir_bad || (ir_fz2 && fz_al));
           a_af    <= af1;
           begin   // captured whenever decode may advance; a_valid qualifies
-            c_op       <= w0;
+            c_op       <= ir_dk ? k_op : w0;
+            dk_q       <= k_dk;
             c_pg       <= pg;
             c_fzp      <= ir_fzp;
+            c_fo       <= ir_fo;
+            c_modrm    <= ir_dk ? k_mrm : w1;
             c_rid      <= (ir_rid && !ir_two) ? RIDER_W'({ir_h2, rider_nv(rider_dec(rwb))}) : '0;
-            c_modrm    <= w1;
             c_disp     <= disp;
             c_imm      <= imm;
             ucnt       <= wb[3][4:0];              // ENTER nesting level
@@ -1196,7 +1448,7 @@ module tetrium_decode #(
   // 0F 38 / E0-FF reads 0F 3F (#UD), as 0F 40-7F does
   wire       esc1  = HAS_FPU && !pg1 && (f0[7:3] == 5'b11011) && !fpnm;
   wire       ud1   = pg1 && (f0[7:6] == 2'b01 || f0[7:5] == 3'b111 || f0 == 8'h38);
-  wire [9:0] da10  = ir_2n ? {1'b0, 8'h90, 1'b0} : fp_v ? {3'b101, 3'd7, 1'b0, fp_2nd, fp_pr, 1'b0} : grp1 ? {3'b101, gsel1, f1[5:3], m3_1} :
+  wire [9:0] da10  = ir_2n ? {1'b0, 8'h90, 1'b0} : fp_v ? {3'b101, 3'd7, 1'b0, fp_2nd, fp_pr, 1'b0} : fo_w ? {3'b101, 3'd7, dk_w ? dk_c[3:1] : {1'b1, fo_k}, dk_w && dk_c[0]} : grp1 ? {3'b101, gsel1, f1[5:3], m3_1} :
                      esc1 ? (m3_1 ? {1'b1, 8'h38, (f0[2:0] == 3'd7) && (f1 == 8'hE0)} : {1'b1, 3'b111, f0[2:0], f1[5:3]}) :
                      ud1 ? {1'b1, 8'h3F, m3_1} : {pg1, f0, m3_1};
   always_ff @(posedge clk) if (ir_dx) dtab <= disp_tab({pm, da10});
@@ -1222,10 +1474,11 @@ module tetrium_decode #(
       i_lock     <= !ir_2n && pfx_lock;
       ir_soff    <= ir_2n ? {1'b0, ir_ie1} : {3'd0, off} - {1'b0, pfx_n};
       ir_h2      <= ir_2n;
-      ir_two     <= !ir_2n && rgo && !rp_ok && !bad_q && !fp_v;
+      ir_two     <= !ir_2n && rgo && !rp_ok && !bad_q && !fp_v && !fo_w;
     end
     if (ir_den) begin
-      for (int k = 1; k < 11; k++) wb[k] <= fw[k];
+      for (int k = 1; k < 16; k++) wb[k] <= fw[k];
+      ir_dk <= 1'b0; ir_dki <= dk_id(dk_s);
       ir_ipos <= (lf.immc == 3'd4) ? {os1, 2'b01} | {1'b0, !os1, 1'b0} : {lf.l4d, 2'd1} + {1'b0, lf.la};
       i_s        <= pfx_s;
       ir_b0      <= hbid + {3'd0, cb};
@@ -1233,8 +1486,8 @@ module tetrium_decode #(
       ir_ie1     <= iend;
       ir_np      <= cb ? qnp[1] : qnp[0];
       ir_off     <= off;
-      ir_pt      <= cpt;
-      ir_rid     <= rgo && !bad_q && !fp_v;
+      ir_pt      <= cpt && !fo_w;
+      ir_rid     <= rgo && !bad_q && !fp_v && !fo_w;
       ir_rk      <= 3'({1'b0, lf.la} + {1'b0, lf.lb} + {1'b0, {1'b0, lf.l4d} + {1'b0, lf.l4i}, 2'b00});
       ir_bad     <= bad_q;
       if (fp_v) begin
@@ -1244,8 +1497,37 @@ module tetrium_decode #(
         ir_m <= 1'b1; ir_sibp <= 1'b1; ir_d4 <= 1'b0; ir_immc <= 3'd3; ir_ipos <= 3'd3;
         pg <= 1'b1; os32 <= 1'b1; as32 <= 1'b1; i_sv <= 1'b0; i_rep <= 2'b00; i_lock <= 1'b0;
         ir_b0 <= fp0.b0; ir_soff <= {3'd0, fp0.off}; ir_iend <= fp0.iend; ir_pt <= 1'b0; ir_bad <= 1'b0; ir_fz <= 1'b1;
-        ir_fzp <= fp_pr; ir_fz2 <= fp_2nd;
-      end else begin ir_fz <= 1'b0; ir_fzp <= 1'b0; ir_fz2 <= 1'b0; end
+        ir_fzp <= fp_pr; ir_fz2 <= fp_2nd; ir_fo <= 1'b0;
+      end else begin
+        ir_fz <= 1'b0; ir_fzp <= 1'b0; ir_fz2 <= 1'b0; ir_fo <= 1'b0;
+        if (dk_w && !bad_q) begin
+          // (its bytes stay as they are: D2 takes it apart by its number)
+          ir_dk <= 1'b1; ir_fz <= 1'b1; pg <= 1'b1; os32 <= 1'b1; ir_iend <= dk_ie;
+          ir_m <= 1'b1; ir_sibp <= (dk_s == DS_S3); ir_d4 <= !(dk_s == DS_H1 || dk_s == DS_S4); ir_immc <= 3'd3; ir_ipos <= dk_ip(dk_s);
+        end else if (fo_w && !bad_q) begin
+          // as an instruction 0F xx (never dispatched there): bit 0 a word, 1 EDX (else ECX), 2 a floor's piece,
+          // 3 set (a fused pixel's: not), 5 no step of EBP.  W1 18 / 1A, S3 1C / 1E (the step constant as a disp32;
+          // W1: imm8), W2 28 ([ESI+ECX], imm32), S1 2C ([EBX]), S2 2F
+          ir_fz <= 1'b1; ir_fo <= 1'b1;
+          pg <= 1'b1; os32 <= !fo_s2; ir_iend <= fo_ie;
+          ir_m <= 1'b1; ir_sibp <= 1'b0; ir_d4 <= 1'b1; ir_immc <= 3'd0; ir_ipos <= 3'd6;
+          for (int k = 0; k < 4; k++) wb[2 + k] <= fo_s3 ? fw[2 + k] : fw[4 + k];
+          wb[0] <= {3'b000, 3'b111, fw[7][1], 1'b0};
+          wb[1] <= 8'h83;
+          if (fo_1) begin
+            wb[0] <= {6'b0001_10, fo_1b, 1'b0};
+            wb[1] <= {2'b10, 1'b0, {2{fo_1b}}, 1'b0, fo_cnt[1:0]};     // (the count: 25, 26, 16)
+            wb[6] <= fo_1b ? fw[10] : 8'h00; ir_immc <= 3'd1;
+          end
+          if (fo_2) begin
+            wb[0] <= 8'h28; wb[1] <= 8'h04; wb[2] <= 8'h0E;
+            for (int k = 0; k < 4; k++) wb[3 + k] <= fw[5 + k];
+            ir_sibp <= 1'b1; ir_d4 <= 1'b0; ir_immc <= 3'd3; ir_ipos <= 3'd3;
+          end
+          if (fo_s1) begin wb[0] <= 8'h2C; wb[1] <= 8'h33; ir_d4 <= 1'b0; end
+          if (fo_s2) begin wb[0] <= 8'h2F; wb[1] <= 8'h93; end
+        end
+      end
     end
     if (rst || kill_a) ir_two <= 1'b0;
   end

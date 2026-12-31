@@ -26,7 +26,7 @@ set_multicycle_path -from {emu:emu|reset*} -hold 1
 # late loads. A store never completes while a late load uses the port (x_tb_q) or in the cycle
 # after it (checked in simulation), so the late load's address never sets the store's hit and way.
 set tet_late {*tetrium_exec:u_exec|x_tb_q* *tetrium_exec:u_exec|ld_lin* *tetrium_exec:u_exec|ld_ppn*}
-set tet_sthv {*tetrium_exec:u_exec|w_hlo* *tetrium_exec:u_exec|w_hhi* *tetrium_exec:u_exec|w_wlo* *tetrium_exec:u_exec|w_whi*}
+set tet_sthv {*tetrium_exec:u_exec|w_hlo* *tetrium_exec:u_exec|w_hhi* *tetrium_exec:u_exec|w_wlo* *tetrium_exec:u_exec|w_whi* *tetrium_exec:u_exec|w_wx*}
 set_false_path -from [get_registers $tet_late] -to [get_registers $tet_sthv]
 
 # CPU (one D-cache tag bank): a line-crossing store's first line is checked a cycle before its second and the result

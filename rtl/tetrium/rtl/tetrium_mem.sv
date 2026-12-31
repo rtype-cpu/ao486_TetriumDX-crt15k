@@ -73,6 +73,7 @@ module tetrium_mem #(
     input  logic        w_hhi,        //                           second word's line
     input  logic [7:0]  w_wlo,        // ... and its way (one-hot)
     input  logic [7:0]  w_whi,
+    input  logic [7:0]  w_wx,         // w_wlo | w_whi
     // the store that was in W last cycle (forwarding: its cache write is not readable yet)
     input  logic        l_st_v,
     input  logic [31:2] l_a0,
@@ -106,7 +107,7 @@ module tetrium_mem #(
     output logic        x_fbg,
     output logic        x_fsame,      // ... and the store in E may touch its line (it waits)
     output logic        x_fvi,        // x_fsame's term without the line compare (exec registers the compare)
-    output logic        w_fhold,      // hold W: its store hits the way being filled (another set)
+    output logic [2:0]  w_fhold,      // hold W (any, with w_v): its store hits the way being filled (another set)
     // prefetch (DC_PF): E uses the late port's tags this cycle; CR0.CD (no fills)
     input  logic        x_tb,         // (also: the E tag port reads the late port's addresses)
     input  logic        x_cd,
@@ -198,13 +199,16 @@ module tetrium_mem #(
   // (the hit vectors are one-hot, w_hlo / w_hhi their ORs; fw one-hot as fw1h: an AND-OR, no 8:1 muxes,
   //  fw -> w_fhold -> hold_w -> hold_e -> decode was a worst path)
   logic [NW-1:0] fw1h;
-  assign w_fhold = `DC_ER && `DC_STF && filling && w_v && |((w_wlo | w_whi) & fw1h);
+  // (fwf: fw1h during a fill, else 0; three parts, one LUT each: hold_w is two LUTs behind registers)
+  logic [7:0] fwf;
+  wire  [7:0] w_fhx = (`DC_ER && `DC_STF) ? w_wx & fwf : 8'd0;
+  assign w_fhold = {|w_fhx[7:6], |w_fhx[5:3], |w_fhx[2:0]};
 `ifdef SIM
   always_ff @(posedge clk)
-    if (!rst && (w_fhold != (`DC_ER && `DC_STF && filling && w_v && ((w_hlo && w_wlo[fw]) || (w_hhi && w_whi[fw])))))
+    if (!rst && ((w_v && |w_fhold) != (`DC_ER && `DC_STF && filling && w_v && ((w_hlo && w_wlo[fw]) || (w_hhi && w_whi[fw])))))
       $fatal(1, "mem: one-hot fill way hold differs");
   always_ff @(posedge clk)
-    if (!rst && filling && fw1h != NW'(1) << fw) $fatal(1, "mem: fw1h differs from fw");
+    if (!rst && ((filling && fw1h != NW'(1) << fw) || fwf != (filling ? 8'(fw1h) : 8'd0))) $fatal(1, "mem: fw1h differs from fw");
 `endif
   logic [3:0]  wbe_e [NW], wbe_o [NW];
   always_comb begin
@@ -870,6 +874,7 @@ module tetrium_mem #(
       st <= S_INIT;
 `endif
       init_cnt <= '0;
+      fwf      <= 8'd0;
       sinv_v   <= 1'b0;
       ia_pend  <= 1'b0;
       fvi      <= 1'b0;
@@ -900,6 +905,7 @@ module tetrium_mem #(
           fcw <= mline[6:2];
           fw  <= vict;
           fw1h <= NW'(1) << vict;
+          fwf  <= 8'(NW'(1) << vict);
           fvi <= ER;
           pf_fill <= !x_fill;
         end else if (ia_pend) begin               // (a requested fill first: E waits for it)
@@ -907,7 +913,7 @@ module tetrium_mem #(
           init_cnt <= '0;
           ia_pend  <= inv_all;
         end
-        S_FILL: if (fill_done) st <= S_FILLTAG;
+        S_FILL: if (fill_done) begin st <= S_FILLTAG; fwf <= 8'd0; end
         default: if (!sinv_v) st <= S_RUN;      // S_FILLTAG: tag written this cycle
       endcase
     end

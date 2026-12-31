@@ -108,6 +108,16 @@ FZP_SEQ = [U(a='EA', mrd=1, e='PASSB', sb='MEM', d1='T0'),
            U(a='FZB', mrd=1, e='PASSB', sb='MEM', d1='T1'),
            U(a='FZ', mrd=1, sec='STDI', e='FZ', sb='MEM', d1='ACC', wr='SEC')]
 FZC_SEQ = [U(a='FZ', mrd=1, sec='STDI', e='FZ', sb='MEM', d1='ACC', wr='SEC')]
+# Pieces of the rolled loops of the original DOOM.EXE (tetrium_decode.sv, "Doom's rolled loops"), one uop
+# each: a store to [EDI+imm8], a load, or neither.  A steps their registers (tetrium_agu.sv, c_fo).
+FO_ST = [U(sec='STDI', e='FZ', sb='REG', wr='SEC')]
+FO_LD = [U(a='EA', mrd=1, e='FZ', sb='MEM', d1='REG')]
+FO_RG = [U(e='FZ', sb='ZERO')]
+# Pieces of the Build engine's loops ("Build's loops"): FO_LD and FO_RG too, a store to the address of a
+# load, or a shift / compare in E.
+DK_ST = [U(a='EA', e='FZ', sb='REG', wr='PRI')]
+DK_STX = [U(a='EA', e='XCHG', sa='FIX', rfix=6, sb='REG', wr='PRI', d2='REG')]        # and ECX = ESI
+DK_SH = [U(e='DK', sa='REG', sb='RM', d1='REG')]
 
 
 # ================================================================= one-byte opcodes
