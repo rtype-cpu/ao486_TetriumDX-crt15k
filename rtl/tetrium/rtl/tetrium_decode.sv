@@ -491,10 +491,13 @@ module tetrium_decode #(
   logic [4:0]   dk_s;
   wire  [127:0] dk_fw = {fw[0], fw[1], fw[2], fw[3], fw[4], fw[5], fw[6], fw[7], fw[8], fw[9], fw[10], fw[11], fw[12], fw[13], fw[14], fw[15]};
   wire  [127:0] dk_ok;
-  for (genvar i = 0; i < 128; i++) begin : g_dk           // (one 6-input LUT per bit)
-    localparam logic [63:0] T = dk_bit(i);
-    assign dk_ok[i] = T[{dk_fw[i], dk_s}];
-  end
+  genvar dki;
+  generate
+    for (dki = 0; dki < 128; dki = dki + 1) begin : g_dk  // (one 6-input LUT per bit)
+      localparam logic [63:0] T = dk_bit(dki);
+      assign dk_ok[dki] = T[{dk_fw[dki], dk_s}];
+    end
+  endgenerate
   logic [3:0]  dk_n1;                            // (length - 1)
   wire  [4:0]  dk_ie = {2'd0, off} + dk_len(dk_s);
   wire  [4:0]  dk_l  = {2'd0, off} + {1'b0, dk_n1};      // its last byte is there, with no predicted-taken end up to it
