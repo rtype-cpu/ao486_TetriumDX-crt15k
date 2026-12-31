@@ -183,10 +183,15 @@ opl3 opl
 
 //------------------------------------------------------------------------------ c/ms
 
-wire cms_rd = (address == 4'h4 || address == 4'hB) && sb_cs && cms_en;
+`ifdef NO_CMS
+wire cms_on = 1'b0;     // no Game Blaster
+`else
+wire cms_on = cms_en;
+`endif
+wire cms_rd = (address == 4'h4 || address == 4'hB) && sb_cs && cms_on;
 wire [7:0] data_from_cms = address[3] ? cms_det : 8'h7F;
 
-wire cms_wr = ~address[3] & sb_cs & cms_en;
+wire cms_wr = ~address[3] & sb_cs & cms_on;
 
 reg [7:0] cms_det;
 always @(posedge clk) if(write && cms_wr && &address[2:1]) cms_det <= writedata;
@@ -204,6 +209,10 @@ always @(posedge clk) begin
 end
 
 wire [7:0] saa1_l,saa1_r;
+wire [7:0] saa2_l,saa2_r;
+`ifdef NO_CMS
+assign {saa1_l, saa1_r, saa2_l, saa2_r} = 32'd0;
+`else
 saa1099 ssa1
 (
 	.clk_sys(clk),
@@ -217,7 +226,6 @@ saa1099 ssa1
 	.out_r(saa1_r)
 );
 
-wire [7:0] saa2_l,saa2_r;
 saa1099 ssa2
 (
 	.clk_sys(clk),
@@ -230,6 +238,7 @@ saa1099 ssa2
 	.out_l(saa2_l),
 	.out_r(saa2_r)
 );
+`endif
 
 wire [8:0] cms_l = {1'b0, saa1_l} + {1'b0, saa2_l};
 wire [8:0] cms_r = {1'b0, saa1_r} + {1'b0, saa2_r};

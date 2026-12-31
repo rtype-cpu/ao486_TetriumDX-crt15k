@@ -915,6 +915,20 @@ sound sound
 	.irq_10_en         (sb_irq_10_en)
 );
 
+`ifdef NO_GUS
+assign gus_readdata = 8'hFF;
+assign gus_wait = 1'b0;
+assign gus_irq = 1'b0;
+assign dma_gus_req = 1'b0;
+assign dma_gus_writedata = 16'd0;
+assign sample_gus_l = 16'd0;
+assign sample_gus_r = 16'd0;
+assign SDRAM_DQ = 16'hZZZZ;
+assign SDRAM_A = 13'd0;
+assign SDRAM_BA = 2'd0;
+assign {SDRAM_DQML, SDRAM_DQMH, SDRAM_nCS, SDRAM_nWE, SDRAM_nRAS, SDRAM_nCAS} = 6'h3F;
+assign {SDRAM_CLK, SDRAM_CKE} = 2'b00;
+`else
 gus gus
 (
 	.clk               (clk_sys),
@@ -957,6 +971,7 @@ gus gus
 	.SDRAM_CKE         (SDRAM_CKE)
 
 );
+`endif
 
 // GUS uses IRQ5 if SB doesn't occupy it, otherwise IRQ7
 assign irq[5]  = (sb_irq_5_en & sb_irq) | (~sb_irq_5_en & gus_irq);
