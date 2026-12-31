@@ -256,15 +256,13 @@ module tetrium_agu #(
   // write select made a path from decode's selects to the A-copy among the slowest)
   logic        aexp_v, aexp_d32;
   logic [2:0]  aexp_r;
+  logic [7:0]  aexp_l, aexp_h;        // (aexp_r one-hot: its low half / its upper half too)
   logic [31:0] aexp_val;
   logic [31:0] gb [8], ga [8];
   always_comb begin
-    for (int i = 0; i < 8; i++) gb[i] = g[i];
-    if (aexp_v) begin
-      gb[aexp_r][15:0] = aexp_val[15:0];
-      if (aexp_d32) gb[aexp_r][31:16] = aexp_val[31:16];
-    end
     for (int i = 0; i < 8; i++) begin
+      gb[i][15:0]  = (aexp_v && aexp_l[i]) ? aexp_val[15:0]  : g[i][15:0];
+      gb[i][31:16] = (aexp_v && aexp_h[i]) ? aexp_val[31:16] : g[i][31:16];
       if (ewh0[3*i])   gb[i][7:0]   = ewv0[7:0];
       if (ewh0[3*i+1]) gb[i][15:8]  = ewv0[15:8];
       if (ewh0[3*i+2]) gb[i][31:16] = ewv0[31:16];
@@ -557,7 +555,6 @@ module tetrium_agu #(
     dk_xr = 32'({xs, xs} >> dk.xr);
     dk_yr = 17'(ys[31:15] >> dk.yr);
     dk_y  = (dk.ysh ? {16'd0, dk_yr[16:1]} : ys) & dk.ym;
-    dk_x  = (dk_xr & dk.xm & {32{!dk.xz}}) | (ys & dk.ym & {32{dk.xo}});
     case (dk.ar)
       3'd1:    dk_as = gb[1];
       3'd2:    dk_as = gb[2];
@@ -570,6 +567,7 @@ module tetrium_agu #(
     dk_ad = (dk.ak == 2'd0) ? c_imm : (dk.ak == 2'd1) ? gb[2] : (dk.ak == 2'd2) ? gb[1] : gb[0];
     dk_ad ^= {32{dk.sub}};
     dk_sum = {1'b0, dk_as} + {1'b0, dk_ad} + 33'(dk.sub || (dk.ac && dk_ci));
+    dk_x  = dk.ca ? dk_sum[31:0] : dk.xo ? xs | (ys & dk.ym) : dk_xr & dk.xm;       // (xz: xm = 0)
     dk_s8  = {1'b0, dk.a8h ? gb[2][15:8] : gb[2][7:0]} + {1'b0, c_imm[7:0]} + 9'(dk.a8h && dk_ci);
     dk_a   = dk.a8 ? {gb[2][31:8], dk_s8[7:0]} : dk.a8h ? {gb[2][31:16], dk_s8[7:0], gb[2][7:0]} : dk_sum[31:0];
     dk_bs  = (dk.br == 3'd6) ? gb[6] : (dk.br == 3'd5) ? gb[5] : gb[2];
@@ -634,7 +632,7 @@ module tetrium_agu #(
     end
     if (dk.w.v) begin                // (EBX, EDX and the others: dk.w)
       cxw  = dk.c1;
-      cxv  = dk.ca ? dk_sum[31:0] : dk_x;
+      cxv  = dk_x;
       siv  = dk.yv ? dk_y : dk_sum[31:0];
       div_ = dk_a;
       spw  = dk.w4;
@@ -1658,6 +1656,8 @@ module tetrium_agu #(
     if (rst || flush_e) aexp_v <= 1'b0;
     else                aexp_v <= adv && !killrep && aex_ok;
     aexp_r   <= areg;
+    aexp_l   <= 8'd1 << areg;
+    aexp_h   <= c_os32 ? 8'd1 << areg : 8'd0;
     aexp_d32 <= c_os32;
     aexp_val <= off;                                   // (LEA: the effective address)
   end

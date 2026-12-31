@@ -315,6 +315,7 @@ module tetrium_decode #(
       endcase
   end
   logic       fz_t;
+  logic [5:0] dk_s;                              // (the piece of Build's and Quake's loops expected next, below)
   wire        fo_w;                              // (see "Doom's rolled loops" below)
   wire        nb_pt  = cb ? qpt[2] : qpt[1];     // the next block / the one after it ends in a predicted-taken branch ...
   wire        n2_pt  = cb ? qpt[3] : qpt[2];
@@ -415,7 +416,7 @@ module tetrium_decode #(
   wire        fo_2  = ({fw[0], fw[1], fw[2], fw[3]} == 32'h8A04_0E81);
   wire        fo_s1 = ({fw[0], fw[1], fw[2], fw[3]} == 32'h0FA4_E916) || ({fw[0], fw[1], fw[2], fw[3]} == 32'h8A33_0FA4);
   wire        fo_s2 = ({fw[0], fw[1], fw[2], fw[3]} == 32'h6689_170F);
-  wire        fo_s3 = ({fw[0], fw[1]} == 16'h81C5) && ({fw[6], fw[7]} != 16'h81C6);
+  wire        fo_s3 = ({fw[0], fw[1]} == 16'h81C5) && ({fw[6], fw[7]} != 16'h81C6) && (dk_s != DS_M2);   // (M2 starts the same)
   wire        pc_en = hv && fzok && !fz_t && !fz_pf && !cb_pt;
   wire        fo_d  = pc_en && (fo_1 || fo_2 || fo_s1 || fo_s2 || fo_s3);
   wire        dk_w;                              // (a piece of Build's loops, below)
@@ -448,7 +449,8 @@ module tetrium_decode #(
   wire        fo_m    = |(fo_is & fo_mk);
   wire        fo_av   = |(fo_is & fo_avk);
   wire        dk_hit, dk_done;
-  wire        fo_hit  = (fo_d && |(fo_is & fo_mk & fo_avk) && !fp_v) || dk_hit;
+  wire        fo_hd   = fo_d && |(fo_is & fo_mk & fo_avk) && !fp_v;
+  wire        fo_hit  = fo_hd || dk_hit;
   wire        fo_done = (fo_d && ((fo_av && !fo_m) || (!cb && fz_x && !fo_av))) || dk_done;
   wire [1:0]  fo_k    = (fo_1 || fo_s2) ? 2'd0 : fo_s3 ? 2'd2 : 2'd1;       // FO_ST, FO_RG, FO_LD
 
@@ -498,8 +500,8 @@ module tetrium_decode #(
   // one taken last (dk_s, tetrium_dk.svh).  Plain instructions may lie between them.  An instruction pair
   // of each loop that went through D2 alone sets dk_s to the piece behind it (dk_at): so a loop is found
   // in its first turn, and again when it is entered elsewhere.  dk_s is a guess, the bytes decide.
-  // With the first two bytes there D1 waits for the rest or gives up (fz_t).
-  logic [5:0]   dk_s;
+  // With the first two bytes there (dk_w) D1 waits for the rest, or gives up when the rest differs (fz_t):
+  // so everything but the taking itself (dk_hit) looks at two bytes only.
   wire  [127:0] dk_fw = {fw[0], fw[1], fw[2], fw[3], fw[4], fw[5], fw[6], fw[7], fw[8], fw[9], fw[10], fw[11], fw[12], fw[13], fw[14], fw[15]};
   wire  [127:0] dk_ok, dq_ok;                    // Build's pieces (0 to 31), Quake's (32 to 47)
   genvar dki;
@@ -518,10 +520,12 @@ module tetrium_decode #(
   wire         dk_av = (dk_l[4:3] == 2'd0) || ((dk_l[4:3] == 2'd1) ? nbv && (!nb_pt || dk_l[2:0] < nb_e) : nbv && !nb_pt && n2v && (!n2_pt || dk_l[2:0] < n2_e));
   // (H5's flags are the rotation's: by 2 and more)
   wire         dk_m  = dk_s[5] ? &dq_ok : &dk_ok && (dk_s[4:0] != DS_H5[4:0] || |fw[10][4:1]);
-  wire         dk_m2 = dk_s[5] ? &dq_ok[127:112] : &dk_ok[127:112];
-  assign       dk_w    = pc_en && (dk_av ? dk_m : dk_m2);
+  assign       dk_w    = pc_en && (dk_s[5] ? &dq_ok[127:112] : &dk_ok[127:112]);
   assign       dk_hit  = pc_en && dk_av && dk_m && !fp_v;
-  assign       dk_done = dk_w && !dk_av && !cb && fz_x;
+  assign       dk_done = dk_w && (dk_av ? !dk_m : !cb && fz_x);
+`ifdef SIM
+  always_ff @(posedge clk) if (!rst && dk_w && (fz_w || fo_d)) $fatal(1, "decode: two kinds of pieces at once");
+`endif
 
   // ------------------------------------------------------------ instruction register (D1 -> D2)
   logic        ir_v;
@@ -659,7 +663,7 @@ module tetrium_decode #(
     endcase
     k_is   = ir_dk && (ir_dki == DK_H3 || ir_dki == DK_H8 || ir_dki == DK_S3 || ir_dki == DK_S4 || ir_dki == DK_V5 || ir_dki == DK_D5);
     k_dk.xr = nx; k_dk.yr = ny[3:0];
-    k_dk.xm = xsh ? 32'hFFFF_FFFF >> nx : mi | {32{!xa}};
+    k_dk.xm = xsh ? 32'hFFFF_FFFF >> nx : (mi | {32{!xa}}) & {32{ir_dki != DK_M8}};      // (M8: XOR EAX,EAX)
     k_dk.ym = mi | {32{!ya}};
     // (in A only what is written counts: the rest as it comes)
     if (!ir_dk) begin k_dk.w = '0; k_dk.c1 = 1'b0; k_dk.w4 = 1'b0; k_dk.av = 1'b0; k_dk.bv = 1'b0; k_dk.xv = 1'b0; k_dk.yv = 1'b0; k_dk.ac = 1'b0; k_dk.a8 = 1'b0; k_dk.a8h = 1'b0; end
@@ -681,7 +685,8 @@ module tetrium_decode #(
     dk_n1 <= dk_go ? dk_l1 : dk_l0;
     dk_ln <= dk_go ? dk_len(dk_s1) : dk_len(dk_s0);
     dk_c  <= dk_go ? {dk_cls(dk_s1), dk_md(dk_s1)} : {dk_cls(dk_s0), dk_md(dk_s0)};
-    if (rst) begin dk_s <= 6'd0; dk_n1 <= 4'(dk_len(6'd0) - 5'd1); dk_ln <= dk_len(6'd0); dk_c <= {dk_cls(6'd0), dk_md(6'd0)}; end
+    // (after a reset W1, whose first two bytes are rare elsewhere)
+    if (rst) begin dk_s <= DS_W1; dk_n1 <= 4'(dk_len(DS_W1) - 5'd1); dk_ln <= dk_len(DS_W1); dk_c <= {dk_cls(DS_W1), dk_md(DS_W1)}; end
   end
   logic [31:0] dw, iw;       // 4 bytes at the displacement / immediate position
   always_comb begin
@@ -1168,7 +1173,7 @@ module tetrium_decode #(
   // (fz_w, fo_w: nothing but the pixel / the piece can be taken)
   wire [4:0] n_eoff_c = pt_end ? n_eoff_t : l_sk ? iend1 : iend;
   wire [4:0] n_eoff_z = fz_hit ? fz_end : n_eoff_p;
-  wire [4:0] n_eoff_o = (fo_hit && ir_den) ? (dk_w ? dk_ie : fo_ie) : n_eoff_p;
+  wire [4:0] n_eoff_o = (fo_hd && ir_den) ? fo_ie : n_eoff_p;
   wire       cons_n   = use_pfx || cap_nh || fz_hit;
   wire       cons_h   = use_pfx || cap_h || fz_hit;
   // prefix state after a capture (only a skipped prefix) / otherwise
@@ -1180,7 +1185,7 @@ module tetrium_decode #(
   wire       p0f_p = (pr_0f && !fl_q) || (use_pfx && (l_esc || sk0f));
   always_ff @(posedge clk) begin
     // position, skipped prefix (both outcomes of hold_a are formed first; hold_a, the latest, selects last)
-    eoff   <= fz_w ? n_eoff_z : fo_w ? n_eoff_o : ((capok_i && ir_den) || use_pfx) ? n_eoff_c : n_eoff_p;
+    eoff   <= dk_go ? dk_ie : fz_w ? n_eoff_z : fo_w ? n_eoff_o : ((capok_i && ir_den) || use_pfx) ? n_eoff_c : n_eoff_p;
     eo_os  <= cs_d ^ (hold_a_l ? (cap_h ? sk66 : eos_p) : (cap_nh ? sk66 : eos_p));
     eo_as  <= cs_d ^ (hold_a_l ? (cap_h ? sk67 : eas_p) : (cap_nh ? sk67 : eas_p));
     pr_0f  <= hold_a_l ? (cap_h ? sk0f : p0f_p) : (cap_nh ? sk0f : p0f_p);
