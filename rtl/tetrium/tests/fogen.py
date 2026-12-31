@@ -20,8 +20,8 @@ def d32(v):
     return (v & 0xFFFFFFFF).to_bytes(4, 'little').hex()
 
 
-W1A = '8bcd81c5{s}8807c1e919'
-W1B = '8bd581c5{s}885f50c1ea19'
+W1A = '8bcd81c5{s}8807c1e9{c}'
+W1B = '8bd581c5{s}885f{o}c1ea{c}'
 W2 = '8a040e81c7{d}'
 S1 = '0fa4e9168a330fa4e906'
 S1F = '8a330fa4e9160fa4e906'
@@ -92,11 +92,14 @@ for L in range(R.randrange(45, 60)):
     if kind == 3 and R.random() < .8:    # (EDI runs away otherwise)
         turn.append('81e7ffff0800 81cf00000800')
     adv = R.choice([0xA0, 1, -1, 0x141]) if R.random() < .9 else 0
+    shc, off = R.choice([(0x19, 0x50), (0x19, 0x50), (0x1a, 0x60), (0x10, 0x60), (R.randrange(1, 32), R.randrange(256))])
+    if shc < 0x13 or R.random() < .1:       # (a wide index: any byte of memory; the source further down)
+        p('    mov $0x70000, %esi')
     body, pat = [], []
     pos = 0
     clean = kind < 3 and R.random() < .6     # the loop as it is
     for x in turn:
-        h = x.format(s=d32(step), d=d32(adv)).replace(' ', '')
+        h = x.format(s=d32(step), d=d32(adv), c=f'{shc:02x}', o=f'{off:02x}').replace(' ', '')
         r = 1 if clean else R.random()
         if r < .05 and x in PIECES:
             h = near(h)

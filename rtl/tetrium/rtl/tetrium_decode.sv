@@ -386,7 +386,8 @@ module tetrium_decode #(
   // with the plain instructions between them.  A piece is captured like an instruction, from the
   // decode window; when its first bytes are there D1 waits for the rest or gives up (fz_t).
   //   W1 8B CD 81 C5 d32 88 07 C1 E9 19      MOV ECX,EBP  ADD EBP,d32  MOV [EDI],AL     SHR ECX,25
-  //      8B D5 81 C5 d32 88 5F 50 C1 EA 19   MOV EDX,EBP  ADD EBP,d32  MOV [EDI+80],BL  SHR EDX,25
+  //      8B D5 81 C5 d32 88 5F d8 C1 EA 19   MOV EDX,EBP  ADD EBP,d32  MOV [EDI+d8],BL  SHR EDX,25
+  //      (the count also 26 or 16: Rise of the Triad)
   //   W2 8A 04 0E 81 C7 d32                  MOV AL,[ESI+ECX]  ADD EDI,d32
   //   S1 0F A4 E9 16 8A 33 0F A4 E9 06       SHLD ECX,EBP,22  MOV DH,[EBX]  SHLD ECX,EBP,6
   //      8A 33 0F A4 E9 16 0F A4 E9 06       the same with the load first
@@ -394,6 +395,7 @@ module tetrium_decode #(
   //   S3 81 C5 d32 81 E1 / E2 FF 0F 00 00    ADD EBP,d32  AND ECX / EDX,0FFFh
   wire        fo_1  = ({fw[0], fw[2], fw[3]} == 24'h8B_81C5) && (fw[1] == 8'hCD || fw[1] == 8'hD5);
   wire        fo_1b = fw[1][4];
+  wire  [7:0] fo_cnt = fo_1b ? fw[13] : fw[12];
   wire        fo_2  = ({fw[0], fw[1], fw[2], fw[3]} == 32'h8A04_0E81);
   wire        fo_s1 = ({fw[0], fw[1], fw[2], fw[3]} == 32'h0FA4_E916) || ({fw[0], fw[1], fw[2], fw[3]} == 32'h8A33_0FA4);
   wire        fo_s2 = ({fw[0], fw[1], fw[2], fw[3]} == 32'h6689_170F);
@@ -405,8 +407,8 @@ module tetrium_decode #(
   always_comb begin
     fo_m = 1'b0; fo_len = 4'd12;
     if (fo_1) begin
-      fo_m   = fo_1b ? ({fw[8], fw[9], fw[10], fw[11], fw[12], fw[13]} == 48'h885F_50C1_EA19)
-                     : ({fw[8], fw[9], fw[10], fw[11], fw[12]} == 40'h8807_C1E9_19);
+      fo_m   = (fo_1b ? ({fw[8], fw[9], fw[11], fw[12]} == 32'h885F_C1EA) && !fw[10][7] : ({fw[8], fw[9], fw[10], fw[11]} == 32'h8807_C1E9)) &&
+               (fo_cnt == 8'd25 || fo_cnt == 8'd26 || fo_cnt == 8'd16);
       fo_len = fo_1b ? 4'd14 : 4'd13;
     end
     if (fo_2)  begin fo_m = (fw[4] == 8'hC7); fo_len = 4'd9; end
@@ -1121,8 +1123,8 @@ module tetrium_decode #(
           wb[1] <= 8'h83;
           if (fo_1) begin
             wb[0] <= {6'b0001_10, fo_1b, 1'b0};
-            wb[1] <= {2'b10, 1'b0, {2{fo_1b}}, 3'd3};
-            wb[6] <= fo_1b ? 8'h50 : 8'h00; ir_immc <= 3'd1;
+            wb[1] <= {2'b10, 1'b0, {2{fo_1b}}, 1'b0, fo_cnt[1:0]};     // (the count: 25, 26, 16)
+            wb[6] <= fo_1b ? fw[10] : 8'h00; ir_immc <= 3'd1;
           end
           if (fo_2) begin
             wb[0] <= 8'h28; wb[1] <= 8'h04; wb[2] <= 8'h0E;

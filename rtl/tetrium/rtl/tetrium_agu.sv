@@ -559,10 +559,10 @@ module tetrium_agu #(
       siw  = 1'b1;
       div_ = cxs;
     end
-    // W1: EBP >> 25; S1, S2: SHLD x,EBP,22 and 6; S3: x & 0FFFh
+    // W1: EBP >> 25 (26, 16); S1, S2: SHLD x,EBP,22 and 6; S3: x & 0FFFh
     if (c_fo) begin
       cxw  = fo_ix && !fo_dx;
-      cxv  = !c_op[2] ? {25'd0, gb[5][31:25]} : c_op[5] ? {fo_x[3:0], gb[5][31:10], gb[5][31:26]} : {20'd0, fo_x[11:0]};
+      cxv  = !c_op[2] ? (c_modrm[1] ? {26'd0, gb[5][31:26]} : c_modrm[0] ? {25'd0, gb[5][31:25]} : {16'd0, gb[5][31:16]}) : c_op[5] ? {fo_x[3:0], gb[5][31:10], gb[5][31:26]} : {20'd0, fo_x[11:0]};
       siw  = fo_bp;                  // (EBP)
       siv  = cxs;
       diw  = fo_di;
@@ -837,7 +837,7 @@ module tetrium_agu #(
     a1p.cxw      = cxw && !killrep;  a1p.cxv = cxv;
     a1p.fz       = a_fz;  a1p.fzs = fz_sp;  a1p.fza = {gb[1][31], gb[2][31], gb[1][4], gb[2][4]};
     a1p.fo       = c_fo;  a1p.fo2 = fo_w2;  a1p.fo1 = fo_bp && !c_op[2];  a1p.foa = c_fo && c_op[5] && c_op[2];
-    if (c_fo) a1p.fza = fo_w2 ? {ga[7][31], c_imm[31], ga[7][4], c_imm[4]} : {1'b0, c_op[2] ? fo_x[4] : gb[5][24], gb[5][4], c_disp[4]};
+    if (c_fo) a1p.fza = fo_w2 ? {ga[7][31], c_imm[31], ga[7][4], c_imm[4]} : {1'b0, c_op[2] ? fo_x[4] : c_modrm[1] ? gb[5][25] : c_modrm[0] ? gb[5][24] : gb[5][15], gb[5][4], c_disp[4]};
     a1p.tgt      = tgt;
     a1p.teq      = t_eq;
     a1p.brlin    = brlin;
@@ -1007,7 +1007,7 @@ module tetrium_agu #(
     n_fzf[2] = bp.fza[1] ^ bp.fza[0] ^ (bp.fzs ? bp.cxv[4] : bp.dvv[4]);
     n_fzf[0] = bp.fzs ? (bp.fza[3] && bp.fza[2]) || ((bp.fza[3] || bp.fza[2]) && !r[31]) : bp.dvv[24];
     n_fzf[5] = bp.fzs && (bp.fza[3] == bp.fza[2]) && (r[31] != bp.fza[3]);
-    // W2: ADD EDI,imm32; W1: SHR x,25 (AF of the ADD EBP); S1, S2: SHLD x,EBP,6; S3: AND x,0FFFh
+    // W2: ADD EDI,imm32; W1: SHR (AF of the ADD EBP); S1, S2: SHLD x,EBP,6; S3: AND x,0FFFh
     if (bp.fo) begin
       r = bp.fo2 ? bp.dvv : bp.cxv;
       n_fzf[4] = r[31];
