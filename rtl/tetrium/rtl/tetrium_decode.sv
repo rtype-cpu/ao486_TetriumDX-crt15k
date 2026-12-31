@@ -599,7 +599,7 @@ module tetrium_decode #(
   // eoff selects one per length k = 1..11 (the instruction's last byte, the byte after it), the
   // length fields then select the instruction's.
   logic [11:1] k_ok, k_pt, k_sk;
-  logic [21:0] gg_ok [2], gg_pt [2];
+  logic [21:0] gg_ok [2], gg_pt [2], gg_lt [2];     // lt: there, and not a predicted-taken end
   always_comb begin
     logic [18:0] g_ok [2], g_pt [2], g_sk [2];
     logic [8:1]  g_s1 [2];
@@ -613,12 +613,13 @@ module tetrium_decode #(
         eq = qpt[c + r/8] && (3'(r) == qe[c + r/8]);
         lt = !qpt[c + r/8] || (3'(r) < qe[c + r/8]);
         px = qpd[c + r/8][(r%8)*PDW] || qpd[c + r/8][(r%8)*PDW + 1];
+        gg_lt[c][r] = (qpt[c + r/8] ? (3'(r) < qe[c + r/8]) : (r >= 16) || (3'(r) <= qe[c + r/8])) && ((r < 8) || ((r < 16) ? a1v : a2v));
         g_ok[c][r] = (r < 8) ? le : (r < 16) ? (a1v && le) : (a2v && lt);
         g_pt[c][r] = (r < 8) ? eq : (r < 16) ? (a1v && eq) : 1'b0;
         g_sk[c][r] = px && ((r < 8) ? (le && !eq) : (r < 16) ? (a1v && le && !eq) : (a2v && lt));
       end
     end
-    for (int c = 0; c < 2; c++) begin gg_ok[c] = '0; gg_pt[c] = '0; gg_ok[c][18:0] = g_ok[c]; gg_pt[c][18:0] = g_pt[c]; end
+    for (int c = 0; c < 2; c++) begin gg_ok[c] = '0; gg_pt[c] = '0; gg_lt[c][21:19] = '0; gg_ok[c][18:0] = g_ok[c]; gg_pt[c][18:0] = g_pt[c]; end
     // g_s1: the same for an instruction of length 1, i.e. behind byte r - 1: not behind an escape (consumed
     // alone, the byte after it is the opcode)
     for (int c = 0; c < 2; c++)
@@ -701,12 +702,12 @@ module tetrium_decode #(
     end
     xj = x2j | x6j;
   end
-  // (r = 1..15; the pair ends within the 11 bytes IR takes: v_go3 at most 3 bytes, v_go2 at most 2)
+  // (r = 1..15; the pair ends within the 11 bytes IR takes: v_g3: at most 3 bytes, behind 6 to 8)
   logic [10:1] kv_go, kv_pt, kv_n [5];
   always_comb begin
     logic [15:0] v_go [2], v_g3 [2], v_g2 [2], v_pt [2], v_n [2][5];
     logic [15:0] v_g1 [2];
-    logic [15:0] sg, s3, s2, sp, s1, sn [5];
+    logic [15:0] sg, s3, sp, s1, sn [5];
     for (int c = 0; c < 2; c++)
       for (int r = 0; r < 16; r++) begin
         logic [4:0] n;
@@ -714,9 +715,9 @@ module tetrium_decode #(
         int p;
         p = c*8 + r;
         // (another instruction than a Jcc that ends at a predicted-taken end goes alone)
-        v_g2[c][r] = (x1[p] && gg_ok[c][r] && !gg_pt[c][r]) || (x2[p] && gg_ok[c][r+1] && !gg_pt[c][r+1]) || (x2j[p] && gg_ok[c][r+1]);
-        v_g3[c][r] = v_g2[c][r] || (x3[p] && gg_ok[c][r+2] && !gg_pt[c][r+2]);
-        v_go[c][r] = v_g3[c][r] || (x5[p] && gg_ok[c][r+4] && !gg_pt[c][r+4]) || (x6[p] && gg_ok[c][r+5] && !gg_pt[c][r+5]) ||
+        v_g2[c][r] = (x1[p] && gg_lt[c][r]) || (x2[p] && gg_lt[c][r+1]) || (x2j[p] && gg_ok[c][r+1]);
+        v_g3[c][r] = v_g2[c][r] || (x3[p] && gg_lt[c][r+2]);
+        v_go[c][r] = v_g3[c][r] || (x5[p] && gg_lt[c][r+4]) || (x6[p] && gg_lt[c][r+5]) ||
                      (x6j[p] && gg_ok[c][r+5]);
         // (behind a one-byte instruction: that byte is no prefix or escape)
         v_g1[c][r] = v_go[c][r] && (p != 0) && !qpd[(p-1+32)/8 % 4][((p+7)%8)*PDW] && !qpd[(p-1+32)/8 % 4][((p+7)%8)*PDW + 1];
@@ -731,28 +732,59 @@ module tetrium_decode #(
       sg[j] = !j4[4] && v_go[eoff[3]][j4[3:0]];
       s1[j] = !j4[4] && v_g1[eoff[3]][j4[3:0]];
       s3[j] = !j4[4] && v_g3[eoff[3]][j4[3:0]];
-      s2[j] = !j4[4] && v_g2[eoff[3]][j4[3:0]];
       sp[j] = !j4[4] && v_pt[eoff[3]][j4[3:0]];
       for (int b = 0; b < 5; b++) sn[b][j] = v_n[eoff[3]][b][j4[3:0]];
     end
     kv_go = '0; kv_pt = '0;
     for (int b = 0; b < 5; b++) kv_n[b] = '0;
-    for (int k = 1; k <= 9; k++) begin
+    for (int k = 1; k <= 8; k++) begin
       logic [3:0] i;
       i = 4'(k) + {2'd0, eoff[1:0]};
-      kv_go[k] = (k == 1) ? s1[i] : (k <= 5) ? sg[i] : (k <= 8) ? s3[i] : s2[i];
+      kv_go[k] = (k == 1) ? s1[i] : (k <= 5) ? sg[i] : s3[i];
       kv_pt[k] = sp[i];
       for (int b = 0; b < 5; b++) kv_n[b][k] = sn[b][i];
     end
   end
-  wire        r_gox, rp_pt;
-  wire  [4:0] rp_n;
+  // Per length k of the first instruction: the end of the pair or of the instruction alone, the next
+  // position (with a skipped prefix) and the predicted end, selected once by the length
+  wire         np1  = cb ? qnp[1][off] : qnp[0][off];     // hint: not a pair last time
+  wire         r_en = prok && !np1;
+  logic [14:0] kx_go, kx_pt, kx_sk, kx_n [5], kx_e [5];
+  always_comb begin
+    kx_go = '0; kx_pt = '0; kx_sk = '0;
+    for (int b = 0; b < 5; b++) begin kx_n[b] = '0; kx_e[b] = '0; end
+    for (int k = 1; k <= 11; k++) begin
+      logic       go;
+      logic [4:0] n, e, m;
+      go = r_en && (k <= 8) && kv_go[(k <= 8) ? k : 10];
+      n  = {2'd0, off} + 5'(k);
+      m  = {2'd0, off} + 5'(k + 1);
+      kx_go[k-1] = go;
+      kx_pt[k-1] = go ? kv_pt[(k <= 8) ? k : 10] : k_pt[k];
+      kx_sk[k-1] = !go && k_sk[k];
+      for (int b = 0; b < 5; b++) begin
+        e[b] = go ? kv_n[b][(k <= 8) ? k : 10] : n[b];
+        kx_e[b][k-1] = e[b];
+        kx_n[b][k-1] = go ? kv_n[b][(k <= 8) ? k : 10] : k_sk[k] ? m[b] : n[b];
+      end
+    end
+    // (longer than the window: never taken, but its end counts for the position checks)
+    for (int k = 12; k <= 15; k++) begin
+      logic [4:0] n;
+      n = {2'd0, off} + 5'(k);
+      for (int b = 0; b < 5; b++) begin kx_e[b][k-1] = n[b]; kx_n[b][k-1] = n[b]; end
+    end
+  end
+  wire        rgo, cx_pt, cx_sk;                // (count only when the first instruction is taken: l_ok)
+  wire  [4:0] cx_n, cx_e;
   wire [15:0] rp_om;                            // the rider's first two bytes
-  tetrium_lsel u_rgo (.v({5'd0, kv_go}), .d4(lf.l4d), .i4(lf.l4i), .la(lf.la), .lb(lf.lb), .y(r_gox));
-  tetrium_lsel u_rpt (.v({5'd0, kv_pt}), .d4(lf.l4d), .i4(lf.l4i), .la(lf.la), .lb(lf.lb), .y(rp_pt));
+  tetrium_lsel u_rgo (.v(kx_go), .d4(lf.l4d), .i4(lf.l4i), .la(lf.la), .lb(lf.lb), .y(rgo));
+  tetrium_lsel u_cpt (.v(kx_pt), .d4(lf.l4d), .i4(lf.l4i), .la(lf.la), .lb(lf.lb), .y(cx_pt));
+  tetrium_lsel u_csk (.v(kx_sk), .d4(lf.l4d), .i4(lf.l4i), .la(lf.la), .lb(lf.lb), .y(cx_sk));
   generate
   for (gp = 0; gp < 5; gp = gp + 1) begin : g_rp
-    tetrium_lsel u_n (.v({5'd0, kv_n[gp]}), .d4(lf.l4d), .i4(lf.l4i), .la(lf.la), .lb(lf.lb), .y(rp_n[gp]));
+    tetrium_lsel u_n (.v(kx_n[gp]), .d4(lf.l4d), .i4(lf.l4i), .la(lf.la), .lb(lf.lb), .y(cx_n[gp]));
+    tetrium_lsel u_e (.v(kx_e[gp]), .d4(lf.l4d), .i4(lf.l4i), .la(lf.la), .lb(lf.lb), .y(cx_e[gp]));
   end
   for (gp = 0; gp < 16; gp = gp + 1) begin : g_ro
     wire [8:0] fb;
@@ -763,8 +795,6 @@ module tetrium_decode #(
     tetrium_lsel u_o (.v({6'd0, fb}), .d4(lf.l4d), .i4(lf.l4i), .la(lf.la), .lb(lf.lb), .y(rp_om[gp]));
   end
   endgenerate
-  wire        np1   = cb ? qnp[1][off] : qnp[0][off];     // hint: not a pair last time
-  wire        rgo   = prok && !np1 && r_gox;    // (counts only when the first instruction is taken: l_ok)
   wire        ld_ok, ld_f, ld_j;
   wire  [7:0] ld_w;
   assign {ld_ok, ld_f, ld_j, ld_w} = lead_dec(pg1, fw[0], fw[1]);
@@ -812,6 +842,10 @@ module tetrium_decode #(
   wire cap_h    = capok && !ir_v;
   wire cap      = hold_a_l ? cap_h : cap_nh;
   assign ir_den = hold_a_l ? !ir_v : (!ir_v || ir_go_nh);   // IR may take a new instruction
+  // ... or goes on to the second of two: the registers that change then take their new value through the
+  // D1 side (ir_2n, early), with the enable of a machine without pairs: seq_more is late
+  wire   ir_2n  = ir_v && ir_two;
+  wire   ir_dx  = hold_a_l ? !ir_v : (!ir_v || !seq_more);
   // (registered: nothing could be consumed last cycle and nothing could change since:
   // no push, no queue / position movement of its own; the core's drain detection only)
   logic d_stq;
@@ -1005,9 +1039,9 @@ module tetrium_decode #(
 
 
   // ------------------------------------------------------------ registers
-  wire       sk       = !rgo && l_sk && !fz_hit;
-  wire       cpt      = rgo ? rp_pt : pt_end;
-  wire [4:0] n_eoff_c = fz_hit ? fz_end : cpt ? n_eoff_t : rgo ? rp_n : l_sk ? iend1 : iend;
+  wire       sk       = cx_sk && !fz_hit;
+  wire       cpt      = cx_pt;
+  wire [4:0] n_eoff_c = fz_hit ? fz_end : cpt ? n_eoff_t : cx_n;
   wire [4:0] c_skb    = n_skb;
   wire       cons_n   = use_pfx || cap_nh || fz_hit;
   wire       cons_h   = use_pfx || cap_h || fz_hit;
@@ -1144,10 +1178,10 @@ module tetrium_decode #(
   // 0F 38 / E0-FF reads 0F 3F (#UD), as 0F 40-7F does
   wire       esc1  = HAS_FPU && !pg1 && (f0[7:3] == 5'b11011) && !fpnm;
   wire       ud1   = pg1 && (f0[7:6] == 2'b01 || f0[7:5] == 3'b111 || f0 == 8'h38);
-  wire [9:0] da10  = (ir_v && ir_two) ? {1'b0, 8'h90, 1'b0} : fp_v ? {3'b101, 3'd7, 1'b0, fp_2nd, fp_pr, 1'b0} : grp1 ? {3'b101, gsel1, f1[5:3], m3_1} :
+  wire [9:0] da10  = ir_2n ? {1'b0, 8'h90, 1'b0} : fp_v ? {3'b101, 3'd7, 1'b0, fp_2nd, fp_pr, 1'b0} : grp1 ? {3'b101, gsel1, f1[5:3], m3_1} :
                      esc1 ? (m3_1 ? {1'b1, 8'h38, (f0[2:0] == 3'd7) && (f1 == 8'hE0)} : {1'b1, 3'b111, f0[2:0], f1[5:3]}) :
                      ud1 ? {1'b1, 8'h3F, m3_1} : {pg1, f0, m3_1};
-  always_ff @(posedge clk) if (ir_den || ir_sp) dtab <= disp_tab({pm, da10});
+  always_ff @(posedge clk) if (ir_dx) dtab <= disp_tab({pm, da10});
   // ------------------------------------------------------------ IR (D1 -> D2)
   always_ff @(posedge clk) begin
     if (rst || kill_a)                  ir_v <= 1'b0;
@@ -1156,22 +1190,29 @@ module tetrium_decode #(
     // (the data registers load whenever IR is free or issuing; ir_v alone waits for cap,
     //  the deepest decision in D1: its fan-out to every IR enable was the slow part.  IR
     //  contents without ir_v are never used)
+    if (ir_dx) begin
+      wb[0]      <= ir_2n ? 8'h90 : fw[0];      // (the first of two goes: next a NOP with the rider)
+      ir_m       <= !ir_2n && (lf.la != 2'd0);
+      ir_sibp    <= !ir_2n && as1 && (lf.la != 2'd0) && f1s;
+      ir_d4      <= !ir_2n && lf.l4d;
+      ir_immc    <= ir_2n ? 3'd0 : lf.immc;
+      pg         <= !ir_2n && pg1;
+      os32       <= ir_2n || os1;
+      as32       <= ir_2n || as1;
+      i_sv       <= !ir_2n && pfx_sv;
+      i_rep      <= ir_2n ? 2'b00 : pfx_rep;
+      i_lock     <= !ir_2n && pfx_lock;
+      ir_soff    <= ir_2n ? {1'b0, ir_ie1} : {3'd0, off} - {1'b0, pfx_n};
+      ir_h2      <= ir_2n;
+      ir_two     <= !ir_2n && rgo && !rp_ok && !bad_q && !fp_v;
+    end
     if (ir_den) begin
-      for (int k = 0; k < 11; k++) wb[k] <= fw[k];
-      ir_m <= (lf.la != 2'd0); ir_sibp <= as1 && (lf.la != 2'd0) && f1s; ir_d4 <= lf.l4d; ir_immc <= lf.immc; ir_ipos <= (lf.immc == 3'd4) ? {os1, 2'b01} | {1'b0, !os1, 1'b0} : {lf.l4d, 2'd1} + {1'b0, lf.la};
-      pg         <= pg1;
-      os32       <= os1;
-      as32       <= as1;
-      i_sv       <= pfx_sv;
+      for (int k = 1; k < 11; k++) wb[k] <= fw[k];
+      ir_ipos <= (lf.immc == 3'd4) ? {os1, 2'b01} | {1'b0, !os1, 1'b0} : {lf.l4d, 2'd1} + {1'b0, lf.la};
       i_s        <= pfx_s;
-      i_rep      <= pfx_rep;
-      i_lock     <= pfx_lock;
       ir_b0      <= hbid + {3'd0, cb};
-      ir_soff    <= {3'd0, off} - {1'b0, pfx_n};
-      ir_iend    <= bad_q ? badpos + 5'd1 : rgo ? rp_n : iend;
+      ir_iend    <= bad_q ? badpos + 5'd1 : cx_e;
       ir_ie1     <= iend;
-      ir_two     <= rgo && !rp_ok && !bad_q && !fp_v;
-      ir_h2      <= 1'b0;
       ir_np      <= cb ? qnp[1] : qnp[0];
       ir_off     <= off;
       ir_pt      <= cpt;
@@ -1187,14 +1228,6 @@ module tetrium_decode #(
         ir_b0 <= fp0.b0; ir_soff <= {3'd0, fp0.off}; ir_iend <= fp0.iend; ir_pt <= 1'b0; ir_bad <= 1'b0; ir_fz <= 1'b1;
         ir_fzp <= fp_pr; ir_fz2 <= fp_2nd;
       end else begin ir_fz <= 1'b0; ir_fzp <= 1'b0; ir_fz2 <= 1'b0; end
-    end
-    if (ir_sp) begin                            // the first of two is gone: a NOP with the rider
-      wb[0] <= 8'h90;
-      ir_m <= 1'b0; ir_sibp <= 1'b0; ir_d4 <= 1'b0; ir_immc <= 3'd0;
-      pg <= 1'b0; i_sv <= 1'b0; i_rep <= 2'b00; i_lock <= 1'b0; os32 <= 1'b1; as32 <= 1'b1;
-      ir_soff <= {1'b0, ir_ie1};
-      ir_h2   <= 1'b1;
-      ir_two  <= 1'b0;
     end
     if (rst || kill_a) ir_two <= 1'b0;
   end
