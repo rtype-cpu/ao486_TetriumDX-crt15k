@@ -805,7 +805,8 @@ module tetrium_mem #(
       fwr[{fill_row[LB-4:0], 1'b0}] <= fwr[{fill_row[LB-4:0], 1'b0}] || fill_hm[0];
       fwr[{fill_row[LB-4:0], 1'b1}] <= fwr[{fill_row[LB-4:0], 1'b1}] || fill_hm[1];
     end
-  wire fj_ok = ER && filling && !fvi && !fsn && !fsn_now;
+  // (any snoop this cycle, not only one of the line (fsn_now): its compare was too late for E's next tag pass)
+  wire fj_ok = ER && filling && !fvi && !fsn && !snp_v;
   wire fj_l0 = x_lin[31:LB] == fl[31:LB];
   wire fj_l1 = x_lin4[31:LB] == fl[31:LB];
   always_comb begin
