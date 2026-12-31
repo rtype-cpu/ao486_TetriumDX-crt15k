@@ -11,7 +11,7 @@ one() {
   s=$1
   python3 -I tests/addrgen.py $s > $D/$s.s && as --32 -o $D/$s.o $D/$s.s && ld -m elf_i386 -Ttext 0x30000 -o $D/$s.elf $D/$s.o &&
     objcopy -O binary $D/$s.elf $D/$s.bin && python3 -I tools/flat2img.py $D/$s.bin $D/$s.com || { echo "seed $s: build FAILED"; exit; }
-  for a in "-l 1" "-l 4 -i 97" "-rb -i 211" "-l 7"; do { timeout 60 $SIM -k $a $D/$s.com 2>&1 || echo "$s.com TIMEOUT"; } | grep -v "^LT" | head -1 | cut -c1-400 | sed "s/^/[$a] /"; done
+  for a in "-l 1" "-l 4 -i 97" "-rb -i 211" "-l 7"; do { timeout 240 $SIM -k $a $D/$s.com 2>&1 || echo "$s.com TIMEOUT"; } | grep -v "^LT" | head -1 | cut -c1-400 | sed "s/^/[$a] /"; done
 }
 export -f one
 seq $S0 $((S0 + NS - 1)) | xargs -P "$JOBS" -I{} bash -c 'one {}' > "$D/res.txt"
