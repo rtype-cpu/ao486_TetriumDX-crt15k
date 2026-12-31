@@ -209,7 +209,7 @@ module tetrium_core #(
   logic [31:0] m_data, x_data;
   logic [3:0] x_hb;
   logic m_ldwait, x_act, x_hit, x_cached, x_fill, x_fill_done, du_req;
-  logic x_fbg, x_fsame, x_fvi, dc_whold, x_tb, x_cd;
+  logic x_fbg, x_fsame, x_fvi, x_tb, x_cd;
   logic x_mcl, x_skip, x_frdy;   // (M3: a clean miss seen in M, E skips its re-read; a running fill's words written)
   logic [3:0] x_mhb;
   logic [3:0] x_fcov;
@@ -243,6 +243,8 @@ module tetrium_core #(
   logic        ss_snap, ss_rest;
   logic w_nowr;
   logic w_v, w_two, w_hlo, w_hhi, e_st_hlo, e_st_hhi, w_nwlo, w_nwhi;
+  logic [2:0] dc_whold;
+  logic [7:0] w_wx;
   logic [7:0] w_wlo, w_whi, e_st_wlo, e_st_whi;   // D-cache ways (one-hot)
   logic [1:0] w_sz;
   logic [31:0] e_st_lin;
@@ -538,7 +540,7 @@ module tetrium_core #(
       .m_ppn(m_pppn), .m_pok, .m_pcd(m_ppcd), .m_rp, .pg(e_pgq), .e_st_xp, .e_st_fx, .m_noacc,
       .hold_e, .hold_e_d, .flush_e(flush_r), .hold_m, .hold_m_d, .m_adv,
       .e_st_v, .e_st_a0, .e_st_a1, .e_st_be0, .e_st_be1,
-      .w_v, .w_a0, .w_a1, .w_be0, .w_be1, .w_d, .w_hlo, .w_hhi, .w_wlo, .w_whi,
+      .w_v, .w_a0, .w_a1, .w_be0, .w_be1, .w_d, .w_hlo, .w_hhi, .w_wlo, .w_whi, .w_wx,
       .l_st_v, .l_a0, .l_a1, .l_be0, .l_be1, .l_d,
       .e_st_lin, .e_st_lin4, .e_st_rc, .e_thi, .e_st_hlo, .e_st_hhi, .e_st_wlo, .e_st_whi,
       .x_act, .x_lin, .x_lin4, .x_sz, .x_pcd, .x_data, .x_hit, .x_hb, .x_cached, .x_fill, .x_fill_done, .x_fbg, .x_fsame, .x_fvi, .x_tb, .x_cd, .x_fcov, .x_fdat, .x_mcl, .x_mhb, .x_skip, .x_frdy,
@@ -565,7 +567,7 @@ module tetrium_core #(
       .e_gpr, .e_seg, .e_df, .e_t0, .e_byp_t0, .e_t1, .e_byp_t1, .e_idtb, .e_gdtb, .e_ldtb, .e_trb, .e_trl, .e_tss32, .e_ldtw, .a_ssbase, .a_sacc, .e_flags, .e_ip, .e_pm, .e_cpl, .e_csd, .e_iochk, .e_pgq, .e_cr0, .e_sysdbg(dbg_sys),
       .ewh0, .ewh1, .ewv0, .ewv1,
       .esw_en, .esw_r, .esw_k, .esw_base, .esw_lim, .esw_acc, .esw_db, .esw_nul, .edf_en, .edf_v, .ss_snap, .ss_rest,
-      .e_st_lin, .e_st_lin4, .e_st_rc, .e_thi, .e_st_hlo, .e_st_hhi, .e_st_wlo, .e_st_whi, .w_hlo, .w_hhi, .w_wlo, .w_whi, .w_nwlo, .w_nwhi,
+      .e_st_lin, .e_st_lin4, .e_st_rc, .e_thi, .e_st_hlo, .e_st_hhi, .e_st_wlo, .e_st_whi, .w_hlo, .w_hhi, .w_wlo, .w_whi, .w_wx, .w_nwlo, .w_nwhi,
       .w_v, .w_lin, .w_lin4, .w_sz, .w_data, .w_two, .w_nowr, .w_d,
       .flush_r, .rd_fetch, .rd_csb(rd_cs), .rd_ip, .rd_inject, .rd_injid, .rd_imm, .rd_ips, .rd_ipn, .rd_os32, .rd_op, .rd_int, .rd_ecvx, .rd_cnt,
       .rd_stop,
@@ -630,9 +632,13 @@ module tetrium_core #(
   end
   endgenerate
 
+  // (hold_w, two LUTs behind registers: these three, then w_v and the buffer's own flag)
+  (* keep = "true" *) wire hw_a = dc_whold[0];
+  (* keep = "true" *) wire hw_b = dc_whold[1];
+  (* keep = "true" *) wire hw_c = dc_whold[2] || smc_hold;
   tetrium_wb #(.CACHEABLE(CACHEABLE), .WCOMB(WCOMB), .MT_N(MT_N), .MT_BASE(MT_BASE), .MT_MASK(MT_MASK), .MT_TYPE(MT_TYPE)) u_wb (
       .clk, .rst,
-      .w_v, .w_lin, .w_lin4, .w_sz, .w_data, .w_two, .w_nowr, .hold_w, .ext_hold(smc_hold || dc_whold),
+      .w_v, .w_lin, .w_lin4, .w_sz, .w_data, .w_two, .w_nowr, .hold_w, .ext_hold(hw_a || hw_b || hw_c),
       .w_skip0(w_nwlo), .w_skip1(w_nwhi),
       .w_a0, .w_a1, .w_be0, .w_be1, .w_d,
       .l_st_v, .l_a0, .l_a1, .l_be0, .l_be1, .l_d,

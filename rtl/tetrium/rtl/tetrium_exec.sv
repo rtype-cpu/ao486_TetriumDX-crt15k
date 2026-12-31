@@ -244,6 +244,7 @@ module tetrium_exec #(
     output logic        w_hhi,
     output logic [7:0]  w_wlo,
     output logic [7:0]  w_whi,
+    output logic [7:0]  w_wx,           // w_wlo | w_whi, registered
     output logic        w_nwlo,         // CR0.NW && w_hlo / w_hhi (E9: a W register, not cr0 -> W)
     output logic        w_nwhi,
     // to W stage
@@ -1375,7 +1376,7 @@ module tetrium_exec #(
 `ifdef SIM
   // the D-cache's store hit check shares the late port's tag read port (x_tb cycles); nor does a
   // store complete in the cycle after one: the timing exceptions x_tb_q / ld_lin / ld_lin4 /
-  // ld_ppn -> w_hlo / w_hhi / w_wlo / w_whi (ao486.sdc) rely on both
+  // ld_ppn -> w_hlo / w_hhi / w_wlo / w_whi / w_wx (ao486.sdc) rely on both
   logic x_tb_p;
   always_ff @(posedge clk) begin
     x_tb_p <= x_tb;
@@ -3737,6 +3738,7 @@ module tetrium_exec #(
       w_nwhi <= cr0[29] && e_st_hhi;
       w_wlo  <= sxs ? sx_w : e_st_wlo;
       w_whi  <= e_st_whi;
+      w_wx   <= (sxs ? sx_w : e_st_wlo) | e_st_whi;
     end
   end
 

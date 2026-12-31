@@ -960,7 +960,11 @@ module tetrium_decode #(
   // (a flush empties the queue and IR whatever D1 does in its cycle)
   wire ir_go_nh = ir_v && !seq_more;
   assign ir_issue = ir_go_nh && !hold_a_l;
-  wire use_pfx  = hv && l_pfx && !bpfx && !fo_w;
+  // (fo_d, not fo_w: no piece of Build's loops starts with a prefix)
+  wire use_pfx  = hv && l_pfx && !bpfx && !fo_d;
+`ifdef SIM
+  always_ff @(posedge clk) if (!rst && hv && l_pfx && dk_w) $fatal(1, "decode: a prefix taken for a piece");
+`endif
   wire capok_i  = hv && !l_pfx && !bpfx && l_ok && !fz_w && !fo_w && !fp_v;
   wire capok    = capok_i || fo_hit;
   wire cap_nh   = capok && (!ir_v || ir_go_nh);

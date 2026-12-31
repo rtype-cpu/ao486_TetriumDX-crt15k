@@ -1428,7 +1428,7 @@ module tetrium_agu #(
                                       input logic en);
     logic [4:0] s0, s1; logic [5:0] s1x; logic [12:0] lo; logic [43:0] a0, b0, a1, b1, xe, xo, r;
     logic pa, me, mo, ce, co, ke, ko; logic [3:0] st;
-    lo = {1'b0, bs[11:0]} + {1'b0, of[11:0]};
+    lo = bs[12:0] + of[12:0];                    // (its bit 12 is the set's parity: one adder, not two in a row)
     s0 = {1'b0, bs[15:12]} + {1'b0, of[15:12]};
     s1x = {1'b0, bs[15:12], 1'b1} + {1'b0, of[15:12], 1'b1};
     s1 = s1x[5:1];
@@ -1446,7 +1446,7 @@ module tetrium_agu #(
     xo = {44{en}} & (mo ? b1 : b0);
     ke = me ? lp_ok(a1[41:0], user, wr, wpb) : lp_ok(a0[41:0], user, wr, wpb);
     ko = mo ? lp_ok(b1[41:0], user, wr, wpb) : lp_ok(b0[41:0], user, wr, wpb);
-    pa = lo[12] ^ s0[0];
+    pa = lo[12];
     r = pa ? xo : xe;
     st = pa ? {s0[3:1], 1'b1} : {s1[3:1], 1'b0};
     return {!w0o && (pa ? b1[42] : a1[42]), pa ? b0[42] : a0[42], pa ? ko : ke,
