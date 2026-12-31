@@ -236,7 +236,8 @@ module tetrium_decode #(
     logic       l4d, l4i;
     logic [2:0] immc;
   } lf_t;
-  lf_t lfp [16];
+  // Both opcode pages are prepared; the page (pr_0f) is known late and selects last.
+  lf_t lfp [16], lfq [16];     // one-byte opcodes; 0F page (praw: the same in both)
   always_comb begin
     logic [24*PDW-1:0] three;
     logic [191:0]      thrd;
@@ -245,15 +246,17 @@ module tetrium_decode #(
     for (int p = 0; p < 16; p++) begin
       logic [PDW-1:0] a0, a1;
       logic [7:0] b1, b2;                           // modrm and SIB candidates
-      logic       m, ob, d5;
-      logic [2:0] ic, im;
+      logic       m, m2, ob, d5, d4;
+      logic [2:0] ic, im, ic2;
+      logic [1:0] ml;
       a0 = three[p*PDW +: PDW];
       a1 = three[(p+1)*PDW +: PDW];
       ob = thrd[p*8];                               // opcode bit 0 (group 3: ib / iz)
       b1 = thrd[(p+1)*8 +: 8];
       b2 = thrd[(p+2)*8 +: 8];
-      m  = pg1 ? a0[6] : a0[2];
-      ic = pg1 ? ((a0[8:7] == 2'd1) ? 3'd1 : (a0[8:7] == 2'd2) ? 3'd3 : 3'd0) : a0[5:3];
+      m  = a0[2]; m2 = a0[6];
+      ic = a0[5:3];
+      ic2 = (a0[8:7] == 2'd1) ? 3'd1 : (a0[8:7] == 2'd2) ? 3'd3 : 3'd0;
       d5 = (b1[7:6] == 2'd0) && a1[9] && (b2[2:0] == 3'd5);       // SIB base 5 with mod 0
       case (ic)
         3'd1: im = 3'd1;
@@ -266,16 +269,23 @@ module tetrium_decode #(
         default: im = 3'd0;
       endcase
       lfp[p].praw = a0[0] || a0[1];
-      lfp[p].la   = !m ? 2'd0 : as1 ? 2'd1 + 2'(a1[9]) + 2'(b1[7:6] == 2'd1)
-                              : (b1[7:6] == 2'd1) ? 2'd2 : a1[10] ? 2'd3 : 2'd1;
-      lfp[p].l4d  = m && as1 && (a1[11] || d5);
+      ml = as1 ? 2'd1 + 2'(a1[9]) + 2'(b1[7:6] == 2'd1) : (b1[7:6] == 2'd1) ? 2'd2 : a1[10] ? 2'd3 : 2'd1;
+      d4 = as1 && (a1[11] || d5);
+      lfp[p].la   = m ? ml : 2'd0;
+      lfp[p].l4d  = m && d4;
+      lfq[p].praw = lfp[p].praw;
+      lfq[p].la   = m2 ? ml : 2'd0;
+      lfq[p].l4d  = m2 && d4;
+      lfq[p].lb   = (ic2 == 3'd1) ? 2'd1 : (ic2 == 3'd3 && !os1) ? 2'd2 : 2'd0;
+      lfq[p].l4i  = (ic2 == 3'd3) && os1;
+      lfq[p].immc = ic2;
       lfp[p].lb   = im[1:0];
       lfp[p].l4i  = im[2];
       lfp[p].immc = ic;
     end
   end
   lf_t       lf;
-  assign     lf      = lfp[eoff[3:0]];
+  assign     lf      = pg1 ? lfq[eoff[3:0]] : lfp[eoff[3:0]];
   wire       f1s     = (fw[1][7:6] != 2'd3) && (fw[1][2:0] == 3'd4);   // a modrm byte with a SIB byte (32-bit addressing)
   wire       l_pfx   = lf.praw && !pg1;          // prefix or escape: consumed alone
   wire       l_esc   = l_pfx && pc0f(pcode(f0));
