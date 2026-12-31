@@ -112,8 +112,8 @@ for blk in range(40):
             p(f'    {R.choice(["movb", "movw", "movl", "movl", "addl"])} $5, {d}(%{x})' if PG and R.random() < .3 else f'    {R.choice(["mov", "movzbl", "movzwl", "cmp"])} {d}(%{x}), %{q}')
         m, wide = make(x)
         u, v = use(x)
-        if wide and any(str(k) in ' '.join(u) for k in range(D - 64, D + 1024)): m.append(f'and $0x1fff, %{x}')
-        if any(str(k) in ' '.join(m + u) for k in range(D - 64, D + 1024)):          # stores stay in the scratch area
+        if wide and any(str(k) in ' '.join(u) for k in range(D - 256, D + 1024)): m.append(f'and $0x1fff, %{x}')
+        if any(str(k) in ' '.join(m + u) for k in range(D - 256, D + 1024)):          # stores stay in the scratch area
             for r_ in A: p(f'    and $0x1fff, %{r_}')
         for z in m: p('    ' + z)
         for z in range(R.choice([0, 0, 0, 0, 1, 1, 2])): p('    ' + filler(x))
