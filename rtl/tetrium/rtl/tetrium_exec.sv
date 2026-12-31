@@ -178,6 +178,7 @@ module tetrium_exec #(
     output logic        e_byp_32,
     output logic        e_byp_8,
     output logic [31:0] e_byp_d,
+    output logic        e_wpend,        // a GPR write of the uop that just left E (pend)
     output logic        e_st_v,
     output logic [31:2] e_st_a0,        // aligned words of the store in E and their byte enables
     output logic [31:2] e_st_a1,
@@ -3024,6 +3025,7 @@ module tetrium_exec #(
   assign e_byp_32 = ld32;
   assign e_byp_8  = ld8;
   assign e_byp_d  = mdat;
+  assign e_wpend  = pend;
   wire ext_int  = complete && !do_inj && want_int;
   // priority at an instruction end (i486 / SDM): the debug traps of the instruction (TF,
   // data breakpoint, T bit) first, then NMI, then INTR; those stay pending and are taken
