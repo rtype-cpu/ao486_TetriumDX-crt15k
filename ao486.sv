@@ -359,7 +359,10 @@ assign VGA_F1 = 0;
 assign VGA_SL = 0;
 assign VGA_SCALER = ~tv15_en;
 assign CLK_VIDEO = clk_vga;
-assign CE_PIXEL = vga_ce;
+// The TV raster has its own pixels: with the VGA's pixel enable the scaler counted 1280 or 1281 dots
+// in a line of a 320-dot mode, 15 or 16 bursts of its memory, and the HDMI picture slipped by a burst.
+wire tv_ce;
+assign CE_PIXEL = tv15_en ? tv_ce : vga_ce;
 
 wire [7:0] r,g,b;
 wire       HSync,VSync;
@@ -392,7 +395,7 @@ wire [7:0] R,G,B;
 gamma_fast gamma
 (
 	.clk_vid(CLK_VIDEO),
-	.ce_pix(CE_PIXEL),
+	.ce_pix(vga_ce),
 
 	.gamma_bus(gamma_bus),
 
@@ -436,7 +439,7 @@ vga_tv15 #(.CLK_RATE(90000000)) vga_tv15
 	.force_safe(tv_fb_s[1]),
 	.ilace_active(tv_ilace),
 
-	.ce(CE_PIXEL),
+	.ce(vga_ce),
 	.r(g_r),
 	.g(g_g),
 	.b(g_b),
@@ -445,6 +448,7 @@ vga_tv15 #(.CLK_RATE(90000000)) vga_tv15
 	.de(g_de),
 
 	.alt_en(),
+	.alt_ce(tv_ce),
 	.alt_r(tv_r),
 	.alt_g(tv_g),
 	.alt_b(tv_b),

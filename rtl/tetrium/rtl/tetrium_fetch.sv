@@ -787,9 +787,9 @@ module tetrium_fetch #(
 
   // ---------------------------------------------------------------- snoop
   // External writes and this CPU's stores invalidate matching I-cache lines.
-  // A store that hits a valid line is self-modifying code: smc_hit makes E
-  // refetch after its instruction boundary, so instructions fetched before the
-  // store are not executed; fills wait for the store buffer.
+  // A store that hits a valid line is self-modifying code: when blocks of that line may be in the
+  // pipeline (pl_*), smc_hit makes E refetch after its instruction boundary, so instructions
+  // fetched before the store are not executed; fills wait for the store buffer.
   logic [INW-1:0] inv_wv;
   logic [ISETB-1:0] inv_idx;
   logic [ITAGB-1:0] fill_tag;
@@ -809,6 +809,24 @@ module tetrium_fetch #(
     else if (lk_w) begin eh1_q <= hw0; eh_x <= 1'b0; end
   wire  ws_h0 = wsn_v && |eh0_q;
   wire  ws_h1 = wsn_v && |eh1_q;
+  // The sets of the last 16 blocks pushed (slot: the snapshot id): the block queue, decode and the
+  // stages up to E hold fewer.  A game that patches the drawing loop it calls next changes a line
+  // none of them is from: then the update alone does, without a refetch.  The slot of the next block
+  // follows f_lin, pushed or not.  A store is compared in E, and in W with the blocks pushed meanwhile
+  // (none is once the update is pending); one that spans two lines always refetches.
+  logic [ISETB-1:0] pl_set [16];
+  logic             pl_q;
+  logic             pl_e;
+  wire              pl_w = (f_lin[IWB-1:LB] == wsn_l0[IWB-1:LB]);
+  always_comb begin
+    pl_e = (f_lin[IWB-1:LB] == est_l0[IWB-1:LB]);
+    for (int i = 0; i < 16; i++) if (pl_set[i] == est_l0[IWB-1:LB]) pl_e = 1'b1;
+  end
+  initial for (int i = 0; i < 16; i++) pl_set[i] = '0;
+  always_ff @(posedge clk) begin
+    pl_set[bwp] <= f_lin[IWB-1:LB];
+    pl_q <= !hold_w ? pl_e : (pl_q || pl_w);
+  end
   // The ways to update: the same hits, less a way whose line was replaced since the lookup (a store
   // can wait in W while a fill ends; the refetch is still asked for).  A lookup in the tag write's
   // cycle sees the old tag: the store is in W in the next cycle, S_RETRY.
@@ -852,7 +870,7 @@ module tetrium_fetch #(
   wire  w_fl1 = w_occ && w_two && sl(w_lin4[31:4], fill_line);
   wire  pois_n = pois || w_fl0 || w_fl1;
   wire  fill_hit_sn = snp_v && (snp_line[31:LB] == fill_line[31:LB]);
-  assign smc_hit  = ws_h0 || ws_h1;
+  assign smc_hit  = (ws_h0 && (pl_q || pl_w)) || ws_h1;
   // (blocks of that line fetched along a predicted path before the snoop may already
   // be in the pipeline: E refetches at the next instruction boundary, as for a store.
   // A real 486 fetches past a jump only once it executes, so DMA'd code is always seen)
@@ -863,12 +881,14 @@ module tetrium_fetch #(
   assign smc_hold = smc_hold_q || eh_x;
 `ifdef SIM
   // (statistics: stores accepted from W, and those that spanned two lines: one W cycle each)
-  longint st_n = 0, st_x = 0;
+  longint st_n = 0, st_x = 0, st_c = 0, st_r = 0;
   always_ff @(posedge clk) begin
     if (wsn_v) st_n <= st_n + 1;
     if (lk_w) st_x <= st_x + 1;
+    if (ws_h0 || ws_h1) st_c <= st_c + 1;
+    if (smc_hit) st_r <= st_r + 1;
   end
-  final if (st_n != 0) $display("fetch: %0d stores, %0d spanning two lines (one W cycle each)", st_n, st_x);
+  final if (st_n != 0) $display("fetch: %0d stores, %0d spanning two lines (one W cycle each), %0d into cached code, %0d refetches for them", st_n, st_x, st_c, st_r);
 `endif
   always_ff @(posedge clk) begin
     if (rst) begin

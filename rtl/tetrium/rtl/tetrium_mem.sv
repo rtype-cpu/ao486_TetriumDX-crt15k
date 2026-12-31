@@ -384,7 +384,7 @@ module tetrium_mem #(
   // (M3b: a late load of the line being filled hits the fill's way once the words it needs are written (fj_*))
   logic fj_lo, fj_hi;
   logic xh_lo;      // first line hit of the last E re-read (registered); M's when the uop moved to E (M3: no re-read, a miss)
-  wire [NW-1:0] xhv = ehv | ((e_thi ? fj_hi : fj_lo) ? fw1h : '0);   // (E samples it only when !pfl)
+  wire [NW-1:0] xhv = (ehv & ~(filling ? fw1h : '0)) | ((e_thi ? fj_hi : fj_lo) ? fw1h : '0);   // (E samples it only when !pfl)
   wire xh0 = |xhv;
   assign e_st_hlo = |ehv;
   assign e_st_hhi = |ehv;
@@ -465,7 +465,7 @@ module tetrium_mem #(
   always_ff @(posedge clk) begin
     xs_v <= !rst && rx && x_act && x_tb && (e_thi || !x_xline);    // (the last tag pass)
     xs_d <= xs_n;
-    xs_h <= x_hit && !fj_lo && !fj_hi;    // (M3b: a joined fill's word may be written at the first read's edge)
+    xs_h <= x_hit && !fj_lo && !fj_hi && !x_fbg;    // (M3b: a joined fill's word may be written at the first read's edge)
     if (!rst && xs_v && xs_h && (x_data !== xs_d || !rx)) $fatal(1, "mem: late load data differs from the single-cycle select (%08x)", x_lin);
   end
 `endif
@@ -589,7 +589,9 @@ module tetrium_mem #(
   // (ok_nx: except an x87 store in E waiting for its data, e_st_fx: such a store holds E, so the load
   //  is held in M (dsaved, dsok by ok_nx), waits there and takes the store's bytes by m_fwd when E
   //  moves on, instead of E's late path; without an FPU e_st_fx is 0 and ok_nx = ok_now)
-  wire ok_nx    = cached && h_m && !m_xline && !rx && m_pok &&
+  logic        m_fwn, m_fcap;
+  logic [31:0] m_fdat;
+  wire ok_nx    = cached && h_m && !m_fwn && !m_xline && !rx && m_pok &&
                   !(e_st_xp && !e_st_fx) && !fbad;
   assign ok_now   = ok_nx && !e_st_fx;
 
@@ -615,6 +617,10 @@ module tetrium_mem #(
       dsok   <= ok_nx && !snp_v && !sinv_v;
       dsave  <= m_data;           // (= the cache / forwarded bytes: dsaved is clear)
     end else if (snp_v) dsok <= 1'b0;
+    else if (m_fcap) begin
+      dsok  <= 1'b1;
+      dsave <= m_fdat;
+    end
   end
   // M's load data in one AND-OR per byte: the ways' bytes (selected by the partial tag compare alone: M4, the access is
   // in lin's line, the select is per way), the forwarded bytes and the saved data (their selects are early).  Was:
@@ -760,7 +766,9 @@ module tetrium_mem #(
     end else if (st == S_FILLTAG) begin
       tag_we = 1'b1; tag_wv[fw] = 1'b1; tag_wd = {!(fsn || fsn_now), fl[31:WAYB]};
     end else if (fvi) begin
-      tag_we = 1'b1; tag_wv[fw] = 1'b1; tag_wd = '0;
+      // (the new line's tag at once: M loads hit the words written so far, m_fwn; E's own checks leave
+      //  the way out until its words are there, xhv, and no store reaches the line before the end, x_fsame)
+      tag_we = 1'b1; tag_wv[fw] = 1'b1; tag_wd = {!(fsn || fsn_now), fl[31:WAYB]};
     end
   end
   assign x_fill_done = ftag;
@@ -801,6 +809,22 @@ module tetrium_mem #(
     fj_hi = fj_ok && fj_l1 && fwr[x_lin4[LB-1:2]];
   end
   assign x_frdy = xh_lo ? fj_hi : fj_lo;
+  // (c) M: a load whose set is the running fill's (set compare alone) hits only words written before its
+  //     read was launched (fwr one cycle later); a hit in another way then waits too, E re-reads it
+  logic [LW-1:0] fwr_q;
+  always_ff @(posedge clk) fwr_q <= fwr;
+  assign m_fwn = x_fbg && (m_lin[WAYB-1:LB] == fl[WAYB-1:LB]) &&
+                 !(fwr_q[m_lin[LB-1:2]] && (!m_two || fwr_q[m_lin4[LB-1:2]]));
+  // (d) a load held in M (its read missed: dsaved, dsok clear) of a word the fill brings now takes it into
+  //     dsave: usually the next access after the one E waits for
+  logic m_fm;                       // the load in M is of the line being filled, its bytes in one row (registered)
+  wire [2:0] m_o3 = m_lin[2:0];
+  always_ff @(posedge clk)
+    m_fm <= !rst && !flush_e && m_valid && !m_adv && !m_rp && mrd && dsaved && cached && m_pok && filling &&
+            (p_a0[31:LB] == fl[31:LB]) && ({1'b0, m_o3} + {1'b0, szl(m_sz)} <= 4'd7);
+  assign m_fcap = m_fm && filling && fill_we && (&fill_hm) && (fill_row[LB-4:0] == m_lin[LB-1:3]) && dsaved && !dsok &&
+                  !m_rp && !w_v && !l_st_v && !e_st_xp && !snp_v && !sinv_v && !fsn;
+  assign m_fdat = 32'({fill_data} >> {m_o3, 3'b000});
 `ifdef SIM
   always_ff @(posedge clk)
     if (!rst && x_skip && !xm_v) $fatal(1, "mem: M3 skip without a valid M check");

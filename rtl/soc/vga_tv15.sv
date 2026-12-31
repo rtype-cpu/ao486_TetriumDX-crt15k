@@ -85,6 +85,7 @@ module vga_tv15 #(parameter CLK_RATE = 85000000)
 	input             de,
 
 	output reg        alt_en,
+	output reg        alt_ce,       // pixel enable of this raster: once in every pixel, the same number in every line
 	output            ilace_active, // this picture is being interlaced (the CRTC then keeps the row count odd)
 	output reg  [7:0] alt_r,
 	output reg  [7:0] alt_g,
@@ -449,6 +450,8 @@ reg        rep_done;       // this output line's picture has started (or had not
 reg        conv_hs_a, conv_de_a;
 reg        conv_hs_b, conv_de_b, conv_vs_b;
 reg [23:0] lb_q;
+reg        conv_ce_a;
+wire       pix_wrap = (pix_acc + rep_step >= rep_per);
 
 always @(posedge clk) begin
 	if (reset) begin
@@ -483,7 +486,7 @@ always @(posedge clk) begin
 				pix_acc  <= 0;
 			end
 			else if (rep_on) begin
-				if (pix_acc + rep_step >= rep_per) begin
+				if (pix_wrap) begin
 					pix_acc <= pix_acc + rep_step - rep_per;
 					// hold the last pixel's address: the store beyond the line is stale
 					if (rep_idx + 1'd1 == rep_len[9:0]) rep_on <= 0;
@@ -491,12 +494,14 @@ always @(posedge clk) begin
 				end
 				else pix_acc <= pix_acc + rep_step;
 			end
+			else pix_acc <= pix_wrap ? pix_acc + rep_step - rep_per : pix_acc + rep_step;   // (enables in the blanking)
 		end
 	end
 	// pipeline: address -> data -> output
 	lb_q      <= lb[{rep_bank, rep_idx}];
 	conv_hs_a <= out_run && (out_cyc < HS_CYC[12:0]);
 	conv_de_a <= rep_on && (vs_lines == 0);
+	conv_ce_a <= pix_wrap;
 	conv_hs_b <= conv_hs_a;
 	conv_de_b <= conv_de_a;
 	conv_vs_b <= (vs_lines != 0);
@@ -525,12 +530,14 @@ wire safe_de = (s_cyc >= ACT_CYC[12:0]) && (s_cyc < SAFE_ACT1[12:0]) &&
 always @(posedge clk) begin
 	alt_en <= enable;
 	if (convert & ~force_safe) begin
+		alt_ce <= conv_ce_a;     // (a pixel's last clock: its colour and the picture signal are both there)
 		alt_hs <= conv_hs_b;
 		alt_vs <= conv_vs_b;
 		alt_de <= conv_de_b;
 		{alt_r, alt_g, alt_b} <= conv_de_b ? lb_q : 24'd0;
 	end
 	else begin
+		alt_ce <= (s_cyc[1:0] == 2'd3);
 		alt_hs <= safe_hs;
 		alt_vs <= safe_vs;
 		alt_de <= safe_de;

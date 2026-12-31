@@ -294,6 +294,7 @@ wire  [7:0] vga_writedata;
 wire        vga_read;
 wire        vga_write;
 wire        vga_wide_ok, vga_wide_we;
+wire        vga_pend;
 wire  [3:0] vga_wide_be;
 wire [31:0] vga_wide_data;
 wire  [2:0] vga_memmode;
@@ -439,6 +440,8 @@ ram_direct cache
 
 	.DISABLE           (l2_disable),
 	.HOLD              (dd_hold),
+	.VGA_SYNC          (dd_en),
+	.VGA_PEND          (vga_pend),
 
 	.CPU_ADDR          (mem_address),
 	.CPU_DIN           (mem_writedata),
@@ -498,6 +501,7 @@ tetrium_ao486 ao486
 	.avm_burstcount    (mem_burstcount),
 	.avm_write         (mem_write),
 	.avm_read          (mem_read),
+	.vga_pend          (vga_pend),
 	.avm_waitrequest   (mem_waitrequest),
 	.avm_idle          (mem_idle),
 	.avm_readdatavalid (mem_readdatavalid),

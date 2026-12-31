@@ -27,6 +27,8 @@ module ram_direct #(parameter ADDRBITS = 24,
 
 	input         DISABLE,
 	input         HOLD,          // take no request (the drawing unit's queue is full)
+	input         VGA_SYNC,      // take no request while VGA writes wait (drawing unit on: its order with the CPU's)
+	output        VGA_PEND,      // VGA writes wait or run
 
 	input  [28:0] CPU_ADDR,
 	input  [63:0] CPU_DIN,
@@ -71,13 +73,19 @@ localparam [3:0]
 	IDLE          = 1,
 	FAKEREAD      = 3,     // above the RAM: zeros, one beat per cycle
 	RAMREAD       = 4,     // DDR3 read in flight
-	VGAREAD       = 6,
-	VGAWAIT       = 7,
-	VGABYTECHECK  = 8,
-	VGAWRITE      = 9,
-	VGAWIDE       = 10;
+	VGARD         = 5;     // CPU read of VGA memory (the VGA side below does it)
+
+// VGA side: CPU writes wait in a queue and go to the VGA one by one, while DDR3 requests go on.
+// A VGA read starts when the queue is empty; I/O waits for that too (VGA_PEND, tetrium_ao486).
+localparam [2:0]
+	VIDLE         = 0,
+	VGAREAD       = 1,
+	VGAWAIT       = 2,
+	VGAWRITE      = 3,
+	VGAWIDE       = 4;
 
 reg   [3:0] state;
+reg   [2:0] vstate;
 
 reg  [ADDRBITS:0] ram_addr;
 reg   [7:0] ram_burstcnt;
@@ -103,10 +111,29 @@ reg         vga_wr;
 reg         vga_re;
 reg         vga_wide;
 reg  [14:0] vga_wa;
+reg         vrd_req;       // VGA read asked for
+reg   [4:0] vrd_left, vrd_n;
+reg  [14:0] vrd_a;
+reg   [3:0] vrd_be;
+reg         vrd_v, vrd_last;   // a dword read, the last one
+reg  [31:0] vrd_q;
 reg   [1:0] vga_mask;
 reg   [1:0] vga_cmp;
 reg  [31:0] vga_next_data;
 reg   [3:0] vga_next_be;
+
+// the write queue: {dword address, byte enables, data} in LUT RAM
+localparam VQA = 4;
+reg  [VQA-1:0] vq_wp, vq_rp;
+reg  [VQA:0]   vq_n;
+reg            vq_full;
+wire           vq_push, vq_pop, vrd_ack;
+wire    [50:0] vq_q;
+wire    [14:0] vq_a  = vq_q[50:36];
+wire     [3:0] vq_be = vq_q[35:32];
+wire    [31:0] vq_d  = vq_q[31:0];
+reg            vga_pend;
+assign VGA_PEND = vga_pend;
 
 assign DDRAM_BURSTCNT = ram_burstcnt;
 assign DDRAM_ADDR     = ram_addr;
@@ -117,7 +144,7 @@ assign DDRAM_WE       = ram_we;
 
 // the DDR3 request register is empty or handed over at this edge
 wire out_free = ~(ram_rd | ram_we) | ~DDRAM_BUSY;
-wire take     = (state == IDLE) & out_free & ~HOLD;
+wire take     = (state == IDLE) & out_free & ~HOLD & ~(vq_full | (VGA_SYNC & vga_pend));
 
 assign CPU_IDLE       = (state == IDLE);
 assign CPU_BUSY       = ~take;
@@ -160,9 +187,7 @@ always @(posedge CLK) begin
 		state      <= IDLE;
 		ram_rd     <= 1'b0;
 		ram_we     <= 1'b0;
-		vga_wr     <= 1'b0;
-		vga_re     <= 1'b0;
-		vga_wide   <= 1'b0;
+		vrd_req    <= 1'b0;
 		vga_ram    <= 1'b0;
 		shr_rgn_en <= 1'b0;
 		wp_pend    <= 1'b0;
@@ -178,21 +203,12 @@ always @(posedge CLK) begin
 		case (state)
 			IDLE:
 				begin
-					vga_wr <= 1'b0;
-					vga_re <= 1'b0;
 					if (take) begin
 						ram_addr      <= CPU_ADDR[ADDRBITS:0];
 						ram_burstcnt  <= {3'd0, CPU_BURSTCNT};
 						burst_left    <= CPU_BURSTCNT;
 						ram_din       <= CPU_DIN;
 						ram_be        <= CPU_BE;
-
-						vga_wa        <= CPU_A32[14:0];
-						vga_bcnt      <= 3;
-						vga_next_data <= CPU_D32;
-						vga_next_be   <= CPU_BE32;
-						vga_ba        <= 2'b00;
-						vga_be        <= CPU_BE32;
 
 						if (CPU_RD) begin
 							if (~ram_rgn) begin
@@ -201,8 +217,12 @@ always @(posedge CLK) begin
 								state      <= FAKEREAD;
 							end
 							else if (vga_rgn & ~VGA_FB_EN) begin
-								vga_re <= 1'b1;
-								state  <= VGAWAIT;
+								vga_ram  <= 1'b1;
+								vrd_req  <= 1'b1;
+								vrd_left <= CPU_BURSTCNT;
+								vrd_a    <= CPU_A32[14:0];
+								vrd_be   <= CPU_BE32;
+								state    <= VGARD;
 							end
 							else begin
 								vga_ram <= 1'b0;
@@ -217,11 +237,7 @@ always @(posedge CLK) begin
 							end
 						end
 						else if (CPU_WE & (~rom_rgn | shr_rgn) & ram_rgn) begin
-							if (vga_rgn & ~VGA_FB_EN) begin
-								state    <= VGA_WOK ? VGAWIDE : VGABYTECHECK;
-								vga_wide <= VGA_WOK;
-							end
-							else begin
+							if (~(vga_rgn & ~VGA_FB_EN)) begin       // (else into the queue: vq_push)
 								ram_we <= 1'b1;
 								if (vga_rgn) ram_addr[24:13] <= {6'b111110, VGA_WR_SEG};
 							end
@@ -250,76 +266,116 @@ always @(posedge CLK) begin
 					if (burst_left == 5'd1) state <= IDLE;
 				end
 
+			VGARD:
+				begin
+					if (vrd_ack) vrd_req <= 1'b0;
+					vga_rdy <= vrd_v;
+					if (vrd_v) vga_data_r <= vrd_q;
+					if (vrd_v & vrd_last) state <= IDLE;
+				end
+
+			default: state <= IDLE;
+		endcase
+	end
+end
+
+assign vq_push = take & CPU_WE & ~rom_rgn & ram_rgn & vga_rgn & ~VGA_FB_EN;
+assign vq_pop  = (vstate == VIDLE) & (vq_n != 0);
+assign vrd_ack = (vstate == VIDLE) & (vq_n == 0) & vrd_req;
+tetrium_lutram #(.AW(VQA), .DW(51)) u_vq (.clk(CLK), .clr(1'b0), .we(vq_push), .waddr(vq_wp),
+	.wdata({CPU_A32[14:0], CPU_BE32, CPU_D32}), .raddr(vq_rp), .rdata(vq_q));
+wire [VQA:0] vq_nn = vq_n + {{VQA{1'b0}}, vq_push} - {{VQA{1'b0}}, vq_pop};
+wire   [1:0] vq_lo = vq_be[0] ? 2'd0 : vq_be[1] ? 2'd1 : vq_be[2] ? 2'd2 : 2'd3;   // first byte written
+
+always @(posedge CLK) begin
+	vrd_v <= 1'b0;
+	if (RESET) begin
+		vq_wp    <= 0;
+		vq_rp    <= 0;
+		vq_n     <= 0;
+		vq_full  <= 1'b0;
+		vga_pend <= 1'b0;
+		vstate   <= VIDLE;
+		vga_wr   <= 1'b0;
+		vga_re   <= 1'b0;
+		vga_wide <= 1'b0;
+	end
+	else begin
+		if (vq_push) vq_wp <= vq_wp + 1'd1;
+		if (vq_pop)  vq_rp <= vq_rp + 1'd1;
+		vq_n     <= vq_nn;
+		vq_full  <= vq_nn[VQA];
+		vga_pend <= (vq_nn != 0) | vq_pop | ((vstate != VIDLE) & ~(SYS_CE & ((vstate == VGAWIDE) | ((vstate == VGAWRITE) & ~|vga_be[3:1]))));
+
+		case (vstate)
+			VIDLE:
+				if (vq_n != 0) begin
+					vga_wa        <= vq_a;
+					vga_next_data <= vq_d;
+					vga_next_be   <= vq_be;
+					vga_ba        <= vq_lo;
+					vga_be        <= vq_be >> vq_lo;
+					vga_data      <= vq_d >> {vq_lo, 3'b000};
+					vga_wide      <= VGA_WOK;
+					vga_wr        <= ~VGA_WOK;
+					vstate        <= VGA_WOK ? VGAWIDE : VGAWRITE;
+				end
+				else if (vrd_req) begin
+					vga_wa   <= vrd_a;
+					vga_be   <= vrd_be;
+					vga_ba   <= 2'b00;
+					vga_bcnt <= 3;
+					vrd_n    <= vrd_left;
+					vga_re   <= 1'b1;
+					vstate   <= VGAWAIT;
+				end
+
 			VGAWAIT:
-				if (SYS_CE) state <= VGAREAD;
+				if (SYS_CE) vstate <= VGAREAD;
 
 			VGAREAD:
 				if (SYS_CE) begin
-					vga_ram  <= 1'b1;
 					vga_bcnt <= vga_bcnt - 1'd1;
 					vga_be   <= {1'b0, vga_be[3:1]};
 					vga_ba   <= vga_ba + 1'd1;
 					vga_data <= {VGA_DIN, vga_data[31:8]};
-					state    <= VGAWAIT;
-
+					vstate   <= VGAWAIT;
 					if (!vga_bcnt) begin
-						vga_rdy    <= 1'b1;
-						vga_data_r <= {VGA_DIN, vga_data[31:8]};
-						if (burst_left > 1) begin
-							vga_wa      <= vga_wa + 1'd1;
-							vga_ba      <= 2'b00;
-							vga_bcnt    <= 3;
-							vga_be      <= 4'b1111;
-							burst_left  <= burst_left - 1'd1;
+						vrd_v    <= 1'b1;
+						vrd_q    <= {VGA_DIN, vga_data[31:8]};
+						vrd_last <= !(vrd_n > 1);
+						if (vrd_n > 1) begin
+							vga_wa   <= vga_wa + 1'd1;
+							vga_ba   <= 2'b00;
+							vga_bcnt <= 3;
+							vga_be   <= 4'b1111;
+							vrd_n    <= vrd_n - 1'd1;
 						end
 						else begin
-							state <= IDLE;
+							vga_re   <= 1'b0;
+							vstate   <= VIDLE;
 						end
-					end
-				end
-
-			VGABYTECHECK:
-				begin
-					state  <= VGAWRITE;
-					vga_wr <= 1'b1;
-					if (!vga_next_be[2:0]) begin
-						vga_data <= {24'h000000, vga_next_data[31:24]};
-						vga_be   <= {3'b000, vga_next_be[3]};
-						vga_ba   <= 2'b11;
-					end
-					else if (!vga_next_be[1:0]) begin
-						vga_data <= {16'h0000, vga_next_data[31:16]};
-						vga_be   <= {2'b00, vga_next_be[3:2]};
-						vga_ba   <= 2'b10;
-					end
-					else if (!vga_next_be[0]) begin
-						vga_data <= {8'h00, vga_next_data[31:8]};
-						vga_be   <= {1'b0, vga_next_be[3:1]};
-						vga_ba   <= 2'b01;
-					end
-					else begin
-						vga_data <= vga_next_data;
-						vga_be   <= vga_next_be;
-						vga_ba   <= 2'b00;
 					end
 				end
 
 			VGAWIDE:       // (held up to the next system clock edge, which writes it)
 				if (SYS_CE) begin
 					vga_wide <= 1'b0;
-					state    <= IDLE;
+					vstate   <= VIDLE;
 				end
 
 			VGAWRITE:
 				if (SYS_CE) begin
-					vga_bcnt   <= vga_bcnt - 1'd1;
-					vga_be     <= {1'b0, vga_be[3:1]};
-					vga_ba     <= vga_ba + 1'd1;
-					vga_data   <= {8'h00, vga_data[31:8]};
-					if (!vga_be[3:1]) state <= IDLE;
+					vga_be   <= {1'b0, vga_be[3:1]};
+					vga_ba   <= vga_ba + 1'd1;
+					vga_data <= {8'h00, vga_data[31:8]};
+					if (!vga_be[3:1]) begin
+						vga_wr <= 1'b0;
+						vstate <= VIDLE;
+					end
 				end
 
-			default: state <= IDLE;
+			default: vstate <= VIDLE;
 		endcase
 	end
 end
