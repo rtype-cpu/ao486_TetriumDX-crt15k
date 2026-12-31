@@ -2843,7 +2843,7 @@ module tetrium_exec #(
   // uop without the FPU.  An instruction that stores nothing (not a control one, SW.ES clear)
   // completes once the unit takes it, into the unit's one-entry buffer while it is busy (CW masking
   // all, or the running instruction safe; else it waits for the unit idle, fp_wt); any other
-  // waits for the unit idle and empty, then X_FPW until it is idle again, so the x87
+  // goes into the buffer (CW masking all) or waits for the unit idle, then X_FPW until it is idle again, so the x87
   // state is final when the instruction retires and its store data (f_st_d) is held for the
   // store uops (FPQ, FPD: dword srf[1:0]); the last one (srf[2]) acks it.
   // FNSTENV / FNSAVE / FLDENV / FRSTOR: the FPQ (srf 3) issues and ends; item uops (FPS) then
@@ -2860,11 +2860,12 @@ module tetrium_exec #(
       $fatal(1, "exec: registered x87 #UD / wait terms differ (op %02x modrm %02x)", op, modrm);
 `endif
   wire        fp_stop = pf_q || tstop || acs || fpud;
-  // (early completion: to a busy unit too, into its buffer; any other waits for the unit idle)
+  // (early completion: to a busy unit too, into its buffer; any other too with CW masking all (it ends
+  //  when it ran, X_FPW), but a stream, and any with CW unmasking exceptions, waits for the unit idle)
   wire        fp_ec   = fpec_q && f_ecok;   // (issued after a wait: ends next cycle)
-  wire        fp_go   = HAS_FPU && act && c_fp && (xs == X_IDLE) && !xflt && !ldwait && !fsel_any && !hold_w && !tblock &&
-                        !f_full && !fpblk && (!f_busy || (fp_ec && (fcwm || fsafe)));
   wire        fp_strm = (srf == 3'd3);                       // (FPQ of a stream: ends at the issue)
+  wire        fp_go   = HAS_FPU && act && c_fp && (xs == X_IDLE) && !xflt && !ldwait && !fsel_any && !hold_w && !tblock &&
+                        !f_full && !fpblk && (!f_busy || (fp_ec && (fcwm || fsafe)) || (fcwm && f_ecok && !fp_strm));
   assign      fp_rdy  = !(c_fp || c_fs) || (xs == X_FPD);
   // (an item uop: a store waits for the unit's item, a load hands its operand over)
   wire        fs_rdy  = mrd_q ? f_in_ack : f_st_v;
@@ -3621,7 +3622,7 @@ module tetrium_exec #(
         X_IO: if (io_done) xs <= X_IOD;
         X_IOD: if (!hold_e) xs <= X_IDLE;
         X_INTA: if (io_done) xs <= X_IDLE;
-        X_FPW:  if (!f_busy || f_last) xs <= X_FPD;
+        X_FPW:  if ((!f_busy || f_last) && !f_full) xs <= X_FPD;     // (f_full: the unit still runs an older one)
         X_FPD:  if (!hold_e) xs <= X_IDLE;
         default: xs <= X_IDLE;
       endcase

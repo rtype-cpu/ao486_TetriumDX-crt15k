@@ -113,3 +113,4 @@ localparam logic [5:0] FC_WRB = 6'd60;
 localparam logic [5:0] FC_BZN = 6'd61;
 localparam logic [5:0] FC_SFXZ = 6'd62;
 localparam logic [5:0] FC_BZR = 6'd63;
+localparam logic [10:0] FX_ADDR = 11'd310;       // (fs_st0: finishes an overlapped sum / product)
