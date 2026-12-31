@@ -497,6 +497,11 @@ module tetrium_fpu #(
   wire       ei_n = o_pop  ? ((ii_c == 3'd7) || (empty[top + ii_c + 3'd1] && !(o_wr && whp))) :
                     o_push ? (empty[top + ii_c - 3'd1] && (ii_c != 3'd0)) :
                              (empty[top + ii_c] && !(o_wr && whc));
+  // (the same bit for FXCH alone, whose ST(i) is modrm[2:0]: qk -> run, off ii_c's decode of the D9 F0-FF group)
+  wire [2:0] ik    = c_modrm[2:0];
+  wire       ek_n  = o_pop  ? ((ik == 3'd7) || (empty[top + ik + 3'd1] && !(o_wr && (w_ps ? (ik == 3'd6) : w_ii ? (ii == ik + 3'd1) : (ik == 3'd7))))) :
+                     o_push ? (empty[top + ik - 3'd1] && (ik != 3'd0)) :
+                              (empty[top + ik] && !(o_wr && (w_ps ? (ik == 3'd7) : w_ii ? (ii == ik) : (ik == 3'd0))));
   // TOP and TOP + ST(i) after the word, one-hot (the rmap swap's enables)
   wire [7:0] oh_t  = 8'd1 << top;
   wire [7:0] oh_i  = 8'd1 << (top + ii_c);
@@ -513,6 +518,8 @@ module tetrium_fpu #(
     if (!rst && ce && c_v && (e0_n != empty_n[top_n] || ei_n != empty_n[top_n + ii_c] ||
                               oh_tn != 8'd1 << top_n || oh_in != 8'd1 << (top_n + ii_c)))
       $fatal(1, "FPU: e0_n / ei_n / one-hot after the word differ from the reference");
+    else if (!rst && ce && c_v && ek_n != ei_n && !(c_op == 3'd1 && c_modrm[7:4] == 4'hF))
+      $fatal(1, "FPU: ek_n differs from ei_n");
 `endif
   // the command's ST(0) / ST(i) entries: the candidates for TOP - 1, TOP, TOP + 1 from registers, the
   // last mux by the word's change
@@ -1066,7 +1073,7 @@ module tetrium_fpu #(
   wire [5:0] es_up = pend[5:0] & ~cw[5:0] & ((pend[0] || pend[2]) ? 6'h05 : 6'h3F);
   assign     acc   = c_v && ce;
   // (RNDW's PE is not in pend: none at an unmasked PE)
-  assign     qk    = fxchf(c_op, c_modrm) && !e0_n && !ei_n && !sw[7] && !(run && (es_up != 6'd0)) &&
+  assign     qk    = fxchf(c_op, c_modrm) && !e0_n && !ek_n && !sw[7] && !(run && (es_up != 6'd0)) &&
                      !(run && (u_op == FO_RNDW) && !cw[5]);
   assign nx_quick = fxchf(nx_op, nx_modrm) && !empty[top] && !empty[top + nx_modrm[2:0]] && !sw[7];
 
