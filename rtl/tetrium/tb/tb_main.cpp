@@ -23,6 +23,7 @@
 static VerilatedFstC *tfp = nullptr;
 static long tstart = 0, tlen = 0, tglob = 0;
 #endif
+#include <numeric>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -807,6 +808,8 @@ struct RefWr { uint32_t addr; uint8_t val; long grp; long npg; };
 // setting its accessed bit; the DUT walks a code page only when it fetches from it.  Such
 // a PTE write is matched loosely, earlier or later: the SDM allows either.)
 
+static const int NBL = 30;
+static long n_bl[NBL], n_unbl;                              // pieces of the Build engine's loops, taken apart
 static long n_fused = 0, n_unf = 0, n_fo[7], n_unfo;     // (unfo: also near misses)
 static void run_lock(Sim &S, const std::string &fn, int lat, int rnd, long irq) {
     std::string name = fn.substr(fn.find_last_of('/') + 1);
@@ -1111,7 +1114,7 @@ static void run_lock(Sim &S, const std::string &fn, int lat, int rnd, long irq) 
                         {{0x66,0x89,0x17,0x0F,0xA4,0xEA}, 6, 14, 4, 0x810}, {{0x81,0xC5}, 2, 12, 2, 0x10}};
                     ref_state_t q; ref_get(&q);
                     for (int p = 0; p < 7 && !inj; p++)
-                        if (!memcmp(ib, P[p].p, P[p].n)) {
+                        if (!memcmp(ib, P[p].p, P[p].n) && !(p == 6 && ib[6] == 0x81 && ib[7] == 0xC6)) {      // (81 C6: below)
                             if (q.eip == dip) { n_unfo++; break; }
                             if (dip - pre.eip != (uint32_t)P[p].len) break;
                             for (int k = 1; k < P[p].ni; k++) r |= ref_step();
@@ -1119,6 +1122,35 @@ static void run_lock(Sim &S, const std::string &fn, int lat, int rnd, long irq) 
                             n_fo[p]++;
                             break;
                         }
+                }
+                // a piece of the Build engine's loops (tetrium_decode.sv): two to four instructions as one
+                {
+                    static const struct { const char *p; int len, ni; uint32_t um; } P[NBL] = {      // (.. : any)
+                        {"C1E9..8BDE81E3", 11, 3, 0x10}, {"81C2........81D6", 12, 2, 0}, {"8A9B........8BC5C1E8", 11, 3, 0x810},
+                        {"8BDDC1E11081E3........80C2", 14, 4, 0}, {"8A80........80D6", 9, 2, 0}, {"8A9B........81D5", 12, 2, 0},
+                        {"898F........81C7", 12, 2, 0}, {"898F........81C7........8BCE", 14, 3, 0}, {"891FC1C0..25", 10, 3, 0x10}, {"81EE........81DA", 12, 2, 0}, {"83EF..8A88", 9, 2, 0},
+                        {"8BC2C1C0..25", 10, 3, 0x10}, {"8A88........8BC2C1C0", 11, 3, 0x800}, {"8A88........8BC2C1C0..25", 16, 4, 0x10},
+                        {"8A99........25", 11, 2, 0x10}, {"C1E31081EE........81DA", 15, 3, 0}, {"8A88........8BC283ED", 11, 3, 0},
+                        {"908A99", 7, 2, 0}, {"8BC58BDEC1E8..C1EB", 10, 4, 0x810}, {"81C5........81C6", 12, 2, 0}, {"3CFF12D2", 4, 2, 0},
+                        {"80FBFF12D2", 5, 2, 0}, {"8BC2C1E8..C1E310", 8, 3, 0x810}, {"8AB8........8BC1C1E8", 11, 3, 0x810}, {"81C1........8A80", 12, 2, 0},
+                        {"C0E20433C081C7", 11, 3, 0}, {"C1EB..03F1C1EA..81E3", 14, 4, 0x10}, {"03F881C5", 8, 2, 0}, {"8B9C24........83EC04", 10, 2, 0},
+                        {"8BDE8845008BD7", 7, 3, 0}};
+                    ref_state_t q; ref_get(&q);
+                    bool un = false, got = false;
+                    for (int p = 0; p < NBL && !inj && !got; p++) {
+                        bool m = true;
+                        for (int k = 0; m && P[p].p[2 * k]; k++) {
+                            unsigned x;
+                            if (P[p].p[2 * k] != '.' && (sscanf(P[p].p + 2 * k, "%2x", &x), x != ib[k])) m = false;
+                        }
+                        if (!m) continue;
+                        if (dip - pre.eip != (uint32_t)P[p].len || q.eip == dip) { un |= q.eip == dip; continue; }
+                        for (int k = 1; k < P[p].ni; k++) r |= ref_step();
+                        um = P[p].um | um_ss;
+                        n_bl[p]++;
+                        got = true;
+                    }
+                    if (un && !got) { n_unbl++; if (getenv("UNF")) printf("alone %08x %02x%02x c=%ld\n", pre.eip, ib[0], ib[1], S.cyc); }
                 }
                 if (inj && S.top->dbg_ret_dbt) { model_ahead = true; skip = true; }
             }
@@ -1443,9 +1475,10 @@ static void run_lock(Sim &S, const std::string &fn, int lat, int rnd, long irq) 
                                 ref_o.empty() ? 0 : ref_o.front().first, ref_o.empty() ? 0 : ref_o.front().second);
         nmis++;
     }
+    if (getenv("BLN")) { for (int k = 0; k < NBL; k++) printf("%ld ", n_bl[k]); printf("alone %ld\n", n_unbl); }
     if (!nmis && done && !md)
-        printf("%-12s LOCK OK fused=%ld/%ld pieces=%ld,%ld,%ld,%ld,%ld,%ld,%ld alone=%ld insns=%ld cycles=%ld ipc=%.3f ref486=%llu%s\n", name.c_str(), n_fused, n_fused + n_unf,
-               n_fo[0], n_fo[1], n_fo[2], n_fo[3], n_fo[4], n_fo[5], n_fo[6], n_unfo, ins, S.cyc, (double)ins / S.cyc,
+        printf("%-12s LOCK OK fused=%ld/%ld pieces=%ld,%ld,%ld,%ld,%ld,%ld,%ld alone=%ld build=%ld/%ld insns=%ld cycles=%ld ipc=%.3f ref486=%llu%s\n", name.c_str(), n_fused, n_fused + n_unf,
+               n_fo[0], n_fo[1], n_fo[2], n_fo[3], n_fo[4], n_fo[5], n_fo[6], n_unfo, std::accumulate(n_bl, n_bl + NBL, 0L), std::accumulate(n_bl, n_bl + NBL, n_unbl), ins, S.cyc, (double)ins / S.cyc,
                (unsigned long long)(ref_cycles() - ref_cyc0), (std::string(irq ? " irqs=" + std::to_string(S.n_inta) : "") + (S.nmi_per ? " nmis=" + std::to_string(S.n_nmi) : "") +
                (ustop ? " (stopped at an undefined 16-bit SHLD / SHRD)" : nwstop ? " (stopped at paging with CR0.NW = 1)" : smcstop ? " (stopped at code written since the last jump)" : a20stop ? " (stopped at A20 masked in protected mode)" : "")).c_str());
     else {
