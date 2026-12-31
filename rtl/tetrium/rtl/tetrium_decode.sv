@@ -694,8 +694,8 @@ module tetrium_decode #(
     dk_s  <= dk_go ? dk_s1 : dk_s0;
     dk_n1 <= pc_go ? dk_ng : dk_nw;
     dk_ln <= pc_go ? dk_lg : dk_lw;
-    fk    <= (pc_go && fo_on) ? fk1 : fk0;
-    fk_p  <= (pc_go && fo_on) ? fk_pat(fk1, fk_f) : fk_pat(fk0, fk_f0);
+    fk    <= (fo_hd && ir_den) ? fk1 : fk0;
+    fk_p  <= (fo_hd && ir_den) ? fk_pat(fk1, fk_f) : fk_pat(fk0, fk_f0);
     fk_f  <= fk_f0;
     fo_on <= fo_n && !rst;
     dk_c  <= dk_go ? {dk_cls(dk_s1), dk_md(dk_s1)} : {dk_cls(dk_s0), dk_md(dk_s0)};
@@ -1206,18 +1206,18 @@ module tetrium_decode #(
   // prefix state after a capture (only a skipped prefix) / otherwise
   // (pieces and pixels begin without a prefix state and leave none: only an instruction's capture counts)
   wire       sk66 = l_sk && pc66(n_skb), sk67 = l_sk && pc67(n_skb), sk0f = l_sk && pc0f(n_skb);
-  wire       capi_nh = capok_i && (!ir_v || ir_go_nh), capi_h = capok_i && !ir_v;
+  (* keep = "true" *) wire pcap_k = capok_i && (!ir_v || (!hold_a_l && ir_go_nh));
   wire [4:0] pc0  = pcode(f0);
   wire       eos_p = pfx_os || (use_pfx && (pc66(pc0) || sk66));
   wire       eas_p = pfx_as || (use_pfx && (pc67(pc0) || sk67));
   // (pr_0f already belongs to the next instruction after an issue; only a flush voids it)
   wire       p0f_p = (pr_0f && !fl_q) || (use_pfx && (l_esc || sk0f));
   always_ff @(posedge clk) begin
-    // position, skipped prefix (both outcomes of hold_a are formed first; hold_a, the latest, selects last)
+    // position, skipped prefix (one LUT each behind the capture and both outcomes)
     eoff   <= n_eoff;
-    eo_os  <= cs_d ^ (hold_a_l ? (capi_h ? sk66 : eos_p) : (capi_nh ? sk66 : eos_p));
-    eo_as  <= cs_d ^ (hold_a_l ? (capi_h ? sk67 : eas_p) : (capi_nh ? sk67 : eas_p));
-    pr_0f  <= hold_a_l ? (capi_h ? sk0f : p0f_p) : (capi_nh ? sk0f : p0f_p);
+    eo_os  <= cs_d ^ (pcap_k ? sk66 : eos_p);
+    eo_as  <= cs_d ^ (pcap_k ? sk67 : eas_p);
+    pr_0f  <= pcap_k ? sk0f : p0f_p;
     sk_b   <= n_skb;
     pr_n   <= pfx_n + 5'(use_pfx);
     pr_sv  <= pfx_sv   || (use_pfx && pcsg(pc0));
