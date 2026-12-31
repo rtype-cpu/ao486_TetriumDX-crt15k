@@ -1397,7 +1397,7 @@ module tetrium_agu #(
   localparam bit UFAST = (UWY <= 2) && (USB >= 2) && (UWY * UNS <= 16);
   // 16 x 2: each way and parity as upm, plus its micro-tag match (the tag's low bits linear[19:16],
   // their sumeq terms): the valid ways of a set never share a micro-tag (the MMU's fill rule), so
-  // the data is the way whose micro-tag matches, without waiting for the full compare
+  // the data is the way whose micro-tag matches, without waiting for the full compare (nor the valid bit)
   // {micro-tag match, hit, entry}
   function automatic logic [43:0] u2p(input logic pa, input logic [2:0] ix, input logic wy, input logic cy,
                                       input logic [31:12] bs, input logic [31:12] of, input logic [41:0] e0);
@@ -1408,14 +1408,15 @@ module tetrium_agu #(
     x = bs[31:16]; y = of[31:16]; t = e0[41:26];
     k = (x & y) | ((x ^ y) & ~t);
     d = (x ^ y ^ t) ^ {k[14:0], cy};
-    return {v0 && ~|d[3:0], v0 && ~|d, e0[41:26], ix[2], e0[24:0]};
+    return {~|d[3:0], v0 && ~|d, e0[41:26], ix[2], e0[24:0]};
   endfunction
   // {way 1 hit, way 0 hit, ok, hit, {set, way}, entry} (w0o: way 0 only; ok: the selected
   // entry's rights for the access).  The way is picked within each parity first (the micro-tag
   // compares do not wait for c12), so c12 drives only the last 2:1 mux, as with one way.
   function automatic logic [50:0] u2l(input logic [31:0] bs, input logic [31:0] of, input logic [41:0] ue,
                                       input logic [41:0] uo, input logic [41:0] ve, input logic [41:0] vo,
-                                      input logic w0o, input logic user, input logic wr, input logic wpb);
+                                      input logic w0o, input logic user, input logic wr, input logic wpb,
+                                      input logic en);
     logic [4:0] s0, s1; logic [5:0] s1x; logic [12:0] lo; logic [43:0] a0, b0, a1, b1, xe, xo, r;
     logic pa, me, mo, ce, co, ke, ko; logic [3:0] st;
     lo = {1'b0, bs[11:0]} + {1'b0, of[11:0]};
@@ -1428,10 +1429,12 @@ module tetrium_agu #(
     b0 = u2p(1'b1, s0[3:1], 1'b0, co, bs[31:12], of[31:12], uo);
     a1 = u2p(1'b0, s1[3:1], 1'b1, ce, bs[31:12], of[31:12], ve);
     b1 = u2p(1'b1, s0[3:1], 1'b1, co, bs[31:12], of[31:12], vo);
-    me = !w0o && a1[43];
-    mo = !w0o && b1[43];
-    xe = me ? a1 : a0;
-    xo = mo ? b1 : b0;
+    // (way 1 when way 0's micro-tag is another: a set's way 1 is only ever valid beside a valid way 0, which then has
+    //  another micro-tag, so the valid bits, a late 8:1 mux, are needed for the hits only)
+    me = !w0o && !a0[43];
+    mo = !w0o && !b0[43];
+    xe = {44{en}} & (me ? a1 : a0);
+    xo = {44{en}} & (mo ? b1 : b0);
     ke = me ? lp_ok(a1[41:0], user, wr, wpb) : lp_ok(a0[41:0], user, wr, wpb);
     ko = mo ? lp_ok(b1[41:0], user, wr, wpb) : lp_ok(b0[41:0], user, wr, wpb);
     pa = lo[12] ^ s0[0];
@@ -1440,10 +1443,16 @@ module tetrium_agu #(
     return {!w0o && (pa ? b1[42] : a1[42]), pa ? b0[42] : a0[42], pa ? ko : ke,
             (pa ? b0[42] : a0[42]) || (!w0o && (pa ? b1[42] : a1[42])), st, pa ? mo : me, r[41:0]};
   endfunction
+  // (m_pppn: the entry's page is gated with the way select (0 without paging and during M's replay), so that
+  //  the linear page and the replay's page join the last 2:1 mux instead of following it)
+  logic        q_rpa, q_rpb, q_rsa, q_rsb, q_pha, q_phb, q_sha, q_shb;
+  wire         q_rpp = q_rpa && q_rpb, q_rps = q_rsa && q_rsb;
+  wire         pp_rep = m_valid && q_rpp;
+  wire         pp_en  = pg && !pp_rep;
   logic [50:0] u2p_n;
-  always_comb u2p_n = U2M ? u2l(sbase, bp.off, ue_p, uo_p, ve_p, vo_p, 1'b0, b_user, bp.pwr, wp) : '0;
+  always_comb u2p_n = U2M ? u2l(sbase, bp.off, ue_p, uo_p, ve_p, vo_p, 1'b0, b_user, bp.pwr, wp, pp_en) : '0;
   logic [50:0] u2s_n;
-  always_comb u2s_n = U2M ? u2l(ssb, bp.soff, ue_s, uo_s, ve_s, vo_s, US0, b_user, 1'b1, wp) : '0;
+  always_comb u2s_n = U2M ? u2l(ssb, bp.soff, ue_s, uo_s, ve_s, vo_s, US0, b_user, 1'b1, wp, 1'b1) : '0;
   logic [48:0] upl_n;
   always_comb upl_n  = U2M ? u2p_n[48:0] : UML ? ufm(sbase, bp.off, ue_p, uo_p) :
                        UFAST ? ufast(sbase, bp.off, b_user, bp.pwr, wp) : ulook(ac_lin[31:12], b_user, bp.pwr, wp, 1'b0);
@@ -1476,8 +1485,6 @@ module tetrium_agu #(
   wire        pok_n  = (UWY == 1) ? lp_ok(pe_n, b_user, bp.pwr, wp) : upl_n[48];
   wire        sok_n  = (UWY == 1) ? lp_ok(se_n, b_user, 1'b1, wp) : usl_n[48];
   // (q_rpp / q_rps / q_phit / q_shit: per-way terms, registered)
-  logic        q_rpa, q_rpb, q_rsa, q_rsb, q_pha, q_phb, q_sha, q_shb;
-  wire         q_rpp = q_rpa && q_rpb, q_rps = q_rsa && q_rsb;
   wire         q_phit = q_pha || q_phb, q_shit = q_sha || q_shb;
   logic        q_pacc, q_sacc;
   logic [4:0]  q_puw, q_suw;     // D-TLB entry of the hits
@@ -1486,6 +1493,13 @@ module tetrium_agu #(
   // (MOV TRn waits here while the L2 TLB is being cleared, after a CR3 write: q_tw, the uop is one)
   logic        q_rr, q_tw;
   assign m_rp   = m_valid && (q_rpp || q_rps || q_rr);
+  wire [31:12] pp_o = pp_rep ? dl_e[24:5] : pg ? 20'd0 : ac_lin[31:12];
+  always_ff @(posedge clk)
+    if (!hold_m || (pp_rep && dl_gnt && dl_hit))
+      m_pppn <= U2M ? pp_o | pe_n[24:5] : pp_rep ? dl_e[24:5] : pg ? pe_n[24:5] : ac_lin[31:12];
+`ifdef SIM
+  always_ff @(posedge clk) if (!rst && pp_rep && !hold_m) $fatal(1, "agu: M moves on during a replay");
+`endif
   wire         tw_n = hold_m ? q_tw : (bp.uw[UW_EOP_L +: UW_EOP_W] == 7'(E_TWR)) && bp.op[2];
   always_ff @(posedge clk) begin
     q_tw <= tw_n;
@@ -1553,7 +1567,6 @@ module tetrium_agu #(
       q_rpb   <= pm1;
       q_rsa   <= pg && sgacc && sm0;
       q_rsb   <= sm1;
-      m_pppn  <= pg ? pe_n[24:5] : ac_lin[31:12];
       m_pok   <= !pg || pok_n;
       m_ppcd  <= pg && pe_n[PE_PCD];
       m_sppn  <= pg ? se_n[24:5] : slin[31:12];
@@ -1565,7 +1578,6 @@ module tetrium_agu #(
       q_pha <= 1'b0; q_phb <= 1'b0;         // (no D-TLB hit: the load touches its LRU bits)
       m_pok <= 1'b0;
       if (dl_hit) begin
-        m_pppn <= dl_e[24:5];
         m_pok  <= dl_okp;
         m_ppcd <= dl_e[PE_PCD];
         m_ucpl <= e_cpl;
