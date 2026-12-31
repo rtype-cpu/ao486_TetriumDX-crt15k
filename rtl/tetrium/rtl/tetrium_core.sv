@@ -194,6 +194,7 @@ module tetrium_core #(
   logic [7:0]  m_ldm, e_dm_e, e_byp_m, e_dm_a, e_byp_ma;
   logic        m_ld32, e_byp_32, m_ld8, e_byp_8;
   logic [31:0] e_byp_d;
+  logic        e_wpend;
   logic        ce_push, ce_pop;
   logic [31:0] ce_rip;
   logic ra_v, ba_we, ba_taken, ba_inval;
@@ -516,7 +517,7 @@ module tetrium_core #(
       .ewh0, .ewh1, .ewv0, .ewv1,
       .esw_en, .esw_r, .esw_k, .esw_base, .esw_lim, .esw_acc, .esw_db, .esw_nul, .edf_en, .edf_v, .ss_snap, .ss_rest,
       .m_dmask_in(m_valid ? m_dmask : 16'd0), .e_dmask_in(e_dmask),
-      .e_dm_e(e_dm_a), .e_byp_m(e_byp_ma), .e_byp_ok(e_byp_oka), .e_byp_32, .e_byp_8, .e_byp_d, .m_ldm, .m_ld32, .m_ld8, .m_ldt0, .m_ldt1, .a2_valid,
+      .e_dm_e(e_dm_a), .e_byp_m(e_byp_ma), .e_byp_ok(e_byp_oka), .e_byp_32, .e_byp_8, .e_byp_d, .e_wpend, .m_ldm, .m_ld32, .m_ld8, .m_ldt0, .m_ldt1, .a2_valid,
       .ac_row, .ac_row1, .ac_w2,
       .m_valid, .m_uw, .m_last, .m_bnd, .m_w, .m_sz, .m_msz, .m_op, .m_pg, .m_modrm, .m_imm, .m_disp, .m_ip_start,
       .m_ip_next, .m_sreg, .m_rep, .m_os32, .m_as32, .m_lock, .m_pt, .m_ptgt, .m_bid, .m_inj, .m_abr, .m_lin, .m_lin4, .m_tset0, .m_tset1, .m_off,
@@ -557,7 +558,7 @@ module tetrium_core #(
       .ff_go, .ff_err, .ff_lin, .fw_lin, .f_past, .m_lock, .lk_hold, .e_gdtl, .e_idtl, .e_ldtl, .m_noacc,
       .x_act, .x_lin, .x_lin4, .x_sz, .x_data, .x_hit, .x_hb, .x_cached, .x_fill, .x_fill_done, .x_fbg, .x_fsame, .x_fvi, .x_fl(dfill_line[11:4]), .x_tb, .x_cd, .x_fcov, .x_fdat, .x_mcl, .x_mhb, .x_skip, .x_frdy,
       .du_req, .du_done, .du_data(rdata32), .l_st_v,
-      .hold_e, .hold_e_d, .hold_w, .io_ok, .e_cinv, .e_cwb, .c_busy(dc_ibusy || ic_ibusy), .smc_hit, .snp_hit, .a20_chg, .e_busy_valid(e_valid), .e_dmask, .ce_push, .ce_pop, .ce_rip, .e_dm_e, .e_byp_m, .e_byp_ok, .e_dm_a, .e_byp_ma, .e_byp_oka, .e_byp_32, .e_byp_8, .e_byp_d, .e_st_v, .e_st_a0, .e_st_a1, .e_st_be0, .e_st_be1,
+      .hold_e, .hold_e_d, .hold_w, .io_ok, .e_cinv, .e_cwb, .c_busy(dc_ibusy || ic_ibusy), .smc_hit, .snp_hit, .a20_chg, .e_busy_valid(e_valid), .e_dmask, .ce_push, .ce_pop, .ce_rip, .e_dm_e, .e_byp_m, .e_byp_ok, .e_dm_a, .e_byp_ma, .e_byp_oka, .e_byp_32, .e_byp_8, .e_byp_d, .e_wpend, .e_st_v, .e_st_a0, .e_st_a1, .e_st_be0, .e_st_be1,
       .e_gpr, .e_seg, .e_df, .e_t0, .e_byp_t0, .e_t1, .e_byp_t1, .e_idtb, .e_gdtb, .e_ldtb, .e_trb, .e_trl, .e_tss32, .e_ldtw, .a_ssbase, .a_sacc, .e_flags, .e_ip, .e_pm, .e_cpl, .e_csd, .e_iochk, .e_pgq, .e_cr0, .e_sysdbg(dbg_sys),
       .ewh0, .ewh1, .ewv0, .ewv1,
       .esw_en, .esw_r, .esw_k, .esw_base, .esw_lim, .esw_acc, .esw_db, .esw_nul, .edf_en, .edf_v, .ss_snap, .ss_rest,

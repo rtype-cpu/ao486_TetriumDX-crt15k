@@ -110,6 +110,7 @@ module tetrium_agu #(
     input  logic        e_byp_32,
     input  logic        e_byp_8,        // ... a byte load (AL CL DL BL: the low lane only)
     input  logic [31:0] e_byp_d,
+    input  logic        e_wpend,        // the uop that left E in the last cycle wrote a GPR (its result is in ewv0)
     // combinational address for the D-cache BRAM
     output logic [9:0]  ac_row,        // D-cache rows (odd-word bank: lin, even-word bank: lin + 4)
     output logic [9:0]  ac_row1,
@@ -388,6 +389,10 @@ module tetrium_agu #(
   // terms), and that value replaces it per lane.  Age, oldest first: A-copy,
   // pending E write (port 0, port 1), plain load in E, A-executed result (the
   // last two never target a register that is also in an older pending write).
+  // Late base (see the scoreboard below): a register whose value A2 adds reads as 0 here, in the
+  // lanes that value brings (lcl / lca: plain load in M / result of the uop in E).
+  logic [7:0]  lcl, lca;
+  logic [2:0]  lcl_be, lca_be;
   logic [31:0] rsel [2];
   // (rsl: a local name must not hide a module-level one, Quartus 17 crashes)
   always_comb
@@ -396,6 +401,7 @@ module tetrium_agu #(
       logic [31:0] gv, r;
       logic [2:0]  h0, h1;
       logic        hl, hx;
+      logic [2:0]  hz;
       rsl = (k == 0) ? bsel : (isel[7:0] | {7'd0, isel[8]});
       gv = '0; h0 = '0; h1 = '0;
       for (int i = 0; i < 8; i++) begin
@@ -407,16 +413,20 @@ module tetrium_agu #(
       end
       hl = |(rsl & e_byp_m);
       hx = aexp_v && rsl[aexp_r];
+      hz = ({3{|(rsl & lcl)}} & lcl_be) | ({3{|(rsl & lca)}} & lca_be);
       r = gv;
-      if (hx)         r[7:0] = aexp_val[7:0];
+      if (hz[0])      r[7:0] = 8'h0;
+      else if (hx)    r[7:0] = aexp_val[7:0];
       else if (hl)    r[7:0] = e_byp_d[7:0];
       else if (h1[0]) r[7:0] = ewv1[7:0];
       else if (h0[0]) r[7:0] = ewv0[7:0];
-      if (hx)         r[15:8] = aexp_val[15:8];
+      if (hz[1])      r[15:8] = 8'h0;
+      else if (hx)    r[15:8] = aexp_val[15:8];
       else if (hl && !e_byp_8) r[15:8] = e_byp_d[15:8];
       else if (h1[1]) r[15:8] = ewv1[15:8];
       else if (h0[1]) r[15:8] = ewv0[15:8];
-      if (hx && aexp_d32)      r[31:16] = aexp_val[31:16];
+      if (hz[2])               r[31:16] = 16'h0;
+      else if (hx && aexp_d32) r[31:16] = aexp_val[31:16];
       else if (hl && e_byp_32) r[31:16] = e_byp_d[31:16];
       else if (h1[2])          r[31:16] = ewv1[31:16];
       else if (h0[2])          r[31:16] = ewv0[31:16];
@@ -574,13 +584,15 @@ module tetrium_agu #(
   // A1 sources: GPRs (bypassed: the pending E write and a final plain load in E),
   // CS / DF / T0; A-origin destinations wait for every older E write of the
   // register (the A-copy write order).  Segment sources are checked in A2.
-  logic [7:0]  srcg, dsta;
+  logic [7:0]  srcg, dsta;       // (srcg: apart from the base / index of the address, srcb / srci)
+  logic [7:0]  srcb, srci;
   logic [15:0] srco;              // CS, DF, T0
   logic [5:0]  srcs;              // segments (A2)
   always_comb begin
     srcg = '0; srco = '0; srcs = '0;
     // address sources only when the uop really forms an address here
-    if (amode != AM_NONE) srcg = bsel | isel[7:0] | {7'd0, isel[8]};
+    srcb = (amode != AM_NONE) ? bsel : 8'h0;
+    srci = (amode != AM_NONE) ? (isel[7:0] | {7'd0, isel[8]}) : 8'h0;
     srco[15] = is_ta;
     srcs = ssel[5:0] | c_srdm;
     case (amode)
@@ -595,7 +607,7 @@ module tetrium_agu #(
     if (sec == SEC_STDI) begin srcg[7] = 1'b1; srcs[0] = !a_fz && !c_fo; srco[14] = !a_fz && !c_fo; end
     if (c_fo) begin srcs[3] = 1'b1; srcg[5] = 1'b1; end
     if (a_fz && !fz_2) srco[15] = 1'b1;
-    if (a_fz && fz_2) srcg[0] = 1'b0;   // (only AL of EAX can be pending, from the pair's first pixel: not used)
+    if (a_fz && fz_2) srcb[0] = 1'b0;   // (only AL of EAX can be pending, from the pair's first pixel: not used)
     if (a_fza) srcg = srcg | 8'b1010_1110;
     if (cxw || abr == ABR_JCXZ || (repchk && rep)) srcg[1] = 1'b1;
     if (abr == ABR_JMPD || abr == ABR_LOOP || abr == ABR_JCXZ || (abr == ABR_NONE && c_pt))
@@ -618,7 +630,28 @@ module tetrium_agu #(
   wire cx_pend  = pend_f[1] || (aexp_v && aexp_r == 3'd1);
   logic b_l1q, m_l1q;
   wire pend_t1  = (b_valid && b_l1q) || (m_valid && m_l1q) || (e_byp_t1 && !e_byp_ok);
-  wire sb_stall = (a_fz && fz_2 && pend_t1) || |(srcg & pend_s) || |(dsta & pend_g) || |(srco & pend_f) || (cx_rd && cx_pend);
+  // Late base: a flat 32-bit address (segment base 0, limit FFFFFFFF) of which one register is still
+  // being made leaves A1 without it (rsel: 0) and A2 adds the value in place of the segment base:
+  // a plain load's data (X in M now, in E with its data as this uop gets to A2: 1 stall cycle, not 2)
+  // or the result of the uop in E (in W as this uop gets to A2: 2, not 3).  The value may come later
+  // (a miss, a multi-cycle uop): A2 waits (lt_stall).  Not for a scaled index or a second such register.
+  logic        flat3;             // DS, ES and SS are flat (registered)
+  logic [7:0]  al_q;              // GPR the uop in E writes from its result alone (port 0, low lanes)
+  logic        al_32, al_8;
+  wire  segp   = |(pm_b[13:8] | m_dmask_in[13:8] | e_dmask_in[13:8]);
+  wire  ltq    = (amode == AM_EA) && c_as32 && flat3 && !segp && !(|ssel[8:4]) && !ssel[1] && (sec == SEC_NONE) &&
+                 (u_mrd || (u_wr == WR_PRI)) && !c_esc && !c_fzp;
+  // (a load of part of the register: the rest of it must not be pending in E)
+  assign lcl    = {8{m_valid}} & m_ldm & ~pm_b[7:0] & ({8{m_ld32}} | ~e_dm_e);
+  assign lcl_be = {m_ld32, !m_ld8, 1'b1};
+  assign lca    = al_q & e_dm_e & ~pm_b[7:0] & ~m_dmask_in[7:0];
+  assign lca_be = {al_32, !al_8, 1'b1};
+  wire  p_b    = |(srcb & pend_s), p_i = |(srci & pend_s);
+  wire  lt_b   = ltq && !(|(srcb & pend_s & ~(lcl | lca)));
+  wire  lt_i   = ltq && !(|(srci & pend_s & ~(lcl | lca))) && (scl == 2'd0) && !isel[8];
+  wire  ea_st  = (p_b && p_i) || (p_b && !lt_b) || (p_i && !lt_i);
+  wire [7:0] srcbi = srcb | srci;
+  wire sb_stall = (a_fz && fz_2 && pend_t1) || ea_st || |(srcg & pend_s) || |(dsta & pend_g) || |(srco & pend_f) || (cx_rd && cx_pend);
   // A-execute opportunistically: only if its sources and destination have no
   // older pending E-computed write; otherwise it runs in E as usual (no stall)
   wire [7:0] aex_src = bsel | isel[7:0] | {7'd0, isel[8]};
@@ -772,7 +805,8 @@ module tetrium_agu #(
     logic        schk, sss;
     logic [1:0]  snb1;
     logic [31:0] soff;
-    logic [7:0]  ldm;
+    logic [7:0]  ldm, al;      // al: GPR written from E's result alone (late base)
+    logic        lt;           // late base: off lacks one register
     logic        ld32, ld8, ldt0, ldt1;
     logic        ldtw;         // loads LDTR (LLDT, task switch): the LDT base changes
 `ifdef UCOV
@@ -781,7 +815,7 @@ module tetrium_agu #(
   } ap_t;
   ap_t a1p, bp, mp;
   // plain load into a GPR (E passes the memory operand unchanged): 16 / 32 bit, or a byte into AL CL DL BL
-  wire ldlo = (d1 == 5'(D_REG)) ? !c_modrm[5] : (d1 == 5'(D_OPR)) ? !c_op[2] : 1'b1;
+  wire ldlo = (d1 == 5'(D_REG)) ? !c_modrm[5] : (d1 == 5'(D_RM)) ? !c_modrm[2] : (d1 == 5'(D_OPR)) ? !c_op[2] : 1'b1;
   // (and the load of a piece of Doom's loops, whose uop only adds flags)
   wire ldp = u_mrd && ((eop == E_PASSB) || c_fo) && (a_uw[UW_SB_L +: UW_SB_W] == 5'(S_MEM)) && (d2 == 5'(D_NONE)) && (w || ldlo) &&
              ((d1 == 5'(D_REG)) || (d1 == 5'(D_OPR)) || (d1 == 5'(D_ACC)));
@@ -861,6 +895,13 @@ module tetrium_agu #(
     a1p.snb1     = (szb == 3'd1) ? 2'd0 : (szb == 3'd2) ? 2'd1 : 2'd3;
     a1p.soff     = soff;
     a1p.ldm      = (ldp && !killrep) ? d1bit[7:0] : 8'h0;
+    // (single-result ops on port 0; not into AH CH DH BH)
+    a1p.al       = (!killrep && !uskip && !ldp && (w || ldlo) && (d2 == 5'(D_NONE)) &&
+                    ((d1 == 5'(D_REG)) || (d1 == 5'(D_RM)) || (d1 == 5'(D_OPR)) || (d1 == 5'(D_ACC))) &&
+                    ((eop == E_ALUOP) || (eop == E_ALUREG) || (eop == E_PASSB) || (eop == E_INC) || (eop == E_DEC) ||
+                     (eop == E_NOT) || (eop == E_NEG) || (eop == E_SHIFT) || (eop == E_SHXD) || (eop == E_MOVX) ||
+                     (eop == E_IMUL2))) ? d1bit[7:0] : 8'h0;
+    a1p.lt       = p_b || p_i;
     a1p.ld32     = (sz == 2'd2);
     a1p.ld8      = !w;
     a1p.ldtw     = (eop == E_DHI) && ((a_uw[UW_CK_L +: UW_CK_W] == 5'(CK_LDT)) || (a_uw[UW_CK_L +: UW_CK_W] == 5'(CK_TLDT)));
@@ -876,7 +917,9 @@ module tetrium_agu #(
   logic [5:0]  b_srcs;
   logic        b_spush, b_sdsc, b_dti, b_sfz;
   // (a descriptor access through the LDT waits for an older LDTR load in M / E)
-  wire  seg_stall = b_valid && (|(b_srcs & (m_dmask_in[13:8] | e_dmask_in[13:8])) ||
+  logic b_ltl, b_lta;     // late base owed: a load's data / the result of the uop that was in E
+  wire  lt_stall  = b_valid && ((b_ltl && !e_byp_ok) || (b_lta && !e_wpend));
+  wire  seg_stall = lt_stall || b_valid && (|(b_srcs & (m_dmask_in[13:8] | e_dmask_in[13:8])) ||
                                 ((b_ssel[7] || (b_sdsc && b_dti)) && ((m_valid && mp.ldtw) || e_ldtw || e_ldtw_q || e_ldtw_q2)));
   // (from exec's hold terms directly, one LUT after them as decode's copy, not through mem's hold_m:
   //  exec tblock -> hold_e -> mem hold_m -> hold_a2 -> B-stage registers was the agu end of the hold chain)
@@ -917,13 +960,42 @@ module tetrium_agu #(
       b_setcs <= setcs;
     end
   end
+  // Late base: its lanes from the load's data (mdat) or E's result (lw0), registers both, ORed into the
+  // segment base (0 for these uops).  A uop held here with its value ready keeps it in b_lv.
+  logic [31:0] b_lv;
+  logic [2:0]  b_sll, b_sla;
+  wire  [31:0] lt_ml = {{16{b_sll[2]}}, {8{b_sll[1]}}, {8{b_sll[0]}}};
+  wire  [31:0] lt_ma = {{16{b_sla[2]}}, {8{b_sla[1]}}, {8{b_sla[0]}}};
+  always_ff @(posedge clk) begin
+    if (rst) begin b_ltl <= 1'b0; b_lta <= 1'b0; b_sll <= '0; b_sla <= '0; b_lv <= '0; end
+    else if (!hold_a2) begin
+      b_ltl <= |(srcbi & lcl);
+      b_lta <= |(srcbi & lca);
+      b_sll <= {3{|(srcbi & lcl)}} & lcl_be;
+      b_sla <= {3{|(srcbi & lca)}} & lca_be;
+      b_lv  <= '0;
+    end else if ((b_ltl && e_byp_ok) || (b_lta && e_wpend)) begin
+      b_ltl <= 1'b0; b_lta <= 1'b0; b_sll <= '0; b_sla <= '0;
+      b_lv  <= (e_byp_d & lt_ml) | (ewv0 & lt_ma);
+    end
+    if (!hold_e_d) begin al_q <= mp.al; al_32 <= mp.ld32; al_8 <= mp.ld8; end
+  end
+`ifdef SIM
+  logic lt_q;      // (a load marks its data final before it leaves E: no uop waits here with E empty)
+  always_ff @(posedge clk) lt_q <= !rst && !flush_e && b_valid && b_ltl && !e_byp_ok && !(|e_dm_e) && !m_valid;
+  always_ff @(posedge clk) if (!rst && b_valid && !flush_e) begin
+    if (lt_q && b_ltl && !e_byp_ok && !(|e_dm_e)) $fatal(1, "agu: late base of a load that left E without data");
+    if (bp.lt && !seg_stall && b_sbase != 32'h0) $fatal(1, "agu: late base with segment base %08x", b_sbase);
+    if ((b_ltl || b_lta) && !bp.lt) $fatal(1, "agu: late base owed without bp.lt");
+  end
+`endif
   wire [31:0] csb_b = (a_csv && !b_setcs) ? a_csb : sb[1];     // CS base for A2
 
   // A2: segment base + offset
   logic [31:0] sbase, plim, slim_s;
   logic [7:0]  pacc, sacc;
   logic        pdb, pnul, sdb, snul;
-  assign sbase = b_sbase;
+  assign sbase = b_sbase | b_lv | (e_byp_d & lt_ml) | (ewv0 & lt_ma);
   always_comb begin
     plim = '0; pacc = '0; pdb = 1'b0; pnul = 1'b0;
     for (int i = 0; i < 6; i++) begin
@@ -983,7 +1055,13 @@ module tetrium_agu #(
             !s[33],                                                                         // expand-up: o + nx > lm
             (o <= lm) || hiend(o, nx, db)};                                                 // expand-down: o <= lm or beyond FFFF / FFFFFFFF
   endfunction
-  wire [3:0] n_pf = lfa(bp.off, bp.pnx, plim, pacc, pdb, pnul, bp.prd, bp.pwr, e_pm);
+  // (late base: the limit is FFFFFFFF, only an access around the end of the address space is beyond it:
+  //  linear[31:2] all ones, found without the carry chain, and the low bits + size - 1 past 3)
+  wire [2:0] lt_lo  = {1'b0, sbase[1:0]} + {1'b0, bp.off[1:0]};
+  wire       lt_top = &((sbase[31:2] ^ bp.off[31:2]) ^ {sbase[30:2] & bp.off[30:2], lt_lo[2]});
+  wire       lt_flt = lt_top && (({1'b0, lt_lo[1:0]} + {1'b0, bp.pnb1}) > 3'd3);
+  wire [3:0] n_pf0 = lfa(bp.off, bp.pnx, plim, pacc, pdb, pnul, bp.prd, bp.pwr, e_pm);
+  wire [3:0] n_pf  = {n_pf0[3:2], bp.lt ? lt_flt : n_pf0[1], n_pf0[0]};
   wire [3:0] n_sf = lfa(bp.soff, NXW'(bp.snb1), slim_s, sacc, sdb, snul, 1'b0, 1'b1, e_pm);
   // direct branch target beyond the code segment limit
   wire  n_tbad = (bp.tgt > sl[1]);
@@ -1505,6 +1583,22 @@ module tetrium_agu #(
     end
   end
 `endif
+  // flat segments (late base): base 0, limit FFFFFFFF, writable expand-up data; ES, SS, DS
+  logic [2:0] flt, flt_n;
+  logic       flt_s0;
+  wire        esw_flt = (esw_k == 2'd0) && (esw_base == 32'h0) && (&esw_lim) && (esw_acc[4:1] == 4'b1001) && !esw_nul;
+  always_comb begin
+    flt_n = flt;
+    if (esw_en && (esw_r == 3'd0)) flt_n[0] = esw_flt;
+    if (esw_en && (esw_r == 3'd2)) flt_n[1] = esw_flt;
+    if (esw_en && (esw_r == 3'd3)) flt_n[2] = esw_flt;
+    if (ss_rest) flt_n[1] = flt_s0;
+  end
+  always_ff @(posedge clk) begin
+    flt   <= rst ? 3'd0 : flt_n;
+    flat3 <= !rst && (&flt_n);
+    if (ss_snap) flt_s0 <= flt_n[1];
+  end
   // SS descriptor cache at the start of the instruction in E (next state: includes the
   // write of the previous instruction still in flight)
   // A2's segment bases, registered: selected from the next state of the segment bases (sb_n: the
