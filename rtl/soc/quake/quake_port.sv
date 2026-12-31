@@ -134,10 +134,15 @@ module quake_port (
   (* ramstyle = "logic" *) logic [6:0] own [0:15];
   logic [3:0]  wp, rp;
   logic [4:0]  n;
+  // The DDR3 controller takes many reads before it is busy, the drawing unit alone can have about 20 on
+  // their way (texture lines, depth words, commands), and this list and the drawing unit's own have 16
+  // places: no more reads of the units from ten on (one more may pass, two wait in q0 / q1).
+  wire  [3:0]  o_n = wp - rp;
+  wire         o_full = (o_n >= 4'd10);
   wire  [6:0]  o = own[rp];
   wire         last = m_valid && (n + 5'd1 == o[4:0]);
-  wire         want = q0_v && !q0.vga && !(q0.we && sn_full);
-  wire         want1 = q1_v && !q1.vga && !(q1.we && sn_full);
+  wire         want = q0_v && !q0.vga && !(q0.we ? sn_full : o_full);
+  wire         want1 = q1_v && !q1.vga && !(q1.we ? sn_full : o_full);
   wire         m_take = gnt && !m_busy;
   assign m_rd    = gnt ? !q0.we : c_rd;
   assign m_we    = gnt ? q0.we  : c_we;
