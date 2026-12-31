@@ -750,8 +750,14 @@ module tetrium_fetch #(
 
   assign q_data = {bram_hi, bram_lo};
   assign q_pd   = {bpd_hi, bpd_lo};
+  // The pair hints have no tags: other code in the same place would leave its marks for good, until
+  // nothing pairs.  So one entry is cleared every 64 clocks, all of them within 0.9 ms (a mark
+  // that is still needed comes back at the cost of one clock).
+  logic [15:0] np_age;
+  always_ff @(posedge clk) np_age <= rst ? '0 : np_age + 16'd1;
   tetrium_bram #(.AW(10), .DW(8)) u_np (
-      .clk(clk), .re(1'b1), .raddr(rd_addr[12:3]), .rdata(q_np), .we(np_we), .waddr(np_a), .wdata(np_d));
+      .clk(clk), .re(1'b1), .raddr(rd_addr[12:3]), .rdata(q_np), .we(np_we || (&np_age[5:0])),
+      .waddr(np_we ? np_a : np_age[15:6]), .wdata(np_we ? np_d : 8'd0));
   assign q_s    = f_lin[2:0];
   assign q_e    = pred_taken ? be_end : 3'd7;
   assign q_pt   = pred_taken;
