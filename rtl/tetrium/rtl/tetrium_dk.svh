@@ -8,7 +8,8 @@ localparam logic [4:0] DK_V1 = 5'd0, DK_V2 = 5'd1, DK_V3 = 5'd2, DK_V5 = 5'd3, D
                        DK_M1 = 5'd16, DK_M2 = 5'd17, DK_M3 = 5'd18, DK_M3B = 5'd19, DK_M4 = 5'd20, DK_M6 = 5'd21, DK_M7 = 5'd22, DK_M8 = 5'd23,
                        DK_S1 = 5'd24, DK_S2 = 5'd25, DK_S3 = 5'd26, DK_S4 = 5'd27;
 // the pieces in the order of the loops (dk_s): walls 0-6, floors 7-17, see-through walls 18-27, slopes 28-31
-localparam logic [4:0] DS_V2 = 5'd1, DS_V8L = 5'd6, DS_H3 = 5'd9, DS_H5 = 5'd12, DS_M2 = 5'd19, DS_S2 = 5'd29;
+localparam logic [4:0] DS_V2 = 5'd1, DS_V8L = 5'd6, DS_H3 = 5'd9, DS_H5 = 5'd12, DS_M2 = 5'd19, DS_S2 = 5'd29,
+                       DS_H1 = 5'd7, DS_S3 = 5'd30, DS_S4 = 5'd31;
 function automatic logic [4:0] dk_nx(input logic [4:0] s);
   case (s)
     5'd6:    dk_nx = 5'd0;
@@ -91,6 +92,15 @@ function automatic logic [4:0] dk_len(input logic [4:0] s);
     5'd30: dk_len = 5'd10;
     5'd31: dk_len = 5'd7;
     default: dk_len = '0;
+  endcase
+endfunction
+// its imm32 behind this many bytes (0: 8), where it has one
+function automatic logic [2:0] dk_ip(input logic [4:0] s);
+  case (s)
+    5'd25:   dk_ip = 3'd2;       // M7
+    5'd29:   dk_ip = 3'd4;       // S2
+    5'd27:   dk_ip = 3'd7;       // M8
+    default: dk_ip = 3'd0;
   endcase
 endfunction
 // its uop: a load (5: FO_LD), a store (3: DK_ST, DK_STX), registers only (6: FO_RG), shifts or compares in E (7: DK_SH)
