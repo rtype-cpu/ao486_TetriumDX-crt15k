@@ -143,7 +143,13 @@ module tetrium_ao486 #(
   // RESET_CR0: caches on from reset. The ao486 BIOS (Bochs BIOS) never clears CR0.CD / NW
   // (ao486's own CPU ignores them); with the i486 reset value every miss would stay unfilled
   // (about 3.5x slower even with a fast bus). Software that sets CD later is still obeyed.
-  tetrium_top #(.CACHEABLE(CACHEABLE), .WCOMB(WCOMB), .BUS_DW(64), .RESET_CR0(32'h0000_0010)) u_cpu (
+  tetrium_top #(.CACHEABLE(CACHEABLE), .WCOMB(WCOMB), .BUS_DW(64), .RESET_CR0(32'h0000_0010)
+`ifdef QUAKE_DRAW
+      // the Quake units' registers (quake_port.sv): every write counts, none may be merged into the
+      // one before it in the store buffer
+      , .MT_N(1), .MT_BASE(80'h1CD0D), .MT_MASK(80'hFFFFF), .MT_TYPE(8'h00)
+`endif
+      ) u_cpu (
       .clk(clk_core), .rst(core_rst),
       .wb_cyc, .wb_stb, .wb_we, .wb_adr, .wb_sel, .wb_dato, .wb_tga, .wb_lock,
       .wb_dati, .wb_ack, .wb_stall,
