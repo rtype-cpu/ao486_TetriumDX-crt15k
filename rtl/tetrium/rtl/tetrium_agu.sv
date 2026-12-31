@@ -694,7 +694,9 @@ module tetrium_agu #(
   wire  [7:0]  pend_g = pend_b | pm_b[7:0] | m_dmask_in[7:0] | e_dm_e;
   wire  [7:0]  pend_s = pend_b | pm_b[7:0] | m_dmask_in[7:0] | (e_dm_e & ~(e_byp_m & {8{e_byp_ok}}));
   // BH, CH <- DH: only the bytes above a pending byte load into BL, CL (it writes nothing but them)
-  wire  [7:0]  pend_h = (pm_b[7:0] & ~({8{bp.ld8}} & bp.ldm)) | (m_dmask_in[7:0] & ~({8{m_ld8}} & m_ldm)) | (e_dm_e & ~({8{e_byp_8}} & e_byp_m));
+  wire         bp_ld8;                           // (bp is declared below)
+  wire  [7:0]  bp_ldm;
+  wire  [7:0]  pend_h = (pm_b[7:0] & ~({8{bp_ld8}} & bp_ldm)) | (m_dmask_in[7:0] & ~({8{m_ld8}} & m_ldm)) | (e_dm_e & ~({8{e_byp_8}} & e_byp_m));
   wire         dk_hs  = (dk.w.hb && pend_h[3]) || (dk.w.hc && pend_h[1]);
   wire cx_rd    = cxw || (abr == ABR_JCXZ) || (repchk && rep);
   wire cx_pend  = pend_f[1] || (aexp_v && aexp_r == 3'd1);
@@ -896,6 +898,8 @@ module tetrium_agu #(
 `endif
   } ap_t;
   ap_t a1p, bp, mp;
+  assign bp_ld8 = bp.ld8;
+  assign bp_ldm = bp.ldm;
   // plain load into a GPR (E passes the memory operand unchanged): 16 / 32 bit, or a byte into AL CL DL BL
   wire ldlo = (d1 == 5'(D_REG)) ? !c_modrm[5] : (d1 == 5'(D_RM)) ? !c_modrm[2] : (d1 == 5'(D_OPR)) ? !c_op[2] : 1'b1;
   // (and the load of a piece of Doom's loops, whose uop only adds flags)
