@@ -2654,7 +2654,7 @@ module gf1
 		chan_cnt[1] = 0;
 	end
 
-spram #(5,128) voice_bram1 (
+gf1_voice_ram #(128) voice_bram1 (
     .clock     (MCLK),
     .address   (ram_addr_l),
     .data      (ram_left_bus[127:0]),
@@ -2662,12 +2662,31 @@ spram #(5,128) voice_bram1 (
     .q         (ram_right_bus[127:0])
 );
 
-spram #(5,20) voice_bram2 (
+gf1_voice_ram #(20) voice_bram2 (
     .clock     (MCLK),
     .address   (ram_addr_l),
     .data      (ram_left_bus[147:128]),
     .wren      (ram_strobe & (w100 | w134)),
     .q         (ram_right_bus[147:128])
 );
+
+endmodule
+
+// 32 voices in MLABs instead of five memory blocks; a read gives the data being written, as before
+module gf1_voice_ram #(parameter W = 8)
+(
+	input              clock,
+	input        [4:0] address,
+	input      [W-1:0] data,
+	input              wren,
+	output reg [W-1:0] q
+);
+
+(* ramstyle = "MLAB, no_rw_check" *) reg [W-1:0] mem[32];
+
+always @(posedge clock) begin
+	q <= wren ? data : mem[address];
+	if(wren) mem[address] <= data;
+end
 
 endmodule

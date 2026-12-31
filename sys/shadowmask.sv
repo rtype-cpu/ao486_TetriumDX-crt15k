@@ -84,7 +84,7 @@ always @(posedge clk) begin
 end
 
 always @(posedge clk) begin
-	reg [11:0] vid;
+	(* ramstyle = "logic" *) reg [11:0] vid;  // no memory block for a short delay
 	reg  [7:0] r1,   g1,   b1;
 	reg  [7:0] r2,   g2,   b2;
 	reg  [7:0] r3_x, g3_x, b3_x; // 6.25% + 12.5%
