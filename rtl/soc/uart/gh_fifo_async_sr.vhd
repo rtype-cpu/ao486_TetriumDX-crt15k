@@ -42,6 +42,14 @@ architecture a of gh_fifo_async_sr is
 	type ram_mem_type is array ((2**queue_depth)-1 downto 0) of STD_LOGIC_VECTOR (data_width-1 downto 0);
 
 	signal ram_mem     : ram_mem_type; 
+	-- short queues in MLABs, long ones (MPU-401) in memory blocks
+	function style(depth : integer) return string is
+	begin
+		if depth <= 5 then return "MLAB, no_rw_check"; end if;
+		return "M10K";
+	end function;
+	attribute ramstyle : string;
+	attribute ramstyle of ram_mem : signal is style(queue_depth);
 	signal iempty      : STD_LOGIC;
 	signal ifull       : STD_LOGIC;
 	signal add_WR_CE   : std_logic;
