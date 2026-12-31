@@ -1453,8 +1453,10 @@ module tetrium_agu #(
   endfunction
   // (m_pppn: the entry's page is gated with the way select (0 without paging and during M's replay), so that
   //  the linear page and the replay's page join the last 2:1 mux instead of following it)
-  logic        q_rpa, q_rpb, q_rsa, q_rsb, q_pha, q_phb, q_sha, q_shb;
-  wire         q_rpp = q_rpa && q_rpb, q_rps = q_rsa && q_rsb;
+  // (q_rpp: a paged access that neither way holds.  The hits are the deepest compares, so they go to their registers
+  //  alone and the miss is made behind them)
+  logic        q_rpe, q_rps, q_pha, q_phb, q_sha, q_shb;
+  wire         q_rpp = q_rpe && !q_pha && !q_phb;
   wire         pp_rep = m_valid && q_rpp;
   wire         pp_en  = pg && !pp_rep;
   // way 0's micro-tag differs, for {odd, even} pages: four one-LUT bits, one LUT for the select, then the page's mux
@@ -1469,6 +1471,24 @@ module tetrium_agu #(
   (* keep = "true" *) wire [3:0] pmt_e = u2d(sbase[19:16], bp.off[19:16], ue_p[29:26], pmt_s0[0] ? pmt_s1[5] : pmt_s0[4]);
   (* keep = "true" *) wire [3:0] pmt_o = u2d(sbase[19:16], bp.off[19:16], uo_p[29:26], pmt_s0[0] ? pmt_s0[4] : pmt_s1[5]);
   (* keep = "true" *) wire [3:0] pmt_w = {pp_en && |pmt_o, pp_en && ~|pmt_o, pp_en && |pmt_e, pp_en && ~|pmt_e};
+  // the hits of the ways in two levels behind the difference bits: each parity's 16 bits, valid bit and address
+  // bit 12 in three LUTs (kept), then one for both parities
+  function automatic logic [15:0] u2dx(input logic [15:0] x, input logic [15:0] y, input logic [15:0] t, input logic cy);
+    logic [15:0] k;
+    k = (x & y) | ((x ^ y) & ~t);
+    return (x ^ y ^ t) ^ {k[14:0], cy};
+  endfunction
+  function automatic logic [2:0] u2h(input logic [15:0] d, input logic v, input logic sl);
+    return {v && sl && ~|d[15:12], ~|d[11:6], ~|d[5:0]};
+  endfunction
+  wire         pmt_ce = pmt_s0[0] ? pmt_s1[5] : pmt_s0[4], pmt_co = pmt_s0[0] ? pmt_s0[4] : pmt_s1[5];
+  wire         pmt_od = rsum0[12];                 // (the page is an odd one)
+  wire  [63:0] pmt_v  = 64'(dt_v);
+  (* keep = "true" *) wire [2:0] pht_ae = u2h(u2dx(sbase[31:16], bp.off[31:16], ue_p[41:26], pmt_ce), pmt_v[{1'b0, pmt_s1[4:2], 1'b0, 1'b0}], !pmt_od);
+  (* keep = "true" *) wire [2:0] pht_ao = u2h(u2dx(sbase[31:16], bp.off[31:16], uo_p[41:26], pmt_co), pmt_v[{1'b0, pmt_s0[3:1], 1'b1, 1'b0}], pmt_od);
+  (* keep = "true" *) wire [2:0] pht_be = u2h(u2dx(sbase[31:16], bp.off[31:16], ve_p[41:26], pmt_ce), pmt_v[{1'b0, pmt_s1[4:2], 1'b0, 1'b1}], !pmt_od);
+  (* keep = "true" *) wire [2:0] pht_bo = u2h(u2dx(sbase[31:16], bp.off[31:16], vo_p[41:26], pmt_co), pmt_v[{1'b0, pmt_s0[3:1], 1'b1, 1'b1}], pmt_od);
+  wire         pht_a = &pht_ae || &pht_ao, pht_b = &pht_be || &pht_bo;
   logic [50:0] u2p_n;
   always_comb u2p_n = U2M ? u2l(sbase, bp.off, ue_p, uo_p, ve_p, vo_p, 1'b0, b_user, bp.pwr, wp,
                                 {|pmt_o, |pmt_e}, pmt_w) : '0;
@@ -1486,9 +1506,11 @@ module tetrium_agu #(
   always_comb usl_n  = U2M ? u2s_n[48:0] : UML ? ufm(ssb, bp.soff, ue_s, uo_s) :
                        UFAST ? ufast(ssb, bp.soff, b_user, 1'b1, wp) : ulook(slin[31:12], b_user, 1'b1, wp, 1'b0);
   // per-way misses (registered apart: M's replay decision ANDs them; other configurations: way 0)
-  wire        pm0 = U2M ? !u2p_n[49] : !upl_n[47], pm1 = U2M ? !u2p_n[50] : 1'b1;
+  wire        pm0 = U2M ? !pht_a : !upl_n[47], pm1 = U2M ? !pht_b : 1'b1;
   wire        sm0 = U2M ? !u2s_n[49] : !usl_n[47], sm1 = U2M ? !u2s_n[50] : 1'b1;
 `ifdef SIM
+  always_ff @(posedge clk)
+    if (U2M && pg && b_adv && !hold_m && !rst && {pht_b, pht_a} != u2p_n[50:49]) $fatal(1, "agu: the ways' hits differ");
   // (the sum-addressed lookup must agree with the plain one whenever paging is on; 16 x 2: on hits)
   logic [48:0] upl_r;
   always_comb upl_r = ulook(ac_lin[31:12], b_user, bp.pwr, wp, 1'b0);
@@ -1513,6 +1535,8 @@ module tetrium_agu #(
   // (q_rpp / q_rps / q_phit / q_shit: per-way terms, registered)
   wire         q_phit = q_pha || q_phb, q_shit = q_sha || q_shb;
   logic        q_pacc, q_sacc;
+  logic        q_pcde, q_pcdo, q_pcdr, q_pcdl;
+  assign m_ppcd = q_pcdr ? q_pcdl : q_pcde || q_pcdo;
   logic [4:0]  q_puw, q_suw;     // D-TLB entry of the hits
   // (the replay ends with a re-read of the uop's own rows: one more cycle if E's late
   // port had the read port)
@@ -1589,33 +1613,33 @@ module tetrium_agu #(
       q_shb   <= !sm1;
       q_puw   <= upl_n[46:42];
       q_suw   <= usl_n[46:42];
-      q_rpa   <= pg && pgacc && pm0;
-      q_rpb   <= pm1;
-      q_rsa   <= pg && sgacc && sm0;
-      q_rsb   <= sm1;
+      q_rpe   <= pg && pgacc;
+      q_rps   <= pg && sgacc && sm0 && sm1;
       m_pok   <= !pg || pok_n;
-      m_ppcd  <= pg && pe_n[PE_PCD];
+      // (both parities apart, the replay's result apart: joined behind the registers)
+      q_pcde  <= U2M ? !pmt_od && ((pmt_w[1] && ve_p[PE_PCD]) || (pmt_w[0] && ue_p[PE_PCD])) : pg && pe_n[PE_PCD];
+      q_pcdo  <= U2M &&  pmt_od && ((pmt_w[3] && vo_p[PE_PCD]) || (pmt_w[2] && uo_p[PE_PCD]));
+      q_pcdr  <= 1'b0;
       m_sppn  <= pg ? se_n[24:5] : slin[31:12];
       m_sok   <= !pg || sok_n;
       m_ucpl  <= e_cpl;
     end else if (m_valid && q_rpp && dl_gnt) begin
       // replay of the primary access: the L2 TLB's result (a miss leaves it to E)
-      q_rpa <= 1'b0;
-      q_pha <= 1'b0; q_phb <= 1'b0;         // (no D-TLB hit: the load touches its LRU bits)
+      q_rpe <= 1'b0;                        // (q_pha, q_phb stay 0, no D-TLB hit: the load touches its LRU bits)
       m_pok <= 1'b0;
       if (dl_hit) begin
         m_pok  <= dl_okp;
-        m_ppcd <= dl_e[PE_PCD];
+        q_pcdr <= 1'b1; q_pcdl <= dl_e[PE_PCD];
         m_ucpl <= e_cpl;
         // (an untranslated secondary on the same page needs no second lookup)
         if (q_rps && q_same) begin
-          q_rsa <= 1'b0; q_sha <= 1'b0; q_shb <= 1'b0;
+          q_rps <= 1'b0; q_sha <= 1'b0; q_shb <= 1'b0;
           m_sppn <= dl_e[24:5];
           m_sok  <= dl_okw;
         end
       end
     end else if (m_valid && q_rps && dl_gnt) begin
-      q_rsa <= 1'b0;
+      q_rps <= 1'b0;
       q_sha <= 1'b0; q_shb <= 1'b0;
       m_sok <= 1'b0;
       if (dl_hit) begin
