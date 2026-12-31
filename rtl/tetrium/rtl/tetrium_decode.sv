@@ -670,18 +670,18 @@ module tetrium_decode #(
   wire  [7:0] dk_at  = {ir_v && ({w0, w1, w2, wb[3]} == 32'h19C9_8847 || {w0, w1, w2, wb[3]} == 32'h19C9_01EB), ir_v && ({w0, w1, w2} == 24'h8A5E_01), ir_v && ({w0, w1, w2, wb[3]} == 32'h88F7_8A5E), ir_v && ({w0, w1, w2, wb[3]} == 32'h89D0_01DA),
                         ir_v && ({w0, w1, w2, wb[3]} == 32'h03F8_81C5), ir_v && k_81 && w1 == 8'hC5 && wb[7] == 8'hC6,
                         ir_v && ({w0, w1, wb[3]} == 24'h83EF_8A), ir_v && k_81 && w1 == 8'hC2 && wb[7] == 8'hD6};
-  logic [5:0] dk_sn;
-  always_comb begin
-    dk_sn = dk_s;
-    if (dk_hit && ir_den) dk_sn = dk_nx(dk_s);
-    else if (|dk_at)      dk_sn = dk_at[0] ? DS_V2 + 6'd1 : dk_at[1] ? DS_H3 + 6'd1 : dk_at[2] ? DS_M2 + 6'd1 : dk_at[3] ? DS_S2 + 6'd1 : dk_at[4] ? DS_D1 + 6'd1 : dk_at[5] ? DS_L1 : dk_at[6] ? DS_L6 : DS_W1;
-    if (rst)              dk_sn = 6'd0;
-  end
+  // (both outcomes formed first; dk_hit and ir_den, the latest, select last)
+  wire  [5:0] dk_s1 = dk_nx(dk_s);
+  wire  [5:0] dk_s0 = dk_at[0] ? DS_V2 + 6'd1 : dk_at[1] ? DS_H3 + 6'd1 : dk_at[2] ? DS_M2 + 6'd1 : dk_at[3] ? DS_S2 + 6'd1 :
+                      dk_at[4] ? DS_D1 + 6'd1 : dk_at[5] ? DS_L1 : dk_at[6] ? DS_L6 : dk_at[7] ? DS_W1 : dk_s;
+  wire  [3:0] dk_l1 = 4'(dk_len(dk_s1) - 5'd1), dk_l0 = 4'(dk_len(dk_s0) - 5'd1);
+  wire        dk_go = dk_hit && ir_den;
   always_ff @(posedge clk) begin
-    dk_s  <= dk_sn;
-    dk_n1 <= 4'(dk_len(dk_sn) - 5'd1);
-    dk_ln <= dk_len(dk_sn);
-    dk_c  <= {dk_cls(dk_sn), dk_md(dk_sn)};
+    dk_s  <= dk_go ? dk_s1 : dk_s0;
+    dk_n1 <= dk_go ? dk_l1 : dk_l0;
+    dk_ln <= dk_go ? dk_len(dk_s1) : dk_len(dk_s0);
+    dk_c  <= dk_go ? {dk_cls(dk_s1), dk_md(dk_s1)} : {dk_cls(dk_s0), dk_md(dk_s0)};
+    if (rst) begin dk_s <= 6'd0; dk_n1 <= 4'(dk_len(6'd0) - 5'd1); dk_ln <= dk_len(6'd0); dk_c <= {dk_cls(6'd0), dk_md(6'd0)}; end
   end
   logic [31:0] dw, iw;       // 4 bytes at the displacement / immediate position
   always_comb begin

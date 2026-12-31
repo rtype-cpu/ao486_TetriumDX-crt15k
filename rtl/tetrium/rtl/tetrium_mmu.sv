@@ -599,7 +599,9 @@ module tetrium_mmu (
   // --- 16 x 2: the valid ways of a set have different micro-tags; the fill rule's copies agree
   always @(posedge clk) if (!rst && U2M) begin
     for (int q = 0; q < UN; q += 2)
-      if (dt_v[q] && dt_v[q + 1] && dt_e[q * 42 + 26 +: 4] == dt_e[(q + 1) * 42 + 26 +: 4])
+      if (dt_v[q + 1] && !dt_v[q])
+        $fatal(1, "mmu: cycle %0d: D-TLB set %0d: way 1 valid without way 0", pcyc, q / 2);
+      else if (dt_v[q] && dt_v[q + 1] && dt_e[q * 42 + 26 +: 4] == dt_e[(q + 1) * 42 + 26 +: 4])
         $fatal(1, "mmu: cycle %0d: D-TLB set %0d: both ways have micro-tag %x (pages %05x %05x)",
                pcyc, q / 2, dt_e[q * 42 + 26 +: 4], {etag(dt_e[q * 42 +: 42]), dt_lo[q * 3 +: 3]},
                {etag(dt_e[(q + 1) * 42 +: 42]), dt_lo[(q + 1) * 3 +: 3]});
