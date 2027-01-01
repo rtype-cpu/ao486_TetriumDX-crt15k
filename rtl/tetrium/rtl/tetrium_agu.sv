@@ -724,16 +724,21 @@ module tetrium_agu #(
   // a plain load's data (X in M now, in E with its data as this uop gets to A2: 1 stall cycle, not 2)
   // or the result of the uop in E (in W as this uop gets to A2: 2, not 3).  The value may come later
   // (a miss, a multi-cycle uop): A2 waits (lt_stall).  Not for a scaled index or a second such register.
+`ifdef NO_LATE_BASE
+  localparam logic LATE_BASE = 1'b0;   // (a measurement: such a uop waits in A1 for its registers, as before the change)
+`else
+  localparam logic LATE_BASE = 1'b1;
+`endif
   logic        flat3;             // DS, ES and SS are flat (registered)
   logic [7:0]  al_q;              // GPR the uop in E writes from its result alone (port 0, low lanes)
   logic        al_32, al_8;
   wire  segp   = |(pm_b[13:8] | m_dmask_in[13:8] | e_dmask_in[13:8]);
-  wire  ltq    = (amode == AM_EA) && c_as32 && flat3 && !segp && !(|ssel[8:4]) && !ssel[1] && (sec == SEC_NONE) &&
+  wire  ltq    = LATE_BASE && (amode == AM_EA) && c_as32 && flat3 && !segp && !(|ssel[8:4]) && !ssel[1] && (sec == SEC_NONE) &&
                  (u_mrd || (u_wr == WR_PRI)) && !c_esc && !c_fzp;
   // (a load of part of the register: the rest of it must not be pending in E)
-  assign lcl    = {8{m_valid}} & m_ldm & ~pm_b[7:0] & ({8{m_ld32}} | ~e_dm_e);
+  assign lcl    = {8{m_valid && LATE_BASE}} & m_ldm & ~pm_b[7:0] & ({8{m_ld32}} | ~e_dm_e);
   assign lcl_be = {m_ld32, !m_ld8, 1'b1};
-  assign lca    = al_q & e_dm_e & ~pm_b[7:0] & ~m_dmask_in[7:0];
+  assign lca    = {8{LATE_BASE}} & al_q & e_dm_e & ~pm_b[7:0] & ~m_dmask_in[7:0];
   assign lca_be = {al_32, !al_8, 1'b1};
   wire  p_b    = |(srcb & pend_s), p_i = |(srci & pend_s);
   wire  lt_b   = ltq && !(|(srcb & pend_s & ~(lcl | lca)));
@@ -1033,7 +1038,7 @@ module tetrium_agu #(
                     ((eop == E_ALUOP) || (eop == E_ALUREG) || (eop == E_PASSB) || (eop == E_INC) || (eop == E_DEC) ||
                      (eop == E_NOT) || (eop == E_NEG) || (eop == E_SHIFT) || (eop == E_SHXD) || (eop == E_MOVX) ||
                      (eop == E_IMUL2))) ? d1bit[7:0] : 8'h0;
-    a1p.lt       = p_b || p_i;
+    a1p.lt       = LATE_BASE && (p_b || p_i);
     a1p.ld32     = (sz == 2'd2);
     a1p.ld8      = !w;
     a1p.ldtw     = (eop == E_DHI) && ((a_uw[UW_CK_L +: UW_CK_W] == 5'(CK_LDT)) || (a_uw[UW_CK_L +: UW_CK_W] == 5'(CK_TLDT)));
