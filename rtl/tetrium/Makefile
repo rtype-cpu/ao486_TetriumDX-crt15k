@@ -28,9 +28,9 @@ endif
 # separate build directories
 FPU    ?= 1
 # PU=1: with the programmable drawing unit (rtl/tetrium_pu.sv) in place of the loops' fixed pieces; PUROM: its programs
-PUROM  ?= $(abspath tests/pu/all.pu)
+PUROM  ?= $(abspath rtl/gen)
 ifneq ($(PU),)
-PUFLAGS = -DPU -DNOLOOPS '-DPU_FILE="$(PUROM)"'
+PUFLAGS = -DPU -DNOLOOPS '-DPU_UM_FILE="$(PUROM)/pu_um.hex"' '-DPU_PM_FILE="$(PUROM)/pu_pm.hex"' '-DPU_CM_FILE="$(PUROM)/pu_cm.hex"'
 SIMD    := $(SIMD)_pu
 DBGD    := $(DBGD)_pu
 endif

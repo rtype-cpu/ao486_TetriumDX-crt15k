@@ -46,6 +46,7 @@ int main(int c,char**v){
   long nint=0,nexti=900;
   while(ret<n&&cyc<5*n+100000){ if(irqp&&on)t->intr=cyc>=nexti; if(t->wb_cyc&&t->wb_tga==2)nexti=cyc+2000; t->clk=0;t->eval(); t->wb_ack=0;
     if(!pend.empty()&&pend.front().t<=cyc){Q x=pend.front();pend.pop_front();t->wb_ack=1;uint64_t D=0; if(x.tga==0){for(int i=0;i<8;i++){if(x.we){if(x.be>>i&1)mwr(x.a+i,x.d>>(8*i));}else D|=(uint64_t)mrd(x.a+i)<<(8*i);}}else if(x.tga==2){D=0x0808080808080808ull;nint++;nexti=cyc+60+rand()%irqp;}else{D=~0ull; if((x.a&~7u)==0x3D8&&!x.we){long l=cyc/2381;int st=((l%449)>=400&&(l%449)<435?9:0)|((cyc%2381)>1900?1:0);D=(D&~0xFF0000ull)|((uint64_t)st<<16);}} t->wb_dati=D;}
+    { static int sn=getenv("SNOOP")?atoi(getenv("SNOOP")):0; static long ns=1000; t->snoop_v=sn&&on&&cyc>=ns; t->snoop_line=0; if(t->snoop_v)ns=cyc+1+rand()%sn; }   // memory written from outside: the unit forgets its loops
     t->wb_stall=cyc<busy; t->eval();
     if(t->wb_cyc&&t->wb_stb&&!t->wb_stall){ static uint32_t la=0; static long lt=0; static int left=0; uint32_t a=(uint32_t)t->wb_adr<<3; long T; bool vga=t->wb_tga==0&&a>=0xA0000&&a<0xC0000;
       if(t->wb_tga){T=cyc+10;busy=T;}

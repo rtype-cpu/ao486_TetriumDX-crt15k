@@ -19,6 +19,10 @@ def code(h):      # code template with {name} holes: bytes and the holes' offset
         if t[0]=='{': n,w=t[1:-1].split(':'); off.setdefault(n,(len(b),int(w))); b+=bytes(int(w))
         else: b+=bytes.fromhex(t)
     return b,off
+# see-through walls: behind the loop (144 bytes) something, then from 192 on the 16 endings, which jump back to its start
+HOLES=bytearray()
+for k,x in enumerate(['','881f','887f01','66891f','c1eb10885f02','881fc1eb10885f02','c1eb0866895f01','66891fc1eb10885f02','c1eb10887f03','881fc1eb10887f03','887f01c1eb10887f03','66891fc1eb10887f03','c1eb1066895f02','881fc1eb1066895f02','887f01c1eb1066895f02','891f']):
+    x=bytes.fromhex(x); x+=b'\xe9'+(-(192+16*k+len(x)+5)&0xffffffff).to_bytes(4,'little'); HOLES+=x.ljust(16,b'\0')
 def all_():
     Q={}
     # ---- Duke / Blood walls
@@ -32,6 +36,7 @@ def all_():
     p.k('b')
     for n in ('i1','i2','i3','a','m','m2','t1','t2','t3','t4','p1','p2','p3','p4','o'): p.k(n,('c',n,4))
     p.k('b',('cc','bl','bh')); p.Rsrc={'n':'n','n2':'n2','n0':None}; p.live=[('dx',DX),('esi',SI),('ebp',BP),('edi',DI)]
+    p.guards=[(CX,'esi',[('n0',None,0)])]
     p.epi=[(DX,'V','dx'),(SI,'V','esi'),(CX,'V','esi'),(BP,'V','ebp'),(DI,'V','edi'),(AX,'XT','X3','T3',None),(BX,'XT','X4','T4',None)]
     Q[p.name]=p
     # ---- Duke / Blood floors (from the loop's top; its first store: the bytes in EBX)
@@ -47,14 +52,14 @@ def all_():
     A(p,'edi','edi','edi','s4',1,sub=1); A(p,'ebp','ebp','ebp','s5',1,sub=1,t=1); W(p,'st','edi',None,'PK',1,1,kz=1); W(p,'pr','edi',None,None,1,sz=3,kz=1)
     for n in ('m','ilo','ihi','t'): p.k(n,('c',n,4))
     p.k('p0',('cg','p',CX)); p.k('cxh',('g0',CX)); p.k('s4',('s','s4')); p.k('s5',('s','s5')); p.Rsrc={'n':'-n'}; p.live=[('su2',SI),('sb2',DX),('edi',DI),('ebp',BP)]; p.blive=[('PK',BX)]
-    p.eaxin=1
+    p.guards=[(AX,'sb2',[('n0',None,0)])]
     p.epi=[(SI,'V','su2'),(DX,'V','sb2'),(AX,'V','sb2'),(DI,'V','edi'),(BP,'V','ebp'),(CX,'T','T4','cxh'),(BX,'PK')]
     p.e2=2
     Q[p.name]=p
     # ---- see-through walls
     p=P('duke holes',['ebp','esi','edx','ecx','edi','cnt'])
     p.code=('fec9 0f8488000000 8bc5 8bde c1e8 {n:1} c1eb {n:1} 81c5 {i1:4} 81c6 {i2:4} 8a80 {t1:4} 8a9b {t2:4} 3cff 12d2 80fbff 12d2 8a9b {p2:4} 8ab8 {p1:4} 8bc2 c1e8 {n:1} c1e310 8a80 {t3:4} 3cff 12d2 81c2 {i3:4} 8ab8 {p3:4} 8bc1 c1e8 {n:1} 81c1 {i4:4} 8a80 {t4:4} 3cff 12d2 8a98 {p4:4} c0e204 33c0 81c7 {a:4} 8ac2 05 {jt:4} ffe0')
-    p.eo=8; p.xo=144; p.z8=1
+    p.eo=8; p.xo=144; p.z8=1; p.low0=['i3','i4']; p.jo=134; p.tail=HOLES
     for i,(r,k) in enumerate((('ebp','i1'),('esi','i2'),('edx','i3'),('ecx','i4')),1):
         A(p,r,r,r,k,1); S(p,f'X{i}',f'X{i}',r,'n',1,shr=1); L(p,f'T{i}',f'T{i}',0,x=f'X{i}',k=f't{i}'); L(p,f'P{i}','PK',{1:0,2:1,3:2,4:3}[i] if 0 else {1:3,2:2,3:1,4:0}[i],x=f'X{i}',te=f'T{i}',k=f'p{i}')
     A(p,'edi','edi','edi','a',1); A(p,'cnt','cnt','cnt','m1',1,t=2); W(p,'st','edi',None,'PK',0,m=1,kz=1); W(p,'pr','edi',None,None,0,sz=3,kz=1)
@@ -74,9 +79,10 @@ def all_():
     for n in ('m','a','t','d'): p.k(n,('c',n,4))
     p.k('cx',('g',CX)); p.k('axh',('g0',AX)); p.k('m4',('i',-4)); p.k('m1',('i',-1)); p.k('pb')
     p.Rsrc={'n':'n','n2':'n2'}; p.live=[('esi',SI),('edi',DI),('ebp',BP),('esp',SP)]; p.cnt='cnt'; p.blive=[('P',AX)]
+    p.guards=[(BX,'esi',[('n0',None,0)]),(DX,'edi',[('n0',None,0)])]
     p.epi=[(SI,'V','esi'),(DI,'V','edi'),(BP,'V','ebp'),(SP,'V','esp'),(BX,'V','esi'),(DX,'V','edi'),(AX,'T','P','axh')]; Q[p.name]=p
     # ---- Doom, original: walls, two pixels a turn
-    p=P('doom wall',['e1','e2','edi','cnt'],mw=2)
+    p=P('doom wall',['e1','e2','edi','cnt'],t8=1,mw=2)
     p.code='8bcd 81c5 {s:4} 8807 c1e9 {c:1} 8bd5 81c5 {s:4} 885f {o:1} c1ea {c:1} 8a040e 81c7 {d:4} 8a1c16 ff0d {ca:4} 8a00 8a1b 75 {j:1}'
     A(p,'e1','e1','e2','s',1); A(p,'e2','e2','e1','s'); A(p,'edi','edi','edi','d',1); A(p,'cnt','cnt','cnt','m1',1,t=2)
     S(p,'X1','X1','e2','c',1,shr=1); S(p,'X2','X2','e1','c',0,shr=1)
@@ -87,7 +93,7 @@ def all_():
     p.Rsrc={'c':'c'}; p.live=[('e2',BP),('edi',DI)]; p.cnt='cnt'; p.blive=[('P1',AX),('P2',BX)]
     p.epi=[(BP,'V','e2'),(DI,'V','edi'),(AX,'T','P1','axh'),(BX,'T','P2','bxh'),(CX,'X','X1'),(DX,'X','X2')]; Q[p.name]=p
     # ---- Doom, original: floors, two pixels a turn
-    p=P('doom floor',['e1','e2','edi','cnt'],mw=2)
+    p=P('doom floor',['e1','e2','edi','cnt'],t8=1,mw=2)
     p.code='0fa4e916 8a33 0fa4e906 81c5 {s:4} 81e1ff0f0000 668917 0fa4ea16 83c702 0fa4ea06 81c5 {s:4} 81e2ff0f0000 8a040e 8a1c16 ff0d {ca:4} 8a10 75 {j:1}'
     A(p,'e1','e1','e2','s',1); A(p,'e2','e2','e1','s'); A(p,'edi','edi','edi','two',1); A(p,'cnt','cnt','cnt','m1',1,t=2)
     for i,e,d in ((1,'e2',1),(2,'e1',0)): S(p,f'Xa{i}',f'Xa{i}',e,'r26',d,k='m3f'); S(p,f'X{i}',f'X{i}',e,'r4',d,k='mfc0',acc=f'Xa{i}')
@@ -103,13 +109,14 @@ def all_():
     p.k('cx',('g',CX)); p.k('si',('g',SI)); p.k('axh',('g0',AX)); p.k('sd',('i',-80)); p.Rsrc={'r25':('i',25)}; p.blive=[]; p.k('db',('g',DI)); p.k('dk',('c','dk',4)); p.live=[('e',DX),('d','dk')]; p.epi=[(DX,'V','e')]; Q[p.name]=p
     # ---- Dark Forces: walls with and without shading, floors (unrolled; un: length up to ModRM, offsets' step, its wrap, shortest run in bytes)
     for nm,c,sh in (('df wall','8a441d00 03d1 8a00 0fa4d310 23de 88 {mr:1}',1),('df plain','8a441d00 03d1 0fa4d310 23de 88 {mr:1}',0)):
-        p=P(nm,['e','d'],mw=1); p.code=c; p.mrm=0x07; p.un=(16 if sh else 14,80,0,80)
+        p=P(nm,['e','d'],t8=1,mw=1); p.code=c; p.mrm=0x07; p.un=(16 if sh else 14,80,0,80)
         A(p,'e','e','e','cx',1); A(p,'d','d','d','sd',1,t=3); S(p,'X','X','e','r16',1,k='m')
         L(p,'T','T',0,x='X',k='bp')
         if sh: L(p,'P','P',0,te='T',k='axh')
         W(p,'st','d','di','P' if sh else 'T',1,sz=0); W(p,'pr','d','di',None,1,sz=3)
         p.k('cx',('g',CX)); p.k('m',('g',SI)); p.k('bp',('g',BP)); p.k('axh',('g0',AX)); p.k('di',('g',DI)); p.k('sd',('i',-80)); p.k('dk',('dd',))
         p.Rsrc={'r16':('i',16)}; p.live=[('e',DX),('d','dk')]; p.es=('e','r16','m')
+        p.guards=[(BX,'e',[('r16','m',0)]),('zero',SI,[('r16',None,1)])]
         p.epi=[(DX,'V','e'),(AX,'T','P' if sh else 'T','axh'),(BX,'XS',6)]; Q[p.name]=p
     p=P('df floor',['u','c','d','z'],mw=1); p.code='8a042b 0fa4f316 0fa4f306 8a00 23d9 03f7 88 {mr:1}'; p.mrm=0x02; p.un=(19,0x3e80,0xbb7f,110)
     A(p,'u','u','u','di',1); A(p,'c','c','d','m3e80',1,cw=1); A(p,'d','d','c','wr4',sel=1,after=['c']); A(p,'z','z','d','zero',1,t=2)
@@ -118,6 +125,7 @@ def all_():
     p.k('di',('g',DI)); p.k('mm',('g6',CX)); p.k('bp',('g',BP)); p.k('axh',('g0',AX)); p.k('dx',('g',DX)); p.k('dk',('dd',))
     for k in ('m3e80','wr4','zero','m3f'): p.k(k,('i',0))
     p.Rsrc={'r26':('i',26),'r4':('i',4)}; p.live=[('u',(SI,'di')),('d','dk')]; p.es2=[('u','m3f',0,7,'r26'),('u','mm',1,7,'r4')]
+    p.guards=[(BX,'u',[('r26','m3f',0),('r4','mm',0)]),('mfc0',CX,[('r26','mfc0',0),('r26',None,1)])]
     p.epi=[(AX,'T','P','axh'),(SI,'V','u','di'),(BX,'XS',7)]; Q[p.name]=p
     # ---- Quake depth values, four a turn
     p=P('quake depth',['z1','z2','z3','z4','edi','cnt'])

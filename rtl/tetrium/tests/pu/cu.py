@@ -16,6 +16,13 @@ def make(name,seed,tag,NL=None):
         s=b'\xc7\x05'+d(0x2e000)+d(S+0x100*(i+1)); g=[R.getrandbits(32) for _ in range(8)]; g[4]=0x9fff0; g[0]=0x30000|R.getrandbits(8)|R.choice([0,0x100,0x1f00]); g[5]=0x32000+R.randrange(64); 
         if fl: u=g[6]-g[7]&ct.M; g[1]=0xfff; g[2]=0x40000+R.randrange(4000); g[3]=(u>>10<<6|u>>26)&0xfff
         else: g[6]=R.choice([63,127,1023]); g[7]=0x40000+R.randrange(4000); g[3]=(g[2]>>16)&g[6]
+        if ct.os.environ.get('ODD') and i%3==2:
+            k=R.randrange(3 if not fl else 4)
+            if k==0: g[3]^=1<<R.randrange(12)
+            elif k==1: g[3]^=1<<R.randrange(12,20)
+            elif k==2 and not fl: g[6]|=0x10000<<R.randrange(3)
+            elif k==2: g[1]&=~(1<<R.randrange(6))
+            else: g[1]|=1<<R.randrange(28,32)
         for r in range(8): s+=bytes([0xb8+r])+d(g[r])
         m[0x2e010+4*i:0x2e014+4*i]=d(adr[RT-N]); s+=b'\xff\x25'+d(0x2e010+4*i); m[S+0x100*i:S+0x100*i+len(s)]=s
     A=S+0x100*len(NL); m[A:A+2]=b'\xeb\xfe'; m[0x100:0x120]=struct.pack('<4Q',0,0x00CF9B000000FFFF,0x00CF93000000FFFF,0)

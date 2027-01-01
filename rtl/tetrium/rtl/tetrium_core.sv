@@ -191,6 +191,9 @@ module tetrium_core #(
   logic m_spw, m_siw, m_diw, m_cxw;
   logic [31:0] m_spv, m_siv, m_div, m_cxv;
   logic [5:0]  m_fzf;
+  logic [7:0][11:0] pu_hl;
+  logic [7:0] pu_hlv;
+  logic c_hint;
   logic pu_ok, pu_irq, e_pu, e_puf, m_pu, m_puf;      // the drawing unit (tetrium_pu.sv)
   logic [3:0]  m_pbe;
   logic [31:0] m_pwd;
@@ -517,7 +520,7 @@ module tetrium_core #(
 `ifdef UCOV
       .a_upc,
 `endif
-      .c_op, .c_pg, .c_modrm, .c_disp, .c_imm_o(c_imm), .c_ip_start, .c_ip_nx, .c_rep,
+      .c_op, .c_pg, .c_modrm, .c_disp, .c_imm_o(c_imm), .c_ip_start, .c_ip_nx, .pu_hl, .pu_hlv, .c_hint, .c_rep,
       .c_os32, .c_as32, .c_lock, .c_ud, .c_sreg, .c_pt, .c_ptgt, .c_bid, .c_inj, .c_srdm,
       .a_bad, .q_empty(d_qempty), .d_starve);
 
@@ -528,7 +531,7 @@ module tetrium_core #(
       .a_upc, .m_upc,
 `endif
       .c_op, .c_pg, .c_modrm, .c_disp, .c_imm, .c_ip_start, .c_ip_nx, .c_rep,
-      .c_os32, .c_as32, .c_lock, .c_ud, .c_sreg, .c_pt, .c_ptgt, .c_bid, .c_inj, .c_srdm, .pu_ok, .pu_irq, .e_pu, .e_puf, .m_pu, .m_puf, .m_pbe, .m_pwd,
+      .c_os32, .c_as32, .c_lock, .c_ud, .c_sreg, .c_pt, .c_ptgt, .c_bid, .c_inj, .c_srdm, .pu_hl, .pu_hlv, .c_hint, .pu_inv(snoop_q || mm_flush || mm_invlpg || a20_chg), .pu_ok, .pu_irq, .e_pu, .e_puf, .m_pu, .m_puf, .m_pbe, .m_pwd,
       .a_repkill, .hold_m, .hold_e_d, .hold_a, .hold_m_d, .hold_a_d, .hold_a_l, .c_fzp, .c_fo, .c_dk, .e_cf, .e_valid, .m_dk, .fz_al, .c_rid, .m_rid, .a20m, .init_seg, .init_csbase, .flush_e(flush_r || rst), .e_gpr, .e_df, .e_pm, .e_t0, .e_byp_t0, .e_t1, .e_byp_t1, .e_idtb, .e_gdtb, .e_ldtb, .e_trb, .e_trl, .e_tss32, .c_ecv, .a_ssbase, .a_sacc, .e_ldtw,
       .ewh0, .ewh1, .ewv0, .ewv1,
       .esw_en, .esw_r, .esw_k, .esw_base, .esw_lim, .esw_acc, .esw_db, .esw_nul, .edf_en, .edf_v, .ss_snap, .ss_rest,

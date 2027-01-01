@@ -9,12 +9,12 @@ def make(name,seed,tag,NS=NS,paged=False):
     Q=progs.all_(); p=Q[name]; a=assemble(p); mx=max(NS)
     m,_,_=test.case(name,mx,random.Random(seed)); H=test.HEAD; b=bytearray(a['tmpl']); L=len(b)
     if 'j' in a['off']: q,w=a['off']['j']; b[q:]=(-L&((1<<8*w)-1)).to_bytes(w,'little')
-    m[H:H+L]=b; E=H+L
+    m[H:H+L]=b; E=H+L; odd=int(os.environ.get('ODD','0'))
     if name=='duke holes':       # the 16 endings; the way out
         en=['','881f','887f01','66891f','c1eb10885f02','881fc1eb10885f02','c1eb0866895f01','66891fc1eb10885f02','c1eb10887f03','881fc1eb10887f03','887f01c1eb10887f03','66891fc1eb10887f03','c1eb1066895f02','881fc1eb1066895f02','887f01c1eb1066895f02','891f']
         for k,x in enumerate(en):
             q=H+192+16*k; x=bytes.fromhex(x); x+=b'\xe9'+d(H-(q+len(x)+5)); m[q:q+len(x)]=x
-        E=H+144
+        E=H+144; m[H+p.jo:H+p.jo+4]=d(H+192)
     m[E:E+6]=b'\xff\x25'+d(0x2e000)     # jmp [2e000]
     S=0x20000; adr=S; NL=[4]+NS
     for i,N in enumerate(NL):
@@ -26,13 +26,16 @@ def make(name,seed,tag,NS=NS,paged=False):
         for t in p.code.split():
             if t[0]=='{':
                 n,w=t[1:-1].split(':'); w=int(w); v=c.get(n,0)
-                if n=='jt': v=H+192
                 if n=='a' and name=='duke holes': v=320
-                if n!='j': s+=(b'\xc7\x05'+d(H+pos)+d(v)) if w==4 else (b'\xc6\x05'+d(H+pos)+bytes([v&255]))
+                if odd and i%3==2 and n in('i3','i4') and name=='duke holes': v|=5 if n=='i3' and (i&1 or N&1) else 255 if n=='i4' and not N&1 else 0
+                if n not in('j','jt'): s+=(b'\xc7\x05'+d(H+pos)+d(v)) if w==4 else (b'\xc6\x05'+d(H+pos)+bytes([v&255]))
                 pos+=w
             else: pos+=len(t)//2
         if name=='duke holes': g[1]=g[1]&~255|(N+1); g[7]=test.DST; g[3]=0; g[0]=0
         if name!='duke slope': g[4]=0x9fff0
+        if odd and i%3==2:          # what the unit takes for granted isn't so: the CPU has to do it alone
+            r=random.Random(seed*77+i); q=lambda k: g.__setitem__(k,(g[k]^1<<r.randrange(32)) if i&1 else r.getrandbits(32))
+            {'duke wall':lambda:q(1),'duke floor':lambda:q(0),'duke slope':lambda:q(3) if i&1 else q(2)}.get(name,lambda:0)()
         for r in range(8): s+=bytes([0xb8+r])+d(g[r])
         o=adr+len(s); s+=b'\xe9'+d(H+(2 if name=='duke floor' and i&1 else 0)-(o+5)); assert len(s)<0x400; m[adr:adr+len(s)]=s; adr=nxt
     m[adr:adr+2]=b'\xeb\xfe'; m[0x100:0x120]=struct.pack('<4Q',0,0x00CF9B000000FFFF,0x00CF93000000FFFF,0)

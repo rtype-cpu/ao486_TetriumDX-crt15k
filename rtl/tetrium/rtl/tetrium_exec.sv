@@ -557,7 +557,6 @@ module tetrium_exec #(
     else if (!hold_e) begin puq <= m_pu; pufq <= m_pu && m_puf; pbe <= m_pbe; pwdq <= m_pwd; end
   end
   wire   pu_flt = puq && pu_flt_n;
-  assign e_pu   = complete && puq;
   assign e_puf  = pu_flt;
   assign pu_ok  = !tf && !(|dr7[7:0]) && !cr0[18];
 
@@ -1238,6 +1237,7 @@ module tetrium_exec #(
   wire complete;
   typedef enum logic [3:0] {L_IDLE, L_WAIT, L_RD, L_CHK, L_DEC, L_FW, L_FILL, L_UW, L_UNC, L_CHK2} ls_t;
   ls_t lst;
+  assign e_pu   = complete && puq;
   wire fault;
   always_ff @(posedge clk) begin
     if (rst) begin lk_hold <= 1'b0; lk_end <= 1'b0; end

@@ -91,6 +91,9 @@ module tetrium_decode #(
     output logic [31:0] c_imm_o,
     output logic [31:0] c_ip_start,    // first prefix
     output logic [31:0] c_ip_nx,       // IP of the next instruction
+    input  logic [7:0][11:0] pu_hl,    // the drawing unit's loops: low address bits of their ways in
+    input  logic [7:0]  pu_hlv,
+    output logic        c_hint,        // c_ip_start could be one
     output logic [1:0]  c_rep,         // [1]=present [0]=F3
     output logic        c_os32,        // operand size 32
     output logic        c_as32,        // address size 32
@@ -1462,6 +1465,12 @@ module tetrium_decode #(
       bad_q <= bad;
     end
   end
+  wire  [11:0] st_lo = ir_bip[11:0] + {{6{ir_soff[5]}}, ir_soff};
+  logic        pu_hm;
+  always_comb begin
+    pu_hm = 1'b0;
+    for (int i = 0; i < 8; i++) if (pu_hlv[i] && pu_hl[i] == st_lo) pu_hm = 1'b1;
+  end
   always_ff @(posedge clk) begin
     if (rst) begin
       a_valid <= 1'b0; a_bad_r <= 1'b0;
@@ -1484,6 +1493,7 @@ module tetrium_decode #(
         // reaches their enables late)
         c_imm      <= inject_imm;
         c_ip_start <= inject_ips;
+        c_hint     <= 1'b0;
         c_ip_nx    <= inject_ipn;
         c_sovr_v   <= 1'b0;
         c_rep      <= 2'b00;
@@ -1520,6 +1530,7 @@ module tetrium_decode #(
             c_imm      <= imm;
             ucnt       <= wb[3][4:0];              // ENTER nesting level
             c_ip_start <= st_ip;
+            c_hint     <= pu_hm;
             c_ip_nx    <= nx_ip;
             c_sovr_v   <= i_sv;
             c_sovr     <= i_s;
