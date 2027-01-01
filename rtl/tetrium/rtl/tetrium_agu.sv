@@ -909,6 +909,7 @@ module tetrium_agu #(
     logic [52:0] rid;
     logic        ldtw;         // loads LDTR (LLDT, task switch): the LDT base changes
 `ifdef PU
+    logic        ij;           // a jump to a computed address
     logic        pu, puf;      // the drawing unit's uop: its store's bytes and data; the last one
     logic [3:0]  pbe;
     logic [31:0] pwd;
@@ -961,6 +962,9 @@ module tetrium_agu #(
     a1p.imm      = c_imm;
     a1p.disp     = c_disp;
     a1p.ip_start = c_ip_start;
+`ifdef PU
+    a1p.ij       = c_ij;
+`endif
     a1p.ip_next  = c_ip_next;
     a1p.sreg     = c_sreg;
     a1p.rep      = c_rep;
@@ -1105,10 +1109,18 @@ module tetrium_agu #(
   logic [2:0]  pu_is;                 // uops issued one, two, three steps ago
   logic        a1_first, pu_moved;
   logic [31:0] ip_prev;
+  logic        ij_prev, e_ij, e_ijq;
+  wire         c_ij = (c_op == 8'hFF) && !c_pg && (c_modrm[5:3] == 3'd4);
   always_ff @(posedge clk) begin
     if (rst || flush_e || ra_v || a_bad) a1_first <= 1'b1;
     else if (adv) a1_first <= a_last;
     if (adv) ip_prev <= c_ip_start;
+    if (rst) begin ij_prev <= 1'b0; e_ij <= 1'b0; e_ijq <= 1'b0; end
+    else begin
+      if (!hold_e_d) e_ij <= m_valid && mp.ij;
+      e_ijq <= e_ij;                                      // (flush_e comes one clock behind the jump in E)
+      if (flush_e) ij_prev <= e_ijq; else if (ra_v) ij_prev <= 1'b0; else if (adv) ij_prev <= c_ij;
+    end
     pu_flat <= (sb_n[0] == sb_n[3]) && (sb_n[1] == sb_n[3]) && (sb_n[2] == sb_n[3]) && e_pm && sd_n[1];
     if (pu_h && !pu_own_q) pu_bid <= c_bid;
   end
@@ -1185,7 +1197,7 @@ module tetrium_agu #(
   end
   wire [1:0] b_wrk = bp.uw[UW_WR_L +: UW_WR_W];
   tetrium_pu u_pu (
-      .clk, .rst, .flush(flush_e), .en(pu_en), .h_v(pu_h), .h_ip(c_ip_start), .h_bj(pu_bj), .wt(pu_fly), .hold(pu_hold), .act(pu_act),
+      .clk, .rst, .flush(flush_e), .en(pu_en), .h_v(pu_h), .h_ip(c_ip_start), .h_bj(pu_bj && !ij_prev), .h_ij(ij_prev), .wt(pu_fly), .hold(pu_hold), .act(pu_act),
       .need_g(pu_ng), .gr_n(pu_gn), .gr_d(gb[pu_gn]), .l_v(pu_lv), .l_a(pu_la), .l_sz(pu_lz), .l_wr(pu_lw),
       .w_v(pu_wv), .w_a(pu_wa), .w_be(pu_be), .w_d(pu_wd), .gw_v(pu_gv), .gw_n(pu_gwn), .gw_d(pu_gwd),
       .fin(pu_fin), .fin_h(pu_finh), .fin_f(pu_finf), .ip_hd(pu_iph), .ip_end(pu_ipe), .fl(pu_fl), .rd_v(pu_rdv),

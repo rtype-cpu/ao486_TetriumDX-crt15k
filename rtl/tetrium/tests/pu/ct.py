@@ -1,0 +1,57 @@
+# ct.py SEED OBJ1 OBJ2 [loop] : a loop entered with several lengths in the real core; same registers, flags, memory? clocks each
+import sys,random,struct,subprocess,os
+import progs,test
+from asm import assemble
+M=0xffffffff; d=lambda x:struct.pack('<I',x&M)
+RG=dict(zip(range(8),range(8)))
+NS=[1,1,2,3,4,5,8,16,40,1,2,3]
+def make(name,seed,tag,NS=NS,paged=False):
+    Q=progs.all_(); p=Q[name]; a=assemble(p); mx=max(NS)
+    m,_,_=test.case(name,mx,random.Random(seed)); H=test.HEAD; b=bytearray(a['tmpl']); L=len(b)
+    if 'j' in a['off']: q,w=a['off']['j']; b[q:]=(-L&((1<<8*w)-1)).to_bytes(w,'little')
+    m[H:H+L]=b; E=H+L
+    if name=='duke holes':       # the 16 endings; the way out
+        en=['','881f','887f01','66891f','c1eb10885f02','881fc1eb10885f02','c1eb0866895f01','66891fc1eb10885f02','c1eb10887f03','881fc1eb10887f03','887f01c1eb10887f03','66891fc1eb10887f03','c1eb1066895f02','881fc1eb1066895f02','887f01c1eb1066895f02','891f']
+        for k,x in enumerate(en):
+            q=H+192+16*k; x=bytes.fromhex(x); x+=b'\xe9'+d(H-(q+len(x)+5)); m[q:q+len(x)]=x
+        E=H+144
+    m[E:E+6]=b'\xff\x25'+d(0x2e000)     # jmp [2e000]
+    S=0x20000; adr=S; NL=[4]+NS
+    for i,N in enumerate(NL):
+        _,g,c=test.case(name,N,random.Random(seed*100+i)); s=bytearray(); nxt=S+0x400*(i+1)
+        s+=b'\xc7\x05'+d(0x2e000)+d(nxt)
+        if 'ca' in c: s+=b'\xc7\x05'+d(c['ca'])+d(N)
+        for t in p.code.split(): pass
+        pos=0
+        for t in p.code.split():
+            if t[0]=='{':
+                n,w=t[1:-1].split(':'); w=int(w); v=c.get(n,0)
+                if n=='jt': v=H+192
+                if n=='a' and name=='duke holes': v=320
+                if n!='j': s+=(b'\xc7\x05'+d(H+pos)+d(v)) if w==4 else (b'\xc6\x05'+d(H+pos)+bytes([v&255]))
+                pos+=w
+            else: pos+=len(t)//2
+        if name=='duke holes': g[1]=g[1]&~255|(N+1); g[7]=test.DST; g[3]=0; g[0]=0
+        if name!='duke slope': g[4]=0x9fff0
+        for r in range(8): s+=bytes([0xb8+r])+d(g[r])
+        o=adr+len(s); s+=b'\xe9'+d(H+(2 if name=='duke floor' and i&1 else 0)-(o+5)); assert len(s)<0x400; m[adr:adr+len(s)]=s; adr=nxt
+    m[adr:adr+2]=b'\xeb\xfe'; m[0x100:0x120]=struct.pack('<4Q',0,0x00CF9B000000FFFF,0x00CF93000000FFFF,0)
+    v=[0]*4+[0x9fff0]+[0]*3+[S,0x202,0x11,0,0x100,31,0x200,0]
+    for s in(16,8,16,16,16,16,0,0): v+=[s,0,0xffffffff,0]
+    v+=[0]; f=f'run/{tag}'
+    open(f+'.reg','wb').write(struct.pack('<%dI'%len(v),*v)); 
+    with open(f+'.mem','wb') as o: o.write(m); o.truncate(64<<20)
+    return E,adr,NL
+def run(obj,tag,E,A,H=test.HEAD,irq=0,env={}):
+    r=subprocess.run([f'core/{obj}/Vtetrium_core',f'run/{tag}','200000','14','1',hex(E),hex(A),hex(H),str(irq)],capture_output=True,text=True,env={**os.environ,**env})
+    return r.stdout,open(f'run/{tag}.out','rb').read()
+if __name__=='__main__':
+    sd=int(sys.argv[1]); o1,o2=sys.argv[2:4]; L=sys.argv[4:] or ['duke wall','duke holes','duke floor','duke slope','doom wall','doom floor','quake depth']
+    for n in L:
+        t=n.replace(' ','')+str(sd); E,A,NL=make(n,sd,t); (x,mx),(y,my)=run(o1,t,E,A),run(o2,t,E,A)
+        X=[l.split() for l in x.split('\n') if l[:1]=='E']; Y=[l.split() for l in y.split('\n') if l[:1]=='E']
+        bad=[i for i,(a,b) in enumerate(zip(X,Y)) if (a[:10] if n!='duke holes' else a[1:4]+a[5:9])!=(b[:10] if n!='duke holes' else b[1:4]+b[5:9])]; dm=[i for i in range(len(mx)) if mx[i]!=my[i]] if mx!=my else []
+        print('%-12s'%n,'ends',len(X),len(Y),'of',len(NL),'bad regs',bad[:6],'mem',len(dm),[hex(q) for q in dm[:4]])
+        print('   ',' '.join(f"{N}:{a[10][1:]}/{b[10][1:]}" for N,a,b in zip(NL,X,Y)))
+        for i in bad[:2]: print('   ',X[i],'\n   ',Y[i])
+        if len(Y)<len(NL): print(y[-300:])

@@ -101,6 +101,24 @@ def all_():
     A(p,'e','e','e','cx',1); A(p,'d','d','d','sd',1,t=3); S(p,'X','X','e','r25',0,shr=1)
     L(p,'T','T',0,x='X',k='si',xd=1); L(p,'P','P',0,te='T',k='axh'); W(p,'st','d','db','P',1,sz=0)
     p.k('cx',('g',CX)); p.k('si',('g',SI)); p.k('axh',('g0',AX)); p.k('sd',('i',-80)); p.Rsrc={'r25':('i',25)}; p.blive=[]; p.k('db',('g',DI)); p.k('dk',('c','dk',4)); p.live=[('e',DX),('d','dk')]; p.epi=[(DX,'V','e')]; Q[p.name]=p
+    # ---- Dark Forces: walls with and without shading, floors (unrolled; un: length up to ModRM, offsets' step, its wrap, shortest run in bytes)
+    for nm,c,sh in (('df wall','8a441d00 03d1 8a00 0fa4d310 23de 88 {mr:1}',1),('df plain','8a441d00 03d1 0fa4d310 23de 88 {mr:1}',0)):
+        p=P(nm,['e','d'],mw=1); p.code=c; p.mrm=0x07; p.un=(16 if sh else 14,80,0,80)
+        A(p,'e','e','e','cx',1); A(p,'d','d','d','sd',1,t=3); S(p,'X','X','e','r16',1,k='m')
+        L(p,'T','T',0,x='X',k='bp')
+        if sh: L(p,'P','P',0,te='T',k='axh')
+        W(p,'st','d','di','P' if sh else 'T',1,sz=0); W(p,'pr','d','di',None,1,sz=3)
+        p.k('cx',('g',CX)); p.k('m',('g',SI)); p.k('bp',('g',BP)); p.k('axh',('g0',AX)); p.k('di',('g',DI)); p.k('sd',('i',-80)); p.k('dk',('dd',))
+        p.Rsrc={'r16':('i',16)}; p.live=[('e',DX),('d','dk')]; p.es=('e','r16','m')
+        p.epi=[(DX,'V','e'),(AX,'T','P' if sh else 'T','axh'),(BX,'XS',6)]; Q[p.name]=p
+    p=P('df floor',['u','c','d','z'],mw=1); p.code='8a042b 0fa4f316 0fa4f306 8a00 23d9 03f7 88 {mr:1}'; p.mrm=0x02; p.un=(19,0x3e80,0xbb7f,110)
+    A(p,'u','u','u','di',1); A(p,'c','c','d','m3e80',1,cw=1); A(p,'d','d','c','wr4',sel=1,after=['c']); A(p,'z','z','d','zero',1,t=2)
+    S(p,'Xa','Xa','u','r26',1,k='m3f'); S(p,'X','X','u','r4',1,k='mm',acc='Xa')
+    L(p,'T','T',0,x='X',k='bp'); L(p,'P','P',0,te='T',k='axh'); W(p,'st','d','dx','P',1,sz=0); W(p,'pr','d','dx',None,1,sz=3)
+    p.k('di',('g',DI)); p.k('mm',('g6',CX)); p.k('bp',('g',BP)); p.k('axh',('g0',AX)); p.k('dx',('g',DX)); p.k('dk',('dd',))
+    for k in ('m3e80','wr4','zero','m3f'): p.k(k,('i',0))
+    p.Rsrc={'r26':('i',26),'r4':('i',4)}; p.live=[('u',(SI,'di')),('d','dk')]; p.es2=[('u','m3f',0,7,'r26'),('u','mm',1,7,'r4')]
+    p.epi=[(AX,'T','P','axh'),(SI,'V','u','di'),(BX,'XS',7)]; Q[p.name]=p
     # ---- Quake depth values, four a turn
     p=P('quake depth',['z1','z2','z3','z4','edi','cnt'])
     p.code='89d0 01da c1e8 {n:1} 89d6 01da 81e6 {m:4} 09f0 89d5 8907 01da c1ed {n:1} 89d6 01da 81e6 {m:4} 09f5 896f {d:1} 83c7 {a:1} 49 75 {j:1}'

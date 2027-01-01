@@ -30,7 +30,7 @@ FPU    ?= 1
 # PU=1: with the programmable drawing unit (rtl/tetrium_pu.sv) in place of the loops' fixed pieces; PUROM: its programs
 PUROM  ?= $(abspath tests/pu/all.pu)
 ifneq ($(PU),)
-PUFLAGS = -DPU -DNOLOOPS -DNOFZ '-DPU_FILE="$(PUROM)"'
+PUFLAGS = -DPU -DNOLOOPS '-DPU_FILE="$(PUROM)"'
 SIMD    := $(SIMD)_pu
 DBGD    := $(DBGD)_pu
 endif

@@ -2,9 +2,9 @@ import random,sys
 from fields import pack,W as UW
 import progs
 LAT={'L':3,'A':1,'S':1,'W':1}
-PK={'mff':22,'mhi':27,'e1':31,'e2':25,'e3':17,'e4':26,'m1':16,'two':17,'m3f':18,'mfc0':19,'ff00':20,'four':21,'m4':23,'sd':24,'zero':31}
-PKV={22:0xff,27:-256,16:-1,17:2,18:0x3f,19:0xfc0,20:0xff00,21:4,23:-4,24:-80,25:1,26:3,31:0}
-PR={'n0':3,'r25':4,'r26':5,'r4':6}; PRV={3:0,4:25,5:26,6:4}
+PK={'mff':22,'mhi':27,'e1':31,'e2':25,'e3':17,'e4':26,'m1':16,'two':17,'m3f':18,'mfc0':19,'ff00':20,'four':21,'m4':23,'sd':24,'zero':31,'wr4':28,'m3e80':30}
+PKV={22:0xff,27:-256,16:-1,17:2,18:0x3f,19:0xfc0,20:0xff00,21:4,23:-4,24:-80,25:1,26:3,31:0,28:0xf9ff,29:0,30:-0x3e80}
+PR={'n0':3,'r25':4,'r26':5,'r4':6,'r16':7}; PRV={3:0,4:25,5:26,6:4,7:16}
 def edges(p):
     """(producer, consumer, distance, latency, kind)"""
     E=[]; w={}                                   # var -> op that writes it last in the turn
@@ -26,7 +26,7 @@ def edges(p):
             if o.get('b'):
                 for q in w[('B',o['b'][0])]: E.append((q,n,o['b'][1],4,'B'))
             if o.get('sr'): E.append((o['sr'],n,0,1,'sr'))
-        for q in o.get('after',[]): E.append((q,n,0,1,'cy' if o.get('ci') else 'ord'))
+        for q in o.get('after',[]): E.append((q,n,0,1,'cy' if o.get('ci') or o.get('sel') else 'ord'))
     return E
 def check(p,T,II,E):
     O={o['n']:o for o in p.ops}; tm=8 if p.t8 else 4
@@ -52,7 +52,7 @@ def check(p,T,II,E):
                     for j in range(-8,9):
                         if j%tm: 
                             continue
-                        if (o['n'],j)!=(a,0) and ta+dl<T[o['n']]+dl+(j)*II<end: return False
+                        if (o['n'],j)!=(a,0) and ta+dl<T[o['n']]+dl+(j-d)*II<end: return False
     rw=sorted(T[o['n']]%II for o in p.ops if o['slot']=='W' and o['sz']!=3)
     for i,x in enumerate(rw):
         if len(rw)>1 and min((rw[(i+1)%len(rw)]-x)%II or II,II)<p.mw: return False
@@ -104,7 +104,7 @@ def assemble(p):
         o=O[n]; r=lp[t%II]; s=t//II; u=lambda **k: r.update(k)
         if o.get('k'): use(o['k'],t)
         if o['slot']=='A':
-            v,d=o['src']; u(a_v=1,a_s=s,a_n=nm(V,v),a_o=s+d,a_fw=int(fwd(n,'V')==1),a_k=kk(o['k']),a_sub=o.get('sub',0),a_ci=o.get('ci',0),a_h=o.get('h',0),a_d=nm(V,o['dst']),a_cw=o.get('cw',0),a_t=o.get('t',0))
+            v,d=o['src']; u(a_v=1,a_s=s,a_n=nm(V,v),a_o=s+d,a_fw=int(fwd(n,'V')==1),a_k=kk(o['k']),a_sub=o.get('sub',0),a_ci=o.get('ci',0),a_sel=o.get('sel',0),a_h=o.get('h',0),a_d=nm(V,o['dst']),a_cw=o.get('cw',0),a_t=o.get('t',0))
             if o.get('t8'): b,bd=o['t8']; u(a_t8=1,a_bn=nm(B,b),a_bo=s+bd,a_bf=int(fwd(n,'t8')==3))
         elif o['slot']=='S':
             v,d=o['src']; u(s_v=1,s_s=s,s_n=nm(V,v),s_o=s+d,s_fw=int(fwd(n,'V')==1),s_r=PR.get(o['r'],ri.get(o['r'],0)),s_k=kk(o['k']),s_km=int(o['k'] is not None),s_shr=o.get('shr',0),s_acc=int(bool(o.get('acc'))),s_d=nm(X,o['dst'])); 
@@ -126,18 +126,21 @@ def assemble(p):
         if n in PK or n=='pb': continue
         i=ki[n]; f=first.get(n,0)
         def im(o): return dict(l_v=1,l_b=3,l_tn=o>>5,l_k=o&31)
-        if src[0]=='c': ld.append((f,n,dict(im(off[src[1]][0]),l_dk=1,l_sz=1,l_ln=i>>3,l_d=i&7)))
+        if src[0]=='dd': ld.append((f,n,dict(im(p.un[0]-1),l_dk=1,l_sz=1,l_te=1,l_ln=i>>3,l_d=i&7)))
+        elif src[0]=='c': ld.append((f,n,dict(im(off[src[1]][0]),l_dk=1,l_sz=1,l_ln=i>>3,l_d=i&7)))
         elif src[0]=='s': assert i<8; ld.append((f,n,dict(im(off[src[1]][0]),l_dk=1,l_ln=3,l_d=i&7)))
         elif src[0]=='cc':
             j=i
             for q,lane in ((src[1],0),(src[2],1)): ld.append((f,n,dict(im(off[q][0]),l_dk=1,l_ln=lane,l_d=j&7)))
         elif src[0]=='cg': ld.append((f-3,n,dict(im(off[src[1]][0]),l_dk=1,l_sz=1,l_ln=i>>3,l_d=i&7))); chain.append((n,src[2]))
-        elif src[0] in('g','g0'): ad.append(dict(a_v=1,a_z=1,a_x=1,a_dk=1,a_k=src[1]|(i>>3)<<3,a_d=i&7,a_bf=int(src[0]=='g0')))
+        elif src[0] in('g','g0','g6'): ad.append(dict(a_v=1,a_z=1,a_x=1,a_dk=1,a_k=src[1]|(i>>3)<<3,a_d=i&7,a_bf=int(src[0]=='g0'),a_sel=int(src[0]=='g6')))
     for r,src in p.Rsrc.items():
         if r in PR or not src: continue
         ld.append((first['R'+r],'R'+r,dict(l_v=1,l_b=3,l_tn=off[src.strip('-')][0]>>5,l_k=off[src.strip('-')][0]&31,l_dk=1,l_gw=1,l_d=ri[r],l_ln=int(src[0]=='-'))))
+    late=[]
     for v,g in p.live: 
-        if isinstance(g,int): ad.append(dict(a_v=1,a_z=1,a_x=1,a_k=g,a_d=nm(V,v)))
+        if isinstance(g,tuple): late.append((v,g))     # a register less a constant that came from a register
+        elif isinstance(g,int): ad.append(dict(a_v=1,a_z=1,a_x=1,a_k=g,a_d=nm(V,v)))
         else: chain.append(('V'+v,g))
     for b,g in p.blive: ad.append(dict(a_v=1,a_z=1,a_x=1,a_k=g,a_d=nm(B,b),a_t=1))
     ld.sort(key=lambda z:z[0]); rows=[]
@@ -149,6 +152,7 @@ def assemble(p):
     if cn:                                         # the counter in memory: its address, then itself
         o=off['ca'][0]; kc=max([v for v in ki.values()]+[-1])+1; assert kc<8
         ld.insert(0,(-9,'ca',dict(l_v=1,l_b=3,l_tn=o>>5,l_k=o&31,l_dk=1,l_sz=1,l_ln=kc>>3,l_d=kc&7)))
+    if getattr(p,'un',None): ld.append((99,'ck',dict(l_v=1,l_b=3,l_tf=1,l_dk=1,l_sz=1)))   # are we at the start of a copy?
     for i,(f,n,d) in enumerate(ld): at(i).update(d); when[n]=i; Np=max(Np,i+4-f)
     if cn:
         i=max(len(ld),4); at(i).update(dict(l_v=1,l_b=0,l_k=kc,l_dk=1,l_sz=1,l_ln=kc+1>>3,l_d=kc+1&7)) if i else 0
@@ -168,6 +172,10 @@ def assemble(p):
         i=0
         while 'a_v' in at(i) or d.get('a_dk') and kl(i): i+=1
         at(i).update(d); Np=max(Np,i+2)
+    for v,(r0,k0) in late:
+        kr=max(i for i,x in enumerate(rows) if x.get('a_dk') and x.get('a_d')==ki[k0]); i=kr+1
+        while 'a_v' in at(i) or 'a_v' in at(i+1): i+=1
+        at(i).update(dict(a_v=1,a_z=1,a_x=1,a_k=r0,a_d=7)); at(i+1).update(dict(a_v=1,a_n=7,a_fw=1,a_sub=1,a_k=ki[k0],a_d=nm(V,v))); Np=max(Np,i+3)
     if getattr(p,'floor',0):                       # Doom's floors: DH comes from [EBX] of the turn before
         i=max(len(rows),0); at(i); rows[i].update(dict(a_v=rows[i].get('a_v',0)))
         # EBX as an address: BX into V, load
@@ -178,7 +186,7 @@ def assemble(p):
     ep=[]
     for g,k,*a in p.epi:
         b=dict(l_v=1,l_gw=1,l_d=g,l_k=31)
-        if k=='V': b.update(l_b=2,l_n=nm(V,a[0]))
+        if k=='V': b.update(l_b=2,l_n=nm(V,a[0]),l_k=kk(a[1]) if len(a)>1 else 31)
         elif k=='X': b.update(l_b=1,l_n=nm(X,a[0]))
         elif k=='XT': b.update(l_b=1,l_n=nm(X,a[0]),l_te=1,l_tn=nm(B,a[1]))
         elif k=='XS': b.update(l_b=1,l_n=a[0])
@@ -189,7 +197,7 @@ def assemble(p):
         elif k=='KM': b.update(l_b=0,l_te=1,l_tf=1,l_k=kk(a[0]),w_bn=nm(B,'PK'))
         ep.append(b)
     while len(ep)<3: ep.append({})
-    for i,(v_,k_,acc,d_) in enumerate(getattr(p,'es2',[])): ep[i].update(s_v=1,s_n=nm(V,v_),s_r=3,s_km=int(k_ is not None),s_k=kk(k_),s_acc=acc,s_d=d_)
+    for i,(v_,k_,acc,d_,*r_) in enumerate(getattr(p,'es2',[])): ep[i].update(s_v=1,s_n=nm(V,v_),s_r=PR[r_[0]] if r_ else 3,s_km=int(k_ is not None),s_k=kk(k_),s_acc=acc,s_d=d_)
     if getattr(p,'es',None): v_,r_,k_=p.es; ep[0].update(s_v=1,s_n=nm(V,v_),s_r=PR[r_],s_km=1,s_k=kk(k_),s_d=6)
     if cn: ep[0].update(s_v=1,s_n=nm(V,cn),s_r=3,s_d=7); ep[1].update(w_v=1,w_o=7,w_sr=1,w_k=kc,w_sz=2)
     assert len(V)<=(4 if p.t8 else 8) and len(X)<=8 and len(B)<=8,(V,X,B)
