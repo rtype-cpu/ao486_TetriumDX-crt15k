@@ -1119,6 +1119,8 @@ module tetrium_agu #(
   logic [3:0]  pu_be;
   logic [5:0]  pu_fl;
   logic [3:0]  pu_is;                 // uops issued one to four steps ago
+  logic        pu_rq, pu_hu;
+  logic [31:0] pu_rqa;
   logic        pu_okq, e_puq, e_pufq, pu_hok, pu_finr, pu_inq;
   logic        pu_bsn;
   logic [31:0] pu_bs;
@@ -1143,7 +1145,7 @@ module tetrium_agu #(
 
     e_puq   <= e_pu && !rst && !flush_e; e_pufq <= e_puf; e_pdq <= e_byp_d;
   end
-  assign pu_hok = a1_first && !c_inj && pu_okq && pu_flat && c_as32 && !a_csv;
+  assign pu_hok = a1_first && !pu_rq && !c_inj && pu_okq && pu_flat && c_as32 && !a_csv;
   assign pu_h   = a_vld_eff && pu_hok;
   logic  e_puv;                                                   // the unit's uop in E
   wire   pu_fly = (b_valid && bp.pu) || (m_valid && mp.pu) || e_puv || e_puq;
@@ -1152,8 +1154,14 @@ module tetrium_agu #(
   (* ramstyle = "logic" *) logic [32:0] rf [4];                // registers: an M10K here is 2 ns slower
   logic [1:0]  rf_w, rf_r;
   logic [2:0]  rf_n;
-  wire         pu_pop = pu_en && pu_is[3];
   wire         pu_got = (rf_n != 3'd0) || e_puq;
+  // (it moves on: everything from registers first, exec's hold last; one copy for the unit, one for here)
+  (* keep = "true" *) wire pu_go  = (!pu_is[3] || pu_got) && !(pu_ng && pend_g[pu_gn]);
+  (* keep = "true" *) wire pu_goa = pu_go && !m_rp && !seg_stall;
+  wire                     pu_hm  = m_valid || x_act;
+  (* keep = "true" *) wire pu_enu = pu_goa && !(hold_e_d && pu_hm);
+  assign pu_en = pu_goa && !(hold_e_d && pu_hm);
+  wire         pu_pop = pu_en && pu_is[3];
   wire  [32:0] pu_res = (rf_n != 3'd0) ? rf[rf_r] : {e_pufq, e_pdq};
   always_ff @(posedge clk) begin
     if (rst || flush_e || !pu_act) begin rf_w <= '0; rf_r <= '0; rf_n <= '0; end
@@ -1168,12 +1176,18 @@ module tetrium_agu #(
     else if (pu_rdv) pu_moved <= 1'b1;
     else if (!pu_act) pu_moved <= 1'b0;
   end
-  assign pu_en  = !hold_a2 && (!pu_is[3] || pu_got) && !(pu_ng && pend_g[pu_gn]);
-  wire   pu_pr  = pu_freq && a_vld_eff && !hold_a2 && !pu_act;    // the finder's read: an instruction that does nothing
-  assign pu_iss = (pu_act && pu_en && (pu_lv || pu_wv || pu_gv || pu_fin)) || pu_pr;
+  wire   pu_pr  = pu_freq && a_vld_eff && !hold_a2 && !pu_act && !pu_rq;    // the finder's read: an instruction that does nothing
+  // (for A2 and pu_is, which take it only when !hold_a2)
+  assign pu_iss = pu_act ? pu_go && (pu_lv || pu_wv || pu_gv || pu_fin) : pu_freq && a_vld_eff && !pu_rq;
   assign pu_sel = pu_act || pu_freq;
-  assign pu_rd  = pu_rdv || (pu_act && pu_en && pu_fin && pu_finh && (pu_moved || pu_finr));
-  assign pu_rip = pu_rdv ? pu_ipe : pu_iph;
+  // (back to the head after an interrupt or a fault, rare: one clock later, A1 waits for it)
+  always_ff @(posedge clk) begin
+    pu_rq  <= !rst && !flush_e && pu_act && pu_en && pu_fin && pu_finh && (pu_moved || pu_finr);
+    pu_rqa <= pu_iph;
+  end
+  assign pu_rd  = pu_rdv || pu_rq;
+  assign pu_rip = pu_rq ? pu_rqa : pu_ipe;
+  assign pu_hold = pu_hu || pu_rq;
   always_comb begin
     pup = '0;                         // (pu_freq, not pu_pr: that it goes is late, and only counts for b_valid)
     pup.pu = 1'b1;
@@ -1213,7 +1227,7 @@ module tetrium_agu #(
   end
   wire [1:0] b_wrk = bp.uw[UW_WR_L +: UW_WR_W], m_wrk = mp.uw[UW_WR_L +: UW_WR_W];
   tetrium_pu u_pu (
-      .clk, .rst, .flush(flush_e), .en(pu_en), .h_v(a_vld_eff), .h_ok(pu_hok), .h_hint(c_hint), .h_adv(adv), .h_ip(c_ip_start), .h_pv(ip_prev), .h_ij(ij_prev), .inv(pu_inq), .hl(pu_hl), .hlv(pu_hlv), .fin_r(pu_finr), .wt(pu_fly), .hold(pu_hold), .act(pu_act),
+      .clk, .rst, .flush(flush_e), .en(pu_enu), .h_v(a_vld_eff), .h_ok(pu_hok), .h_hint(c_hint), .h_adv(adv), .h_ip(c_ip_start), .h_pv(ip_prev), .h_ij(ij_prev), .inv(pu_inq), .hl(pu_hl), .hlv(pu_hlv), .fin_r(pu_finr), .wt(pu_fly), .hold(pu_hu), .act(pu_act),
       .need_g(pu_ng), .gr_n(pu_gn), .gr_d(gb[pu_gn]), .l_v(pu_lv), .l_a(pu_la), .l_sz(pu_lz), .l_wr(pu_lw),
       .w_v(pu_wv), .w_a(pu_wa), .w_be(pu_be), .w_d(pu_wd), .gw_v(pu_gv), .gw_n(pu_gwn), .gw_d(pu_gwd),
       .fin(pu_fin), .fin_h(pu_finh), .fin_f(pu_finf), .ip_hd(pu_iph), .ip_end(pu_ipe), .fl(pu_fl), .rd_v(pu_rdv),

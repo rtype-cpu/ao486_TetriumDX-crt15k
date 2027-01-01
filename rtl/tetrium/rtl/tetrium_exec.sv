@@ -550,12 +550,16 @@ module tetrium_exec #(
 
   // the drawing unit's uop in E
   logic        puq, pufq, pu_flt_n;
+  logic        plkq;           // ... its look at the code: between two instructions, not one (no interrupt, no trap behind it)
   logic [3:0]  pbe;
   logic [31:0] pwdq;
   always_ff @(posedge clk) begin
-    if (rst) begin puq <= 1'b0; pufq <= 1'b0; end
-    else if (!hold_e) begin puq <= m_pu; pufq <= m_pu && m_puf; pbe <= m_pbe; pwdq <= m_pwd; end
+    if (rst) begin puq <= 1'b0; pufq <= 1'b0; plkq <= 1'b0; end
+    else if (!hold_e) begin puq <= m_pu; pufq <= m_pu && m_puf; plkq <= m_pu && m_last && m_uw[UW_MRD_L]; pbe <= m_pbe; pwdq <= m_pwd; end
   end
+`ifdef SIM
+  always_ff @(posedge clk) if (!rst && puq && plkq != (pwdq == 32'h4649_4E44)) $fatal(1, "exec: the unit's look isn't marked");
+`endif
   wire   pu_flt = puq && pu_flt_n;
   assign e_puf  = pu_flt;
   assign pu_ok  = !tf && !(|dr7[7:0]) && !cr0[18];
@@ -2917,7 +2921,7 @@ module tetrium_exec #(
   wire boundary  = last || (bnd && cxnz);
   // the end of an instruction (REP iteration): not a micro-jump (the sequence's last uop
   // that continues the same instruction elsewhere in the ROM)
-  wire iend      = boundary && !uj_c;
+  wire iend      = boundary && !uj_c && !plkq;
   wire ret_here  = bnd && !last;           // REP iteration interrupted: restart insn
   // MOV / POP SS (not LSS) and STI hold off interrupts for one instruction, MOV / POP SS the
   // debug traps too
@@ -3892,7 +3896,7 @@ module tetrium_exec #(
       be_we     <= complete && (brtrain || nbmisp);
       retire    <= complete && (last || repz_end) && !do_inj && !uj_take && !triple && !(rtbad && er.h2 && br_cond)   // (shutdown: none)
 `ifdef PU
-                   && !(puq && pwdq == 32'h4649_4E44)     // the drawing unit's look at the code is no instruction
+                   && !plkq     // the drawing unit's look at the code is no instruction
 `endif
                    ;
       retire_inj <= inj;
