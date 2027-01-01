@@ -1167,9 +1167,12 @@ module tetrium_agu #(
   // (it moves on: everything from registers first, exec's hold last; one copy for the unit, one for here)
   (* keep = "true" *) wire pu_go  = (!pu_is[3] || pu_got) && !(pu_ng && pend_g[pu_gn]);
   (* keep = "true" *) wire pu_goa = pu_go && !m_rp && !seg_stall;
-  wire                     pu_hm  = m_valid || x_act;
-  (* keep = "true" *) wire pu_enu = pu_goa && !(hold_e_d && pu_hm);
-  assign pu_en = pu_goa && !(hold_e_d && pu_hm);
+  // (every node kept: Quartus made one signal of both, and took it from hold_a2)
+  (* keep = "true" *) wire pu_hma = m_valid || x_act;
+  (* keep = "true" *) wire pu_hmb = m_valid || x_act;
+  (* keep = "true" *) wire pu_enu = pu_goa && !(hold_e_d && pu_hma);
+  (* keep = "true" *) wire pu_ena = pu_goa && !(hold_e_d && pu_hmb);
+  assign pu_en = pu_ena;
   wire         pu_pop = pu_en && pu_is[3];
   wire  [32:0] pu_res = (rf_n != 3'd0) ? rf[rf_r] : {e_pufq, e_pdq};
   always_ff @(posedge clk) begin
