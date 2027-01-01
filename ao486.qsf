@@ -53,8 +53,79 @@ set_global_assignment -name OPTIMIZE_POWER_DURING_SYNTHESIS OFF
 set_global_assignment -name ROUTER_REGISTER_DUPLICATION ON
 set_global_assignment -name FITTER_AGGRESSIVE_ROUTABILITY_OPTIMIZATION ALWAYS
 set_global_assignment -name SEED 11
+# Parts of the PC around the CPU that are far from their clock's limit: smaller rather than faster.
+# (The chip is about 95 % full; the space goes to the fitter for the CPU.)
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity acompr AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity alsa AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity aud_mix_top AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity audio_out AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity DC_blocker AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity IIR_filter AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity iir_filter_tap AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity i2s AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity spdif AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity cdda AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity mt32pi AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity led AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity dma AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity i8237 AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity i8237_chan AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity floppy AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity simple_fifo AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity gus AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity gf1 AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity hps_ext AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity ps2_device AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity ide AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity joystick AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity i8259 AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity pic AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity pit AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity pit_counter AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity ps2 AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity rtc AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity sound AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity sound_dsp AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity sb_volume AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity saa1099 AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity saa1099_amp AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity saa1099_mul_env AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity saa1099_noise AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity saa1099_tone AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity saa1099_triplet AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity channels AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity control_operators AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity envelope_generator AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity phase_generator AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity operator AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity calc_envelope_shift AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity calc_phase_inc AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity uart AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity mpu AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity gh_uart_16550 AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity gh_uart_Rx_8bit AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity gh_uart_Tx_8bit AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity gh_fifo_async16_rcsr_wf AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity gh_fifo_async_sr AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity video_scale_int AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity sys_udiv AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity sys_umul AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity pll_cfg_hdmi AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity mcp23009 AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity i2c AREA
 
 set_global_assignment -name VERILOG_MACRO "MISTER_FB=1"
+# this branch: no drawing unit, the space goes to the CPU (rtl/system.v)
+set_global_assignment -name VERILOG_MACRO "CPU_ONLY=1"
+
+# A less full chip lets the CPU reach its clock.  Versions of this branch (enable the lines of one):
+#  for a CRT on the analog output only: no HDMI picture, no SVGA modes
+#set_global_assignment -name VERILOG_MACRO "MISTER_DEBUG_NOHDMI=1"
+#  with HDMI: no Gravis Ultrasound, no Game Blaster, no composite / S-video, no adaptive scaler filters
+#set_global_assignment -name VERILOG_MACRO "NO_GUS=1"
+#set_global_assignment -name VERILOG_MACRO "NO_CMS=1"
+#set_global_assignment -name VERILOG_MACRO "MISTER_DISABLE_YC=1"
+#set_global_assignment -name VERILOG_MACRO "MISTER_DISABLE_ADAPTIVE=1"
 
 #enable it only if 8bit indexed mode is used in core
 set_global_assignment -name VERILOG_MACRO "MISTER_FB_PALETTE=1"

@@ -79,6 +79,7 @@ module tetrium_core #(
     output logic [31:0] dbg_perf,
     // testbench lockstep: instruction class of 'retire', stores leaving W in program order
     output logic        dbg_ret_inj,
+    output logic        dbg_ret_pair,        // ... had a rider: two instructions (tetrium_pair.svh)
     output logic        dbg_ret_dbt,         // the retired instruction is followed by a debug trap
     output logic        dbg_nmi_ack,         // an NMI is taken
     output logic [31:0] dbg_dr6,
@@ -121,6 +122,9 @@ module tetrium_core #(
   logic q_full, q_push, q_pt;
   logic [63:0] q_data;
   logic [95:0] q_pd;
+  logic [7:0]  q_np, np_d;            // pair hints
+  logic        np_we;
+  logic [9:0]  np_a;
   logic [2:0] q_s, q_e;
   logic [31:0] q_ptgt;
   logic [31:3] q_lin;
@@ -187,6 +191,9 @@ module tetrium_core #(
   logic m_spw, m_siw, m_diw, m_cxw;
   logic [31:0] m_spv, m_siv, m_div, m_cxv;
   logic [5:0]  m_fzf;
+  logic [52:0] c_rid, m_rid;           // rider of a pair (tetrium_pair.svh)
+  logic        e_prok;
+  logic [31:12] e_clp;
   logic [124:0] c_dk;
   logic [17:0] m_dk;
   logic        e_cf;
@@ -482,7 +489,7 @@ module tetrium_core #(
       .redir_rpush(f_rpush), .redir_rpop(f_rpop), .redir_rip(f_rasip),
       .rid_e(be_bid), .rid_a(ba_bid), .redir_a(f_src), .boot, .ce_push, .ce_pop, .ce_rip,
       .rlin_e(be_lin[2:0]), .rlin_a(ba_lin[2:0]), .redir_br(f_br), .redir_tk(f_tk),
-      .q_full, .q_push, .q_data, .q_pd, .q_s, .q_e, .q_pt, .q_ptgt, .q_lin, .q_ip, .q_bid,
+      .q_full, .q_push, .q_data, .q_pd, .q_np, .np_we, .np_a, .np_d, .q_s, .q_e, .q_pt, .q_ptgt, .q_lin, .q_ip, .q_bid,
       .btb_bid(t_bid), .btb_we(t_we), .btb_lin(t_lin), .btb_taken(t_taken), .btb_inval(t_inval), .btb_tgt(t_tgt), .btb_kind(t_kind), .btb_ind(be_we && be_ind), .btb_tcw(be_we && be_tcw),
       .fill_req(if_req), .fill_line(if_line), .fill_we(if_we), .fill_row(f_row), .fill_hm(f_hm),
       .fill_data(f_data), .fill_done(if_done),
@@ -497,8 +504,8 @@ module tetrium_core #(
       .inv_all, .inv_busy(ic_ibusy), .cs_o(f_cs));
 
   tetrium_decode #(.HAS_FPU(HAS_FPU)) u_dec (
-      .clk, .rst, .cs_d(e_csd), .pm(e_pm), .fpnm(e_cr0[2] || e_cr0[3]), .fzok(e_fzok), .c_fzp, .c_fo, .c_dk, .fz_al, .iochk(e_iochk),
-      .q_push, .q_data, .q_pd, .q_s, .q_e, .q_pt, .q_ptgt, .q_ip, .q_bid, .q_full,
+      .clk, .rst, .cs_d(e_csd), .pm(e_pm), .fpnm(e_cr0[2] || e_cr0[3]), .fzok(e_fzok), .c_fzp, .c_fo, .c_dk, .fz_al, .prok(e_prok), .clp(e_clp), .c_rid, .iochk(e_iochk),
+      .q_push, .q_data, .q_pd, .q_np, .np_we, .np_a, .np_d, .q_s, .q_e, .q_pt, .q_ptgt, .q_ip, .q_bid, .q_full,
       .flush_front(d_flush), .kill_a(d_kill),
       .inject(d_inject), .inject_id(rd_injid), .inject_imm(rd_imm), .inject_ips(rd_ips), .inject_ipn(rd_ipn),
       .inject_os32(rd_os32), .inject_op(rd_op), .inject_int(rd_int), .inject_ecv(rd_ecvx), .inject_cnt(rd_cnt), .c_ecv,
@@ -518,7 +525,7 @@ module tetrium_core #(
 `endif
       .c_op, .c_pg, .c_modrm, .c_disp, .c_imm, .c_ip_start, .c_ip_nx, .c_rep,
       .c_os32, .c_as32, .c_lock, .c_ud, .c_sreg, .c_pt, .c_ptgt, .c_bid, .c_inj, .c_srdm,
-      .a_repkill, .hold_m, .hold_e_d, .hold_a, .hold_m_d, .hold_a_d, .hold_a_l, .c_fzp, .c_fo, .c_dk, .e_cf, .e_valid, .m_dk, .fz_al, .a20m, .init_seg, .init_csbase, .flush_e(flush_r || rst), .e_gpr, .e_df, .e_pm, .e_t0, .e_byp_t0, .e_t1, .e_byp_t1, .e_idtb, .e_gdtb, .e_ldtb, .e_trb, .e_trl, .e_tss32, .c_ecv, .a_ssbase, .a_sacc, .e_ldtw,
+      .a_repkill, .hold_m, .hold_e_d, .hold_a, .hold_m_d, .hold_a_d, .hold_a_l, .c_fzp, .c_fo, .c_dk, .e_cf, .e_valid, .m_dk, .fz_al, .c_rid, .m_rid, .a20m, .init_seg, .init_csbase, .flush_e(flush_r || rst), .e_gpr, .e_df, .e_pm, .e_t0, .e_byp_t0, .e_t1, .e_byp_t1, .e_idtb, .e_gdtb, .e_ldtb, .e_trb, .e_trl, .e_tss32, .c_ecv, .a_ssbase, .a_sacc, .e_ldtw,
       .ewh0, .ewh1, .ewv0, .ewv1,
       .esw_en, .esw_r, .esw_k, .esw_base, .esw_lim, .esw_acc, .esw_db, .esw_nul, .edf_en, .edf_v, .ss_snap, .ss_rest,
       .m_dmask_in(m_valid ? m_dmask : 16'd0), .e_dmask_in(e_dmask),
@@ -554,7 +561,7 @@ module tetrium_core #(
       .init_gpr, .init_seg, .init_csbase, .init_cr0, .init_ip, .init_flags,
       .m_adv, .m_valid, .m_uw, .m_last, .m_bnd, .m_w, .m_sz, .m_msz, .m_op, .m_pg, .m_modrm, .m_imm, .m_disp, .m_ip_start,
       .m_ip_next, .m_sreg, .m_rep, .m_as32, .m_os32, .m_pt, .m_ptgt, .m_bid, .m_inj, .m_abr, .m_off,
-      .m_spw, .m_spv, .m_siw, .m_siv, .m_diw, .m_div, .m_fzf, .m_dk, .e_cf, .e_fzok, .m_cxw, .m_cxv,
+      .m_spw, .m_spv, .m_siw, .m_siv, .m_diw, .m_div, .m_fzf, .m_rid, .e_prok, .e_clp, .retire2(dbg_ret_pair), .m_dk, .e_cf, .e_fzok, .m_cxw, .m_cxv,
       .m_tgt, .m_teq, .m_tbad, .m_brlin, .m_cxnz, .m_ataken, .m_aex, .m_dmask, .m_ldm, .m_ld32, .m_ld8, .m_ldt0, .m_ldt1, .m_amis, .m_xc, .m_xs, .m_data, .m_ldwait, .m_fwd,
       .m_lin, .m_lin4, .m_slin, .m_slin4, .m_l20,
       .m_pppn, .m_pok, .m_ppcd, .m_sppn, .m_sok, .m_ucpl, .e_st_xp, .e_st_fx,

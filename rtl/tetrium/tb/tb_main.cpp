@@ -736,7 +736,9 @@ static void rpm_tables(const uint16_t *ivt, uint16_t cs, uint32_t cbase, bool d3
     const bool r3 = ring > 0;                                       // (an outer ring)
     const uint8_t dpl = ring << 5;
     memset(mem + G, 0, 0xB008);
-    put_desc(G + cs, cbase, 0xFFFF, 0x9B | dpl, d32 ? 4 : 0);
+    // (FLATCS=1: a flat 32-bit code segment, needed for pairs: tetrium_pair.svh)
+    const bool flat = d32 && getenv("FLATCS");
+    put_desc(G + cs, cbase, flat ? 0xFFFFF : 0xFFFF, 0x9B | dpl, flat ? 0xC : d32 ? 4 : 0);
     for (uint16_t sg : {0x3000, 0x4000, 0x5000, 0x7000, 0xB000}) put_desc(G + sg, sg << 4, 0xFFFF, 0x93 | dpl, 0);
     uint32_t x = seed * 2246822519u + 3266489917u;
     auto rnd = [&](uint32_t n) { x ^= x << 13; x ^= x >> 17; x ^= x << 5; return x % n; };
@@ -811,6 +813,7 @@ struct RefWr { uint32_t addr; uint8_t val; long grp; long npg; };
 static const int NBL = 42;
 static long n_bl[NBL], n_unbl;                              // pieces of the Build engine's loops, taken apart
 static long n_fused = 0, n_unf = 0, n_fo[7], n_unfo;     // (unfo: also near misses)
+static long n_pairs = 0;
 static void run_lock(Sim &S, const std::string &fn, int lat, int rnd, long irq) {
     std::string name = fn.substr(fn.find_last_of('/') + 1);
     FILE *f = fopen(fn.c_str(), "rb");
@@ -1106,6 +1109,18 @@ static void run_lock(Sim &S, const std::string &fn, int lat, int rnd, long irq) 
                             break;
                         }
                 }
+                // a pair (tetrium_pair.svh): the core retires two instructions as one
+                if (!inj && S.top->dbg_ret_pair) {
+                    ref_state_t q; ref_get(&q);
+                    uint8_t ib2[16];
+                    for (int k = 0; k < 16; k++) ib2[k] = rram[ref_phys(q.seg[REF_CS].base + q.eip + k) & 0xFFFFFF];
+                    // (the second one's flags replace the first one's, but for a MOV, a Jcc and INC / DEC's CF)
+                    const uint8_t o2 = ib2[0];
+                    const bool nf = o2 == 0x89 || o2 == 0x8B || (o2 & 0xF8) == 0xB8 || (o2 & 0xF0) == 0x70 || o2 == 0x0F;
+                    um = nf ? um : ((o2 & 0xF0) == 0x40 ? um & 1 : 0) | undef_flags(ib2);
+                    r |= ref_step();
+                    n_pairs++; ins++;
+                }
                 // a piece of the original Doom's loops (tetrium_decode.sv): two to four instructions as one
                 {
                     static const struct { uint8_t p[6]; int n, len, ni; uint32_t um; } P[7] = {
@@ -1113,7 +1128,7 @@ static void run_lock(Sim &S, const std::string &fn, int lat, int rnd, long irq) 
                         {{0x0F,0xA4,0xE9,0x16,0x8A,0x33}, 6, 10, 3, 0x810}, {{0x8A,0x33,0x0F,0xA4,0xE9,0x16}, 6, 10, 3, 0x810},
                         {{0x66,0x89,0x17,0x0F,0xA4,0xEA}, 6, 14, 4, 0x810}, {{0x81,0xC5}, 2, 12, 2, 0x10}};
                     ref_state_t q; ref_get(&q);
-                    for (int p = 0; p < 7 && !inj; p++)
+                    for (int p = 0; p < 7 && !inj && !S.top->dbg_ret_pair; p++)
                         if (!memcmp(ib, P[p].p, P[p].n) && !(p == 6 && ib[6] == 0x81 && ib[7] == 0xC6)) {      // (81 C6: below)
                             if (q.eip == dip) { n_unfo++; break; }
                             if (dip - pre.eip != (uint32_t)P[p].len) break;
@@ -1141,7 +1156,7 @@ static void run_lock(Sim &S, const std::string &fn, int lat, int rnd, long irq) 
                         {"0315........19C9", 8, 2, 0}};
                     ref_state_t q; ref_get(&q);
                     bool un = false, got = false;
-                    for (int p = 0; p < NBL && !inj && !got; p++) {
+                    for (int p = 0; p < NBL && !inj && !got && !S.top->dbg_ret_pair; p++) {
                         bool m = true;
                         for (int k = 0; m && P[p].p[2 * k]; k++) {
                             unsigned x;
@@ -1481,8 +1496,8 @@ static void run_lock(Sim &S, const std::string &fn, int lat, int rnd, long irq) 
     }
     if (getenv("BLN")) { for (int k = 0; k < NBL; k++) printf("%ld ", n_bl[k]); printf("alone %ld\n", n_unbl); }
     if (!nmis && done && !md)
-        printf("%-12s LOCK OK fused=%ld/%ld pieces=%ld,%ld,%ld,%ld,%ld,%ld,%ld alone=%ld build=%ld/%ld insns=%ld cycles=%ld ipc=%.3f ref486=%llu%s\n", name.c_str(), n_fused, n_fused + n_unf,
-               n_fo[0], n_fo[1], n_fo[2], n_fo[3], n_fo[4], n_fo[5], n_fo[6], n_unfo, std::accumulate(n_bl, n_bl + NBL, 0L), std::accumulate(n_bl, n_bl + NBL, n_unbl), ins, S.cyc, (double)ins / S.cyc,
+        printf("%-12s LOCK OK fused=%ld/%ld pieces=%ld,%ld,%ld,%ld,%ld,%ld,%ld alone=%ld build=%ld/%ld pairs=%ld insns=%ld cycles=%ld ipc=%.3f ref486=%llu%s\n", name.c_str(), n_fused, n_fused + n_unf,
+               n_fo[0], n_fo[1], n_fo[2], n_fo[3], n_fo[4], n_fo[5], n_fo[6], n_unfo, std::accumulate(n_bl, n_bl + NBL, 0L), std::accumulate(n_bl, n_bl + NBL, n_unbl), n_pairs, ins, S.cyc, (double)ins / S.cyc,
                (unsigned long long)(ref_cycles() - ref_cyc0), (std::string(irq ? " irqs=" + std::to_string(S.n_inta) : "") + (S.nmi_per ? " nmis=" + std::to_string(S.n_nmi) : "") +
                (ustop ? " (stopped at an undefined 16-bit SHLD / SHRD)" : nwstop ? " (stopped at paging with CR0.NW = 1)" : smcstop ? " (stopped at code written since the last jump)" : a20stop ? " (stopped at A20 masked in protected mode)" : "")).c_str());
     else {

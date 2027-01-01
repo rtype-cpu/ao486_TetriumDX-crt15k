@@ -328,6 +328,32 @@ wire  [7:0] dd_st_be;
 wire        dd_snp_v, dd_snp_rdy;
 wire [27:7] dd_snp_a;
 
+`ifdef CPU_ONLY
+// CPU-only version (VERILOG_MACRO CPU_ONLY=1): no drawing unit.  Its ports read as unused, so a BIOS or
+// game that looks for it takes the normal way; the memory path goes straight to the DDR3 port.
+always @(posedge clk_sys) begin
+	dd_cs     <= 1'b0;
+	dd_cs1    <= 1'b0;
+	dd_busy_s <= 1'b0;
+	dd_busy_c <= 1'b0;
+	dd_en     <= 1'b0;
+end
+assign dd_hold        = 1'b0;
+assign dd_vga_we      = 1'b0;
+assign dd_vga_addr    = 16'd0;
+assign dd_vga_data    = 32'd0;
+assign dd_vga_mask    = 4'd0;
+assign dd_snp_v       = 1'b0;
+assign dd_snp_a       = 21'd0;
+assign DDRAM_DIN      = ram_din;
+assign DDRAM_BE       = ram_be;
+assign DDRAM_RD       = ram_rd;
+assign DDRAM_WE       = ram_we;
+assign DDRAM_ADDR     = ram_addr;
+assign DDRAM_BURSTCNT = ram_burstcnt;
+assign ram_busy       = DDRAM_BUSY;
+assign ram_ready      = DDRAM_DOUT_READY;
+`else
 always @(posedge clk_sys) begin
 	dd_cs     <= (iobus_address == 16'hD0D0);
 	dd_cs1    <= (iobus_address == 16'hD0D1);
@@ -404,6 +430,7 @@ doom_ddr_arb doom_ddr_arb
 	.m_busy            (DDRAM_BUSY),
 	.m_valid           (DDRAM_DOUT_READY)
 );
+`endif
 
 ram_direct cache
 (
@@ -888,6 +915,20 @@ sound sound
 	.irq_10_en         (sb_irq_10_en)
 );
 
+`ifdef NO_GUS
+assign gus_readdata = 8'hFF;
+assign gus_wait = 1'b0;
+assign gus_irq = 1'b0;
+assign dma_gus_req = 1'b0;
+assign dma_gus_writedata = 16'd0;
+assign sample_gus_l = 16'd0;
+assign sample_gus_r = 16'd0;
+assign SDRAM_DQ = 16'hZZZZ;
+assign SDRAM_A = 13'd0;
+assign SDRAM_BA = 2'd0;
+assign {SDRAM_DQML, SDRAM_DQMH, SDRAM_nCS, SDRAM_nWE, SDRAM_nRAS, SDRAM_nCAS} = 6'h3F;
+assign {SDRAM_CLK, SDRAM_CKE} = 2'b00;
+`else
 gus gus
 (
 	.clk               (clk_sys),
@@ -930,6 +971,7 @@ gus gus
 	.SDRAM_CKE         (SDRAM_CKE)
 
 );
+`endif
 
 // GUS uses IRQ5 if SB doesn't occupy it, otherwise IRQ7
 assign irq[5]  = (sb_irq_5_en & sb_irq) | (~sb_irq_5_en & gus_irq);
