@@ -1402,17 +1402,19 @@ module tetrium_decode #(
   wire       cpt      = cx_pt;
   // (a pixel or a piece there: nothing else is taken; that is known last and selects last)
   // (behind the instruction: cx_n comes last of all, one level in front of the register; ir_den, nearly as
-  // late, and cpt are two: both outcomes of ir_den are formed first)
+  // late, and cpt are two: both outcomes of ir_den are formed first; a whole pixel, fz_hit, is known as late as cx_n)
   wire       n_eoff_s1 = (capok_b || pfx_b) && !fz_w && !fo_w;    // behind the instruction, if IR takes one
   wire       n_eoff_s0 = pfx_b && !fz_w && !fo_w;                 // ... if not
-  wire [4:0] n_eoff_e0 = fz_hit ? fz_end : n_eoff_p;
+  wire [4:0] n_eoff_e0 = n_eoff_p;
   wire [4:0] n_eoff_e1 = fo_hit ? dk_ie : n_eoff_e0;
   (* keep = "true" *) wire       n_eoff_x;
   (* keep = "true" *) wire [4:0] n_eoff_w;
   assign     n_eoff_x = !cpt && (ir_den ? n_eoff_s1 : n_eoff_s0);
   // (behind it and not n_eoff_x: a predicted-taken end, n_eoff_t)
   assign     n_eoff_w = ir_den ? (n_eoff_s1 ? n_eoff_t : n_eoff_e1) : (n_eoff_s0 ? n_eoff_t : n_eoff_e0);
-  wire [4:0] n_eoff   = n_eoff_x ? cx_n : n_eoff_w;
+  (* keep = "true" *) wire n_eoff_z;
+  assign     n_eoff_z = fz_hit;
+  wire [4:0] n_eoff   = n_eoff_z ? fz_end : n_eoff_x ? cx_n : n_eoff_w;
   wire [4:0] c_skb    = n_skb;
   // prefix state after a capture (only a skipped prefix) / otherwise
   wire [4:0] pc0  = pcode(f0);
