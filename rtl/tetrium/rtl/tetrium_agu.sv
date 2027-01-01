@@ -1189,7 +1189,7 @@ module tetrium_agu #(
     pup.last     = pu_pr || pu_fin;
     pup.puf      = pu_fin && pu_finf && !pu_pr;
     pup.pbe      = pu_be;
-    pup.pwd      = pu_wd;
+    pup.pwd      = pu_pr ? 32'h4649_4E44 : pu_wd;
     pup.pfl      = pu_fl;
     pup.bid      = pu_bid;
     pup.ip_start = pu_pr ? c_ip_start : pu_iph;

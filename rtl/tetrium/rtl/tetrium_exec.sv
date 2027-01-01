@@ -3890,7 +3890,11 @@ module tetrium_exec #(
       rd_inject <= 1'b0;
       rd_stop   <= 1'b0;
       be_we     <= complete && (brtrain || nbmisp);
-      retire    <= complete && (last || repz_end) && !do_inj && !uj_take && !triple && !(rtbad && er.h2 && br_cond);   // (shutdown: none)
+      retire    <= complete && (last || repz_end) && !do_inj && !uj_take && !triple && !(rtbad && er.h2 && br_cond)   // (shutdown: none)
+`ifdef PU
+                   && !(puq && pwdq == 32'h4649_4E44)     // the drawing unit's look at the code is no instruction
+`endif
+                   ;
       retire_inj <= inj;
       retire2    <= er.v && !er.h2 && !(rtbad && br_cond);
       retire_dbt <= retire_dbt_n;
