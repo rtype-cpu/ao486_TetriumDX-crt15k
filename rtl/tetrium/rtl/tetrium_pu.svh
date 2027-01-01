@@ -58,5 +58,11 @@ typedef struct packed {
   logic [0:0] w_b1;
   logic [1:0] w_sz;
   logic [0:0] w_m;
+  logic [0:0] a_es;
+  logic [1:0] a_ds;
+  logic [1:0] a_dv;
+  logic [1:0] s_q;
+  logic [0:0] l_h;
+  logic [1:0] l_q;
 } uw_t;
-localparam int UWW = 120;
+localparam int UWW = 130;

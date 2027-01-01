@@ -2,8 +2,8 @@ import random,sys
 from fields import pack,W as UW
 import progs
 DL=4                                             # a load's data: so many steps later; from the small memories one step after that (DL+2)
-PK={'mff':22,'mhi':27,'e1':31,'e2':25,'e3':17,'e4':26,'m1':16,'two':17,'m3f':18,'mfc0':19,'ff00':20,'four':21,'m4':23,'sd':24,'zero':31,'wr4':28,'m3e80':30}
-PKV={22:0xff,27:-256,16:-1,17:2,18:0x3f,19:0xfc0,20:0xff00,21:4,23:-4,24:-80,25:1,26:3,31:0,28:0xf9ff,29:0,30:-0x3e80}
+PK={'mff':22,'mhi':27,'e1':31,'e2':25,'e3':17,'e4':26,'m1':16,'two':17,'m3f':18,'mfc0':19,'ff00':20,'four':21,'m4':23,'sd':24,'zero':31,'wr4':30,'m3e80':28,'eight':29}
+PKV={22:0xff,27:-256,16:-1,17:2,18:0x3f,19:0xfc0,20:0xff00,21:4,23:-4,24:-80,25:1,26:3,31:0,28:-0x3e80,29:8,30:0xf9ff}
 PR={'n0':3,'r25':4,'r26':5,'r4':6,'r16':7}; PRV={3:0,4:25,5:26,6:4,7:16}
 def edges(p):
     """(producer, consumer, distance, latency, kind)"""
@@ -12,21 +12,22 @@ def edges(p):
     def prod(sl,v,pn=None): return pn or w[(sl,v)][-1]
     for o in p.ops:
         s=o['slot']; n=o['n']
-        if s in 'AS':
+        if s in 'AS' and o['src'][0]:
             v,d=o['src']; E.append((prod('A',v,o.get('pn')),n,d,1,'V'))
         if o.get('acc'): E.append((o['acc'],n,0,1,'acc'))
         if o.get('t8'): E.append((prod('B',o['t8'][0]),n,o['t8'][1],DL,'t8'))
         if s=='L':
-            if o.get('x'): E.append((prod('S',o['x']),n,0,1,'X'))
-            if o.get('v'): E.append((prod('A',o['v'][0]),n,o['v'][1],1,'V'))
-            if o.get('te'): E.append((prod('B',o['te']),n,0,DL,'te'))
+            if o.get('x'): E.append((prod('S',o['x'],o.get('px')),n,0,1,'X'))
+            if o.get('v'): E.append((prod('A',o['v'][0],o.get('pn')),n,o['v'][1],1,'V'))
+            if o.get('te'): E.append((prod('B',o['te'],o.get('pt')),n,0,DL,'te'))
             if o.get('kdep'): E.append((o['kdep'],n,0,DL+2,'kd'))
         if s=='W':
             v,d=o['v']; E.append((prod('A',v),n,d,1,'V'))
             if o.get('b'):
-                for q in w[('B',o['b'][0])]: E.append((q,n,o['b'][1],DL+2,'B'))
+                for q in o.get('pb') or w[('B',o['b'][0])]: E.append((q,n,o['b'][1],DL+2,'B'))
             if o.get('sr'): E.append((o['sr'],n,0,1,'sr'))
         for q in o.get('after',[]): E.append((q,n,0,1,'cy' if o.get('ci') or o.get('sel') else 'ord'))
+    E+=getattr(p,'xe',[])
     return E
 def check(p,T,II,E):
     O={o['n']:o for o in p.ops}; tm=8 if p.t8 else 4
@@ -63,7 +64,12 @@ def check(p,T,II,E):
         if min(T[o['n']] for o in p.ops if o['slot']=='A')+(tm-1)*II<=max(T[o['n']] for o in p.ops if o['slot'] in 'LW')+DL: return False
     return tv<=5
 def sched(p,tries=3000,seed=1):
-    E=edges(p); ops=p.ops; cnt={k:sum(o['slot']==k for o in ops) for k in 'ASLW'}
+    E=edges(p); ops=p.ops
+    if getattr(p,'fix',None):                     # times given: only checked
+        II,T=p.fix; u=[(o['slot'],T[o['n']]%II) for o in ops]; assert len(set(u))==len(u),'slot twice'
+        for a,b,d,l,k in E: assert T[b]>=T[a]-d*II+l,(a,b,d,l,k,T[a],T[b])
+        assert check(p,T,II,E); return II,T,E
+    cnt={k:sum(o['slot']==k for o in ops) for k in 'ASLW'}
     R=random.Random(seed); pre={}
     for e in E: pre.setdefault(e[1],[]).append(e)
     lo=max(max(cnt.values()),p.mw*sum(o['slot']=='W' and o['sz']!=3 for o in ops),2)
@@ -106,14 +112,16 @@ def assemble(p):
     for n,t in T.items():
         o=O[n]; r=lp[t%II]; s=t//II; u=lambda **k: r.update(k)
         if o.get('k'): use(o['k'],t)
-        if o['slot']=='A':
-            v,d=o['src']; u(a_v=1,a_s=s,a_n=nm(V,v),a_o=s+d,a_fw=int(fwd(n,'V')==1),a_k=kk(o['k']),a_sub=o.get('sub',0),a_ci=o.get('ci',0),a_sel=o.get('sel',0),a_h=o.get('h',0),a_d=nm(V,o['dst']),a_cw=o.get('cw',0),a_t=o.get('t',0))
+        if o['slot']=='A' and not o['src'][0]:    # from the divider: into a variable or a constant
+            i=ki[o['dst'][2:]] if o['dst'][:2]=='K:' else 0; u(a_v=1,a_s=s,a_ds=o['ds'],**(dict(a_dk=1,a_k=i>>3<<3,a_d=i&7) if o['dst'][:2]=='K:' else dict(a_d=nm(V,o['dst']))))
+        elif o['slot']=='A':
+            v,d=o['src']; u(a_v=1,a_dv=o.get('dv',0),a_s=s,a_n=nm(V,v),a_o=s+d,a_fw=int(fwd(n,'V')==1),a_k=kk(o['k']),a_sub=o.get('sub',0),a_ci=o.get('ci',0),a_sel=o.get('sel',0),a_h=o.get('h',0),a_d=nm(V,o['dst']),a_cw=o.get('cw',0),a_t=o.get('t',0))
             if o.get('t8'): b,bd=o['t8']; u(a_t8=1,a_bn=nm(B,b),a_bo=s+bd,a_bf=int(fwd(n,'t8')==DL))
         elif o['slot']=='S':
             v,d=o['src']; u(s_v=1,s_s=s,s_n=nm(V,v),s_o=s+d,s_fw=int(fwd(n,'V')==1),s_r=PR.get(o['r'],ri.get(o['r'],0)),s_k=kk(o['k']),s_km=int(o['k'] is not None),s_shr=o.get('shr',0),s_acc=int(bool(o.get('acc'))),s_d=nm(X,o['dst'])); 
             if o['r'] not in PR: use('R'+o['r'],t)
         elif o['slot']=='L':
-            u(l_v=1,l_s=s,l_k=kk(o['k']),l_sz=o.get('sz',0),l_ln=o['ln'])
+            u(l_v=1,l_s=s,l_k=kk(o['k']),l_sz=o.get('sz',0),l_ln=o['ln'],l_h=o.get('h',0))
             if o['dst'][:2]=='K:': i=ki[o['dst'][2:]]; u(l_dk=1,l_d=i&7,l_ln=i>>3)
             else: u(l_d=nm(B,o['dst']))
             if o.get('x'): u(l_b=1,l_n=nm(X,o['x']),l_o=s,l_fw=int(fwd(n,'X')==1))
@@ -128,7 +136,7 @@ def assemble(p):
     for n,src in p.Ksrc.items():
         if n in PK or n=='pb': continue
         i=ki[n]; f=first.get(n,0)
-        def im(o): return dict(l_v=1,l_b=3,l_tn=o>>5,l_k=o&31)
+        def im(o): return dict(l_v=1,l_b=3,l_to=o>>8,l_tn=o>>5&7,l_k=o&31)
         if src[0]=='dd': ld.append((f,n,dict(im(p.un[0]-1),l_dk=1,l_sz=1,l_te=1,l_ln=i>>3,l_d=i&7)))
         elif src[0]=='c': ld.append((f,n,dict(im(off[src[1]][0]),l_dk=1,l_sz=1,l_ln=i>>3,l_d=i&7,**(dict(l_te=1,l_tf=1) if n in getattr(p,'low0',[]) else {}))))
         elif src[0]=='s': assert i<8; ld.append((f,n,dict(im(off[src[1]][0]),l_dk=1,l_ln=3,l_d=i&7)))
@@ -136,10 +144,12 @@ def assemble(p):
             j=i
             for q,lane in ((src[1],0),(src[2],1)): ld.append((f,n,dict(im(off[q][0]),l_dk=1,l_ln=lane,l_d=j&7)))
         elif src[0]=='cg': ld.append((f-3,n,dict(im(off[src[1]][0]),l_dk=1,l_sz=1,l_ln=i>>3,l_d=i&7))); chain.append((n,src[2]))
+        elif src[0]=='es': ad.append(dict(a_v=1,a_z=1,a_x=1,a_es=1,a_dk=1,a_k=(i>>3)<<3,a_d=i&7))
+        elif src[0]=='mm': ld.append((f-20,n,dict(im(off[src[1]][0]),l_dk=1,l_sz=1,l_ln=i>>3,l_d=i&7)))
         elif src[0] in('g','g0','g6'): ad.append(dict(a_v=1,a_z=1,a_x=1,a_dk=1,a_k=src[1]|(i>>3)<<3,a_d=i&7,a_bf=int(src[0]=='g0'),a_sel=int(src[0]=='g6')))
     for r,src in p.Rsrc.items():
         if r in PR or not src: continue
-        ld.append((first['R'+r],'R'+r,dict(l_v=1,l_b=3,l_tn=off[src.strip('-')][0]>>5,l_k=off[src.strip('-')][0]&31,l_dk=1,l_gw=1,l_d=ri[r],l_ln=int(src[0]=='-'))))
+        ld.append((first['R'+r],'R'+r,dict(l_v=1,l_b=3,l_to=off[src.strip('-')][0]>>8,l_tn=off[src.strip('-')][0]>>5&7,l_k=off[src.strip('-')][0]&31,l_dk=1,l_gw=1,l_d=ri[r],l_ln=int(src[0]=='-'))))
     late=[]
     for v,g in p.live: 
         if isinstance(g,tuple): late.append((v,g))     # a register less a constant that came from a register
@@ -161,12 +171,31 @@ def assemble(p):
         i=max(len(ld),DL+2); at(i).update(dict(l_v=1,l_b=0,l_k=kc,l_dk=1,l_sz=1,l_ln=kc+1>>3,l_d=kc+1&7)) if i else 0
         ad_c=(i+DL+2,dict(a_v=1,a_z=1,a_k=kc+1,a_d=nm(V,cn)))
         at(ad_c[0]).update(ad_c[1]); Np=max(Np,i+DL+4-T[cn])
+    # values in the game's memory: 'mm' at an address which the code names, 'm' at the address in another constant; chk: 'z' must be
+    # zero, 'u' and 'v' are the quotients in front of turn 0
+    M_=[(n,*src) for n,src in p.Ksrc.items() if src[0] in('m','mm')]; M_.sort(key=lambda z:first.get(z[0],99)); t_=-9
+    for n,kd,ad_ in M_+[('step',)+q for q in getattr(p,'chk',[])]:
+        i=ki[n]; w_=n if kd=='mm' or kd=='z' else ad_
+        if kd=='z': j=0; g_=off[ad_][0]                     # (its address: a load more)
+        if kd=='z':
+            while 'l_v' in at(j): j+=1
+            at(j).update(dict(im(g_),l_dk=1,l_sz=1,l_ln=i>>3,l_d=i&7)); when[n]=j
+        j=max(when[w_]+DL+2,t_+1 if kd in 'uv' else 0)
+        while 'l_v' in at(j): j+=1
+        at(j).update(dict(l_v=1,l_b=0,l_k=ki[w_],l_dk=1,l_sz=1,l_ln=i>>3,l_d=i&7))
+        if kd=='z': rows[j].update(l_te=1,l_tf=1); Np=max(Np,j+DL+3-min(T[o['n']] for o in p.ops if o['slot']=='W' and o['sz']!=3))
+        elif kd in 'uv': rows[j].update(l_q=1+'uv'.index(kd)); Np=max(Np,j+DL+2-p.qn); t_=j
+        else: when[n]=j; Np=max(Np,j+DL+2-first.get(n,99))
+    for v,n,k in getattr(p,'vk',[]):               # variables out of such constants (k: the op that reads them first)
+        i=when[n]+DL+2
+        while 'a_v' in at(i): i+=1
+        at(i).update(dict(a_v=1,a_z=1,a_k=ki[n],a_d=nm(V,v))); Np=max(Np,i+2-T[k])
     kl=lambda i: i>=DL and i-DL<len(rows) and rows[i-DL].get('l_dk') and not rows[i-DL].get('l_gw')   # the constants' write port is taken by a load
     for n,g in chain:
         if n[0]=='V':                              # a variable from a constant
-            i=when[g]+DL+2
+            i=when[g]+DL+2 if g in when else 0
             while 'a_v' in at(i): i+=1
-            at(i).update(dict(a_v=1,a_z=1,a_k=ki[g],a_d=nm(V,n[1:]))); Np=max(Np,i+2)
+            at(i).update(dict(a_v=1,a_z=1,a_k=kk(g),a_d=nm(V,n[1:]))); Np=max(Np,i+2)
         else:
             i=max(when[n]+DL+2,1)
             while 'a_v' in at(i) or 'a_v' in at(i-1) or kl(i): i+=1
@@ -215,7 +244,8 @@ def assemble(p):
     ep=[]
     for g,k,*a in p.epi:
         b=dict(l_v=1,l_gw=1,l_d=g,l_k=31)
-        if k=='V': b.update(l_b=2,l_n=nm(V,a[0]),l_k=kk(a[1]) if len(a)>1 else 31)
+        if k=='K': b.update(l_b=0,l_k=ki[a[0]])
+        elif k=='V': b.update(l_b=2,l_n=nm(V,a[0]),l_k=kk(a[1]) if len(a)>1 else 31)
         elif k=='X': b.update(l_b=1,l_n=nm(X,a[0]))
         elif k=='XT': b.update(l_b=1,l_n=nm(X,a[0]),l_te=1,l_tn=nm(B,a[1]))
         elif k=='XS': b.update(l_b=1,l_n=a[0])
@@ -238,6 +268,9 @@ def assemble(p):
         ep.append(r or {})
     while len(ep)<3: ep.append({})
     for i,(v_,k_,acc,d_,*r_) in enumerate(getattr(p,'es2',[])): ep[i].update(s_v=1,s_n=nm(V,v_),s_r=PR[r_[0]] if r_ else 3,s_km=int(k_ is not None),s_k=kk(k_),s_acc=acc,s_d=d_)
+    for i,(d_,k_) in enumerate(getattr(p,'mem',[])):   # into the game's memory: a variable or this turn's quotient
+        while i+1>=len(ep): ep.append({})
+        ep[i].update(s_v=1,s_n=0 if isinstance(d_,int) else nm(V,d_),s_q=d_ if isinstance(d_,int) else 0,s_r=3,s_d=7); ep[i+1].update(w_v=1,w_o=7,w_sr=1,w_k=ki[k_],w_sz=2)
     if getattr(p,'es',None): v_,r_,k_=p.es; ep[0].update(s_v=1,s_n=nm(V,v_),s_r=PR[r_],s_km=1,s_k=kk(k_),s_d=6)
     if cn: ep[0].update(s_v=1,s_n=nm(V,cn),s_r=3,s_d=max(set(range(4 if p.t8 else 8))-{nm(X,a[0]) for g,k,*a in p.epi if k in('X','XT')})); ep[1].update(w_v=1,w_o=7,w_sr=1,w_k=kc,w_sz=2)
     assert len(V)<=(4 if p.t8 else 8) and len(X)<=8 and len(B)<=8,(V,X,B)

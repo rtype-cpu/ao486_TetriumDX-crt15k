@@ -3,7 +3,7 @@
 # usage: mkrom.py OUTDIR [loop,loop..]
 import sys,progs
 from asm import assemble,PKV,PRV
-from fields import pack
+from fields import pack,W
 M=0xffffffff
 ALL='duke wall,duke holes,duke floor,duke slope,doom wall,doom floor,quake depth,df wall,df plain,df floor'
 def rom(names):
@@ -14,6 +14,7 @@ def rom(names):
         np,n2=st+len(a['pro']),len(a['lp']); mx=max(a['T'].values()); dr=np+mx%n2
         f=lambda k,d=0:getattr(p,k,d)
         un=f('un',None); ux=(1<<115)|(un[0]<<110)|(un[1]<<94)|(un[2]<<77)|(un[3]<<68) if un else 0
+        if not un: ux=(f('eo2')<<94)|(f('xo2')<<77)|(f('nh')<<68)
         ds=(f('jo')<<116)|ux|(f('xo',len(a['tmpl']))<<59)|(f('z8')<<58)|(int(f('e2',None) is not None)<<57)|((f('e2',0) or 0)<<53)|(f('eo')<<49)|(st<<40)|((mx//n2)<<37)|(dr<<28)|(np<<19)|((np+n2-1)<<10)|((st+len(rows)-1)<<1)|p.t8; row+=len(rows)
         pm[448+2*i]=ds&((1<<84)-1); pm[449+2*i]=ds>>84
         mk=[]
@@ -31,12 +32,13 @@ def rom(names):
             L=len(b)
         pad=-L%4; b+=bytes(pad); mk+=[0]*pad; k=len(b)//4; w=lambda v,j: int.from_bytes(bytes(v[4*j:4*j+4]),'little')
         pm[i]=(w(mk,0)<<42)|(int(i==len(names)-1)<<41)|(pat<<32)|w(b,0)
-        for j in range(k): pm[pat+j]=(((pad<<1|1)<<32 if j==k-1 else 0)|w(mk,j))<<42|w(b,j)
-        pat+=k; info[n]=(len(a['pro']),n2,len(a['ep']),L)
+        ks=[j for j in range(k) if w(mk,j) or not f('skip') or j==k-1]     # (long pieces which don't matter are left out)
+        for q,j in enumerate(ks): pm[pat+q]=(((pad<<1|1)<<32 if j==k-1 else 0)|w(mk,j))<<42|(((ks[q+1]-j-1) if j<k-1 else 0)<<32)|w(b,j)
+        pat+=len(ks); info[n]=(len(a['pro']),n2,len(a['ep']),L)
     for i in range(32): pm[480+i]=(PRV.get(i,0) if i<8 else 0)<<42|(PKV.get(i,0)&M)
     assert row<=512 and pat<=448 and len(names)<=16,(row,pat)
     return um,pm,cm,info,row,pat
 if __name__=='__main__':
     o=sys.argv[1]; um,pm,cm,info,row,pat=rom((sys.argv[2] if len(sys.argv)>2 else ALL).split(','))
-    for f,m,w in(('um',um,30),('pm',pm,21),('cm',cm,1)): open(f'{o}/pu_{f}.hex','w').writelines('%0*x\n'%(w,x) for x in m)
+    for f,m,w in(('um',um,(W+3)//4),('pm',pm,21),('cm',cm,1)): open(f'{o}/pu_{f}.hex','w').writelines('%0*x\n'%(w,x) for x in m)
     print(info,'rows',row,'patterns',pat)

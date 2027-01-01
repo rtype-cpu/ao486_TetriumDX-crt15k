@@ -46,7 +46,7 @@ def make(name,seed,tag,NS=NS,paged=False):
     with open(f+'.mem','wb') as o: o.write(m); o.truncate(64<<20)
     return E,adr,NL
 def run(obj,tag,E,A,H=test.HEAD,irq=0,env={}):
-    r=subprocess.run([f'core/{obj}/Vtetrium_core',f'run/{tag}','200000','14','1',hex(E),hex(A),hex(H),str(irq)],capture_output=True,text=True,env={**os.environ,**env})
+    r=subprocess.run([f'core/{obj}/Vtetrium_core',f'run/{tag}',os.environ.get('RET','200000'),'14','1',hex(E),hex(A),hex(H),str(irq)],capture_output=True,text=True,env={**os.environ,**env})
     return r.stdout,open(f'run/{tag}.out','rb').read()
 if __name__=='__main__':
     sd=int(sys.argv[1]); o1,o2=sys.argv[2:4]; L=sys.argv[4:] or ['duke wall','duke holes','duke floor','duke slope','doom wall','doom floor','quake depth']
