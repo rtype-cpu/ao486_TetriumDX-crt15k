@@ -101,7 +101,7 @@ module tetrium_pu (
   logic [3:0] bbe;
   logic [4:0] bwa;
   logic [31:0] bwd;
-  logic  baw;
+  logic  baw, bas;
   lq_t lq3;
   logic flt_k;
   logic alias_k, dv_k;
@@ -523,10 +523,10 @@ module tetrium_pu (
   tetrium_pum #(.DW(32)) u_kw  (.clk, .we(k_we), .waddr(kwa), .wdata(kwd), .raddr(x.w_k), .rdata(kw_q));
   tetrium_pum #(.DW(9))  u_bt  (.clk, .we(b_we && bbe[0]), .waddr(bwa), .wdata({mdat[7:0] != 8'hFF, bwd[7:0]}), .raddr(xl_t), .rdata(bt_rq));
   tetrium_pum #(.DW(8))  u_ba  (.clk, .we(b_we && bbe[0]), .waddr(bwa), .wdata(bwd[7:0]), .raddr(xa_b), .rdata(ba_q));
-  tetrium_pum #(.DW(9))  u_bw0 (.clk, .we(b_we && bbe[0]), .waddr(bwa), .wdata({baw || lq3.ne, bwd[7:0]}),   .raddr(xw_b), .rdata(w_b[8:0]));
-  tetrium_pum #(.DW(9))  u_bw1 (.clk, .we(b_we && bbe[1]), .waddr(bwa), .wdata({baw || lq3.ne, bwd[15:8]}),  .raddr(xw_b), .rdata(w_b[17:9]));
-  tetrium_pum #(.DW(9))  u_bw2 (.clk, .we(b_we && bbe[2]), .waddr(bwa), .wdata({baw || lq3.ne, bwd[23:16]}), .raddr(xw_b), .rdata(w_b[26:18]));
-  tetrium_pum #(.DW(9))  u_bw3 (.clk, .we(b_we && bbe[3]), .waddr(bwa), .wdata({baw || lq3.ne, bwd[31:24]}), .raddr(xw_b), .rdata(w_b[35:27]));
+  tetrium_pum #(.DW(9))  u_bw0 (.clk, .we(b_we && bbe[0]), .waddr(bwa), .wdata({bas || lq3.ne, bwd[7:0]}),   .raddr(xw_b), .rdata(w_b[8:0]));
+  tetrium_pum #(.DW(9))  u_bw1 (.clk, .we(b_we && bbe[1]), .waddr(bwa), .wdata({bas || lq3.ne, bwd[15:8]}),  .raddr(xw_b), .rdata(w_b[17:9]));
+  tetrium_pum #(.DW(9))  u_bw2 (.clk, .we(b_we && bbe[2]), .waddr(bwa), .wdata({bas || lq3.ne, bwd[23:16]}), .raddr(xw_b), .rdata(w_b[26:18]));
+  tetrium_pum #(.DW(9))  u_bw3 (.clk, .we(b_we && bbe[3]), .waddr(bwa), .wdata({bas || lq3.ne, bwd[31:24]}), .raddr(xw_b), .rdata(w_b[35:27]));
 
   // ------------------------------------------------------------ add
   logic [31:0] gq;                            // the CPU's register
@@ -661,20 +661,21 @@ module tetrium_pu (
   assign gw_d = (x.l_b == 2'd3) ? {w_b[34:27], w_b[25:18], w_b[16:9], w_b[7:0]} : l_y;
   // constants: a dword, or a byte into one of four lanes; from a register (a_dk)
   wire        kmw = (en && lq3.v && lq3.dk && !lq3.dr && !lq3.ck && lq3.q == 2'd0) || bt_k;
-  wire        kaw = awr && x.a_dk && (!xlp || ok(xa_t));
+  wire        kas = xav && x.a_dk && (!xlp || ok(xa_t));          // (address and data don't wait for EN, which is late: only the write does)
+  wire        kaw = kas && en;
   assign k_we = kmw || kaw;
-  assign kbe = (kaw || bt_k || lq3.sz || lq3.ln == 2'd3) ? 4'hF : 4'(4'd1 << lq3.ln);
-  assign kwa = kaw ? {x.a_k[4:3], x.a_d} : bt_k ? bt_a[4:0] : lq3.d;
-  assign kwd = kaw ? a_y : bt_k ? fv[31:0] : lq3.dd ? uoff(mdat) : lq3.sz ? mdat : (lq3.ln == 2'd3) ? {{24{mdat[7]}}, mdat[7:0]} : {4{mdat[7:0]}};
+  assign kbe = (kas || bt_k || lq3.sz || lq3.ln == 2'd3) ? 4'hF : 4'(4'd1 << lq3.ln);
+  assign kwa = kas ? {x.a_k[4:3], x.a_d} : bt_k ? bt_a[4:0] : lq3.d;
+  assign kwd = kas ? a_y : bt_k ? fv[31:0] : lq3.dd ? uoff(mdat) : lq3.sz ? mdat : (lq3.ln == 2'd3) ? {{24{mdat[7]}}, mdat[7:0]} : {4{mdat[7:0]}};
   always_ff @(posedge clk) begin
     if ((bt_k && bt_a[4:3] == 2'd0) || (en && lq3.v && lq3.dk && lq3.dr)) rm[bt_k ? bt_a[2:0] : lq3.d[2:0]] <= bt_k ? fm[4:0] : lq3.ln[0] ? -mdat[4:0] : mdat[4:0];
   end
   // bytes: of a load, or of a register before the loop (a_x with a_dk = 0 and a_t = 1: B too)
   wire        bmw = en && lq3.v && !lq3.dk;
-  assign baw = awr && !xlp && x.a_t == 2'd1;
-  assign bwa = baw ? xa_w : lq3.d;
-  assign bbe = baw ? 4'hF : 4'(4'd1 << lq3.ln);
-  assign bwd = baw ? a_y : {4{mdat[7:0]}};
+  assign bas = xav && !xlp && x.a_t == 2'd1, baw = bas && en;
+  assign bwa = bas ? xa_w : lq3.d;
+  assign bbe = bas ? 4'hF : 4'(4'd1 << lq3.ln);
+  assign bwd = bas ? a_y : {4{mdat[7:0]}};
   assign b_we = bmw || baw;
 
   // ------------------------------------------------------------ store; the pages of the stores still to come
