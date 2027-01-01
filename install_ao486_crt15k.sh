@@ -19,7 +19,8 @@ MEDIA="${CRT15K_MEDIA:-/media}"
 FAT="$MEDIA/fat"
 COMPUTER="$FAT/_Computer"
 
-# Official ao486 boot0.rom versions older than 2026-11-20, which this core can hang with
+# Official ao486 boot0.rom versions this core can hang with: older than 2026-11-20, and (the last one)
+# the one of 2026-11-20, which gives up too soon when the card is slow to save
 OLD_BIOS="
 00bc68b6f0bfcee9fa3524f21d4f519afd2c8707c882c1636959ba6ba3cae997
 024f76228fdc562ff00b1e354e90424c88c074f824e3a8fb38d808f3cc71b4c9
@@ -27,6 +28,7 @@ OLD_BIOS="
 5b9eef1d4c03ad1a0401048618c2cfa6cecb40bf8956c1bcada7b22f0fe9dd29
 db658e2845d11b8f0160edc71c0b310ca22ed6e42e6f36650bdc822dab112dcd
 e70c8843ac9c6485856d360ad6a306934ccc8399fc4c777c930373da84c4331e
+5745731581b3cb0bca5764cbc4a4b853ebe49e053a634bd43705732b9332781a
 "
 
 die() {

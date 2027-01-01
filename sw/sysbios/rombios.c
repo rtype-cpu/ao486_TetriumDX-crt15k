@@ -2963,7 +2963,7 @@ Bit32u lba_low, lba_high;
   outb(iobase1 + ATA_CB_DH, (slave ? ATA_CB_DH_DEV1 : ATA_CB_DH_DEV0) | (Bit8u) head );
   outb(iobase1 + ATA_CB_CMD, command);
 
-  await_ide(NOT_BSY_DRQ, iobase1, IDE_TIMEOUT);
+  disk_wait(NOT_BSY_DRQ, iobase1, IDE_TIMEOUT);  // disk_wait: await_ide with more time, at the end of this file
   status = inb(iobase1 + ATA_CB_STAT);
 
   if (status & ATA_CB_STAT_ERR) {
@@ -3072,7 +3072,7 @@ ASM_END
     count--;
 //AO modification start
 //modif    if(ioflag == 0) await_ide(NOT_BSY, iobase1, IDE_TIMEOUT);
-    await_ide(NOT_BSY, iobase1, IDE_TIMEOUT);
+    disk_wait(NOT_BSY, iobase1, IDE_TIMEOUT);  // disk_wait: await_ide with more time, at the end of this file
 //AO modification end
     status = inb(iobase1 + ATA_CB_STAT);
     if(ioflag == 0)
@@ -11751,7 +11751,35 @@ static Bit8u vgafont8[128*8]=
  0x00, 0x10, 0x38, 0x6c, 0xc6, 0xc6, 0xfe, 0x00,
 };
 
+// disk_wait(when_done, base, timeout): await_ide, up to 64 times, until it returns 0.
+// await_ide counts turns, not time: IDE_TIMEOUT is about 1.6 s on the ao486 CPU and 0.5 s on TetriumDX. A slow SD card
+// can take longer to write, and DOS then reports "General failure writing drive C". 64 times is about 34 s on TetriumDX.
+// Only for a disk's data: with it in every wait, start-up would take minutes.
+// It sits in the area for dynamically generated tables, which nothing uses. Assembly, at the end and with a name as long
+// as await_ide, so that bcc compiles the rest of the BIOS to the same bytes as before.
 ASM_START
+.org 0x9000
+_disk_wait:
+  push bp
+  mov  bp, sp
+  push cx
+  mov  cx, #64
+disk_wait_loop:
+  push cx
+  push 8[bp]
+  push 6[bp]
+  push 4[bp]
+  call _await_ide
+  add  sp, #6
+  pop  cx
+  test ax, ax
+  jz   disk_wait_done
+  loop disk_wait_loop
+disk_wait_done:
+  pop  cx
+  pop  bp
+  ret
+
 .org 0xcc00
 bios_table_area_end:
 .ascii BIOS_COPYRIGHT_STRING

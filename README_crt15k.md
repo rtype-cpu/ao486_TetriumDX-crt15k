@@ -13,7 +13,8 @@ The script:
   MiSTer launches the ao486 core whose name sorts last, which is how the 0MHz games find it. The
   regular ao486 core stays where it is.
 - updates `boot0.rom` in `games/ao486` (and in the `ao486-<name>` folders a few 0MHz games use) if
-  it is an old official version, because this core can hang with a BIOS from before 2026-11-20. The
+  it is an official version up to 2026-11-20. This core can hang with the older ones. With the one of
+  2026-11-20 games can freeze when the SD card is slow to save (see [The BIOS](#the-bios)). The
   old file is kept as `boot0.rom.before-crt15k`. A custom BIOS is left alone.
 - adds `boot0.rom` and `boot1.rom` if they are missing.
 - checks `MiSTer.ini` and tells you if a setting blocks the 15 kHz picture. It doesn't edit the file.
@@ -35,7 +36,7 @@ Copy the `.rbf` from [releases/crt15k](releases/crt15k) to `_Computer`, and
   If your screen locks to 70 Hz, set **TV frame rate** to **Native**.
 - SVGA games, such as Heroes of Might and Magic II, show a plain dark green screen. To play them,
   see [SVGA games](#svga-games).
-- It has been tested on one MiSTer and one arcade monitor so far.
+- The 15 kHz picture has been tested on one arcade monitor so far.
 
 ## How it works
 
@@ -68,6 +69,22 @@ The emulated VGA chip itself is unchanged, apart from the optional 60 Hz padding
 | TV picture | **Normal**, Fill | Fill stretches 200-line modes to 240 lines (every 5th line twice) to fill the screen height like the scaler does |
 
 In TV mode the HDMI output shows the 15 kHz picture through the scaler.
+
+## The BIOS
+
+`releases/boot0.rom` is the official BIOS of 2026-11-20 with one change: it waits about 34 seconds for a disk's
+data instead of half a second. The official one counts turns of a loop, so the wait gets shorter on a faster CPU: 1.6 s
+with ao486, 0.5 s with TetriumDX. When a card took longer to write, DOS reported `General failure writing drive C` and
+the game stood still. The source is `disk_wait` in `sw/sysbios/rombios.c`; built with bcc 0.16.17 and the build date
+set to 11/16/26 it gives this exact file. The regular ao486 core uses the same `boot0.rom`, and the longer wait applies
+there too.
+
+If an update of MiSTer's own files puts the official BIOS back, run the install script again.
+
+## Drawing unit (experimental)
+
+The core contains a drawing unit for Doom and Build engine games (`rtl/soc/doom_draw.sv`, `rtl/soc/draw_step.sv`). It is
+off until a program switches it on at I/O port D0D0h, and no released game does, so you can ignore it.
 
 ## MiSTer.ini
 
@@ -119,15 +136,13 @@ checksum from that file on `main`, so the script itself doesn't need to change.
 Quartus 17.0 (`theypsilon/quartus-lite-c5:17.0.2` in Docker):
 `quartus_sh --flow compile ao486`.
 
-`ao486.qsf` holds the settings of the 2026-12-19 build
-(`releases/crt15k/ao486_tdx15k_20261219.rbf`, md5 `c0e8f5af7d3599f57189e104f9ca22e4`): seed 11,
-which passes all timing (CPU at 75 MHz and HDMI included), and the HDMI pixel
-clock PLL counter pinned to X0_Y5, which custom `video_mode` clocks need. The
-chip is about 94% full and only about 1 seed in 12 passes, so expect to sweep
-seeds again after any change to the design. The seed 6 mentioned in `README.md`
-is for the original TetriumDX release, without the 15 kHz output. These seed results
-are for TetriumDX 20261211; they don't carry over to the 20261220 CPU, which this
-tree now uses.
+`ao486.qsf` holds the settings of the 2027-01-01 build
+(`releases/crt15k/ao486_tdx15k_20270101.rbf`, md5 `d9ba30c0d84ef11a0f3fbc6a26d67849`, built on 2026-12-31 from
+commit 91fb9b6): seed 11, which passes all timing (worst setup slack +0.153 ns on the 75 MHz CPU clock,
++0.141 ns on HDMI), and the HDMI pixel clock PLL counter pinned to X0_Y5, which custom `video_mode`
+clocks need. It uses 38,583 ALMs (92%) and 532 RAM blocks (96%). Only 2 of 12 seeds (11 and 12) passed
+everything, most of the others missed only HDMI, so expect to sweep seeds again after any change to the
+design. The seed 6 mentioned in `README.md` is for the original TetriumDX release, without the 15 kHz output.
 
 ## Simulation
 

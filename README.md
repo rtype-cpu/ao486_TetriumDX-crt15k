@@ -10,6 +10,9 @@ VGA port. The 0MHz games work as they are.
 - [ao486 for MiSTer](https://github.com/MiSTer-devel/ao486_MiSTer): Sorgelig (Alexey Melnikov) and contributors
 - [ao486 TetriumDX](https://github.com/ZbuntowanyKamulec/ao486_TetriumDX_MiSTer): ZbuntowanyKamulec
 - [z486 for MiSTer](https://github.com/janisc/z486_MiSTer), the source of the 15 kHz output: janisc
+- [P2i Lab's z486 for MiSTer](https://github.com/P2i-Lab/z486_MiSTer), the source of the smaller menu, keyboard and
+  FM sound circuits, based on [z486](https://github.com/nand2mario/z486): P2i Lab and nand2mario
+- [opl3_fpga](https://github.com/gtaylormb/opl3_fpga), the FM sound: Greg Taylor
 
 Thanks also to the [0MHz DOS](https://github.com/0mhz-net/0mhz-collection) team and contributors, who
 made the ready-to-play DOS collection this core is meant for. This fork is not affiliated with 0MHz.
@@ -29,6 +32,24 @@ Only install this if your screen accepts 15 kHz. A normal VGA monitor can't show
 2. Run **install_ao486_crt15k** from **Scripts** in the MiSTer menu, then start any 0MHz game.
 
 Run the script again to update or remove the core.
+
+## New in the 2027-01-01 build
+
+- **Faster.** FastDoom (`FDOOM.EXE`, demo3) runs at about 106 fps on a MiSTer. The 2026-12-19 build ran it at 66 fps.
+  The CPU recognises the drawing loops of Doom, FastDoom, Heretic and Hexen and runs them faster. The games are
+  not changed.
+- **No more freeze on quitting.** Some games, Doom among them, could hang now and then when you quit to DOS.
+- **No more freeze on saving to a slow SD card.** This fix is in `boot0.rom`, which the install script updates for you.
+- **HDMI picture in TV mode.** 320x200 games could look scrambled over HDMI while the VGA port was in TV 15kHz mode.
+- It has the newer TetriumDX CPU (2026-12-20), with its author's fixes.
+
+Everything the last build had is still there, and your settings stay as they are.
+
+Not checked on this build yet: the sound (nobody has listened to it), the HDMI fix on a real HDMI screen, and CD
+images with the new `boot0.rom`. Please open an issue if something is wrong.
+
+If you already have an older build, download the install script again (step 1) before you run it. The older script
+updates the core but not `boot0.rom`.
 
 ## DOS text is readable
 
