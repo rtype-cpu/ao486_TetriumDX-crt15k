@@ -350,6 +350,7 @@ module tetrium_decode #(
   wire         fp_pr = fp_n[1] && !fp_2nd && (fp0.s == fp1.s);
   wire         ir_den;
   logic        sk_v;           // an instruction waits behind IR (see "D1 -> D2")
+  wire         fp_go = fp_v && !sk_v && ir_den;   // (a pixel waits in fp0, not behind IR: the next one may still join it)
   wire         d_go  = !sk_v;  // D1 may take one: from a register, no stall gets into D1's loops
   wire        fz_pf = pfx_sv || pfx_os || pfx_as || pfx_lock || pfx_rep[1] || pg1 || !cs_d || !eo_os || !eo_as;
   wire        fz_c1 = ({fw[0], fw[1], fw[2], fw[3]} == 32'h01CA_8A04);
@@ -409,11 +410,11 @@ module tetrium_decode #(
     if (rst || flush_front) begin
       fp_n <= 2'd0; fp_2nd <= 1'b0;
     end else begin
-      fp_n <= fp_n + {1'b0, fz_hit} - {1'b0, d_go && fp_v};
-      if (d_go && fp_v) fp_2nd <= fp_pr;
+      fp_n <= fp_n + {1'b0, fz_hit} - {1'b0, fp_go};
+      if (fp_go) fp_2nd <= fp_pr;
     end
     if (!fp_v)         fp0 <= fz_new;
-    else if (d_go)     fp0 <= fp_n[1] ? fp1 : fz_new;
+    else if (fp_go)    fp0 <= fp_n[1] ? fp1 : fz_new;
     if (!fp_n[1])      fp1 <= fz_new;
   end
   assign fz_new = {z_s, off, fz_end, z_d, hbid};
@@ -1692,7 +1693,7 @@ module tetrium_decode #(
       dn.dt      = '0; dn.two = 1'b0;
   end
   assign im = sk_v ? dsk : dn;
-  wire   d_tk  = cap || ((bad_q || fp_v) && d_go);       // D1 takes one
+  wire   d_tk  = cap || fp_go || (bad_q && !fp_v && d_go);       // D1 takes one
   // (the late ones: one level, with sk's or the special ones' value selected before)
   wire         im_s  = sk_v || ie_s;
   wire  [4:0]  im_ie = sk_v ? dsk.iend : ie_e;
