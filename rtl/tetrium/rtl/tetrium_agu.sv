@@ -1138,6 +1138,13 @@ module tetrium_agu #(
 
     e_puq   <= e_pu && !rst && !flush_e; e_pufq <= e_puf; e_pdq <= e_byp_d;
   end
+  // (the texture's segment: its base in front of that of DS, and it must hold 4096 bytes, readable)
+  logic        pu_ges, pu_eok;
+  logic [31:0] pu_esb;
+  always_ff @(posedge clk) begin
+    pu_esb <= sb[0] - sb[3];
+    pu_eok <= (sl[0][31:12] != '0 || (&sl[0][11:0])) && !sn[0] && !(sa[0][4:3] == 2'b10 && sa[0][2]) && !(sa[0][3] && !sa[0][1]);
+  end
   assign pu_hok = a1_first && !c_inj && pu_okq && pu_flat && c_as32 && !a_csv;
   assign pu_h   = a_vld_eff && pu_hok;
   logic  e_puv;                                                   // the unit's uop in E
@@ -1209,7 +1216,7 @@ module tetrium_agu #(
   wire [1:0] b_wrk = bp.uw[UW_WR_L +: UW_WR_W], m_wrk = mp.uw[UW_WR_L +: UW_WR_W];
   tetrium_pu u_pu (
       .clk, .rst, .flush(flush_e), .en(pu_en), .h_v(a_vld_eff), .h_ok(pu_hok), .h_hint(c_hint), .h_adv(adv), .h_ip(c_ip_start), .h_pv(ip_prev), .h_ij(ij_prev), .inv(pu_inq), .hl(pu_hl), .hlv(pu_hlv), .fin_r(pu_finr), .wt(pu_fly), .hold(pu_hold), .act(pu_act),
-      .need_g(pu_ng), .gr_n(pu_gn), .gr_d(gb[pu_gn]), .l_v(pu_lv), .l_a(pu_la), .l_sz(pu_lz), .l_wr(pu_lw),
+      .need_g(pu_ng), .gr_n(pu_gn), .gr_d(pu_ges ? pu_esb : gb[pu_gn]), .gr_es(pu_ges), .gr_eok(pu_eok), .l_v(pu_lv), .l_a(pu_la), .l_sz(pu_lz), .l_wr(pu_lw),
       .w_v(pu_wv), .w_a(pu_wa), .w_be(pu_be), .w_d(pu_wd), .gw_v(pu_gv), .gw_n(pu_gwn), .gw_d(pu_gwd),
       .fin(pu_fin), .fin_h(pu_finh), .fin_f(pu_finf), .ip_hd(pu_iph), .ip_end(pu_ipe), .fl(pu_fl), .rd_v(pu_rdv),
       .mdat(pu_res[31:0]), .flt(pu_act && pu_is[3] && pu_res[32]), .irq(pu_irq),
@@ -1940,7 +1947,7 @@ module tetrium_agu #(
   // write of the previous instruction still in flight)
 `ifdef PU
   always_ff @(posedge clk)
-    pu_flat <= (sb_n[0] == sb_n[3]) && (sb_n[1] == sb_n[3]) && (sb_n[2] == sb_n[3]) && e_pm && sd_n[1];
+    pu_flat <= (sb_n[1] == sb_n[3]) && (sb_n[2] == sb_n[3]) && e_pm && sd_n[1];
 `endif
   // A2's segment bases, registered: selected from the next state of the segment bases (sb_n: the
   // write in flight) and of A2's selects (A1's when A2 moves on), so they equal the select from the

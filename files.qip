@@ -10,6 +10,7 @@ set_global_assignment -name VERILOG_MACRO "FPU_DISP_FILE=\"rtl/tetrium/rtl/gen/f
 set_global_assignment -name VERILOG_MACRO "FPU_KON_FILE=\"rtl/tetrium/rtl/gen/fpu_kon.hex\""
 # The programmable drawing unit in place of the loops' fixed pieces, its programs (rtl/tetrium/tests/pu/mkrom.py)
 set_global_assignment -name VERILOG_MACRO "PU=1"
+set_global_assignment -name VERILOG_MACRO "PU_DIV=1"
 set_global_assignment -name VERILOG_MACRO "NOLOOPS=1"
 set_global_assignment -name VERILOG_MACRO "PU_UM_FILE=\"rtl/tetrium/rtl/gen/pu_um.hex\""
 set_global_assignment -name VERILOG_MACRO "PU_PM_FILE=\"rtl/tetrium/rtl/gen/pu_pm.hex\""

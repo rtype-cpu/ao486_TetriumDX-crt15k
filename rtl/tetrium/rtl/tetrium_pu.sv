@@ -24,6 +24,8 @@ module tetrium_pu (
     output logic        need_g,                // it reads register gr_n in this step (and uses it in the next)
     output logic [2:0]  gr_n,
     input  logic [31:0] gr_d,
+    output logic        gr_es,                 // ... or the base of ES less that of DS
+    input  logic        gr_eok,                // (ES: 4096 readable bytes)
     // the step's uop: a load, a store, a register write
     output logic        l_v,
     output logic [31:0] l_a,
@@ -59,11 +61,12 @@ module tetrium_pu (
 `define PU_PM_FILE "pu_pm.hex"
 `define PU_CM_FILE "pu_cm.hex"
 `endif
+  localparam int UWR = (UWW + 3) / 4 * 4;      // the program memory's width
   localparam int NS = 4;                       // loops known at a time
   typedef struct packed { logic [7:0] jo; logic un; logic [4:0] tl; logic [15:0] us; logic [16:0] ub; logic [8:0] mb; logic [8:0] xo; logic z8, e2v; logic [3:0] e2, eo; logic [8:0] st; logic [2:0] nst; logic [8:0] dr, lp, lpe, epe; logic t8; } dsc_t;   // (stages - 1, the last one's last row)
   typedef enum logic [3:0] { F_IDLE, F_ARM, F_HEAD, F_HW, F_CMP, F_RD, F_JT, F_JC, F_END, F_UD, F_UN, F_UX, F_W0 } fst_t;
   typedef enum logic [1:0] { Q_IDLE, Q_PRO, Q_LOOP, Q_EPI } qst_t;
-  typedef struct packed { logic v, lp; logic [3:0] t; logic [4:0] d; logic [1:0] ln; logic sz, dk, dr, ne, ck, dd, cz; } lq_t;
+  typedef struct packed { logic v, lp; logic [3:0] t; logic [4:0] d; logic [1:0] ln; logic sz, dk, dr, ne, ck, dd, cz, zz; logic [1:0] q; } lq_t;
   // (names used before the place they belong to)
   logic [3:0] fprog;
   logic [3:0] sp [NS];
@@ -89,7 +92,9 @@ module tetrium_pu (
   logic  baw;
   lq_t lq3;
   logic flt_k;
-  logic alias_k;
+  logic alias_k, dv_k;
+  logic [3:0] dv_t;
+  logic [31:0] d_st, d_sp, d_qo;
   logic [3:0] k_t;
   logic [3:0] es_t;
   logic [31:0] l_aq;
@@ -101,8 +106,8 @@ module tetrium_pu (
 
   // ------------------------------------------------------------ program memory (3 blocks) and descriptors
   logic [8:0]   pc;
-  logic [119:0] ur;
-  tetrium_rom #(.AW(9), .DW(120), .FILE(`PU_UM_FILE)) u_um (.clk, .re(en), .addr(pc), .q(ur));
+  logic [UWR-1:0] ur;
+  tetrium_rom #(.AW(9), .DW(UWR), .FILE(`PU_UM_FILE)) u_um (.clk, .re(en), .addr(pc), .q(ur));
   uw_t u;
   assign u = uw_t'(ur[UWW-1:0]);
   // patterns: 32 bits of code, 32 bits which count ... ; descriptor of a program: rows, turns held
@@ -156,7 +161,7 @@ module tetrium_pu (
       logic [31:0] d;
       d = sq_a - sf[i];
       swr[i] <= !rst && sq_v && ((d < {16'd0, sl[i]}) || (d >= 32'hFFFF_FFFD));
-      co[i]  <= (d[31] || sun[i]) ? 12'hFFF : {sp[i], d[7:0]};
+      co[i]  <= (d[31] || sun[i] || d[30:8] != '0) ? 12'hFFF : {sp[i], d[7:0]};
     end
     sn_zq <= sq_z;
     sq_v <= sn_v && !rst; sq_a <= sn_a - base; sq_z <= sn_sz;
@@ -196,7 +201,7 @@ module tetrium_pu (
   // ------------------------------------------------------------ finder: reads the code at a jump's target (once)
 
   logic [31:0] ft, fd;
-  logic [6:0]  fn;
+  logic [9:0]  fn;
 
   logic [1:0]  fslot;
   // targets looked at in vain: {age, address}, forgotten from time to time
@@ -216,7 +221,7 @@ module tetrium_pu (
   end
   always_ff @(posedge clk) begin
     q1_v  <= h_v && h_ok && h_adv && !bt_r && !rst; q1_ip <= h_ip; q1_ij <= h_ij;
-    q1_bj <= (back[31:9] == 23'd0) && (back[8:0] != 9'd0) && !h_ij;
+    q1_bj <= (back[31:11] == '0) && (back[10:0] != '0) && !h_ij;
     if (q1_v && q1_bj) bjl <= q1_ip;
     q2_v  <= q1_v && ((q1_bj && bjl == q1_ip) || q1_ij) && !fkn && !(fmq == {fage[25:22], q1_ip[31:8]}) && !flush && !rst;
     q2_ip <= q1_ip; q2_ij <= q1_ij;
@@ -251,7 +256,7 @@ module tetrium_pu (
   end
   assign f_req = (fs == F_HEAD || fs == F_RD || fs == F_UD || fs == F_JT) && !fw;
   wire   f_ak  = f_ack && fw;
-  assign f_la  = fc + ((fs == F_UD) ? {27'd0, fdsc.tl} - 32'd1 : (fs == F_JT) ? {24'd0, fdsc.jo} : {23'd0, fn, 2'b00});
+  assign f_la  = fc + ((fs == F_UD) ? {27'd0, fdsc.tl} - 32'd1 : (fs == F_JT) ? {24'd0, fdsc.jo} : {20'd0, fn, 2'b00});
   wire fpd = ((fd ^ fv[31:0]) & fm[31:0]) == 32'd0, fpm = ((mdat ^ fv[31:0]) & fm[31:0]) == 32'd0;
   wire fux = fum == 2'd3 || fuo[31:16] != 16'd0 || (fx_v && fuo[15:0] != fx) || (fuo[15:0] != 16'd0 && fuo[15:0] < fdsc.us && fdsc.ub == 17'd0);
   always_comb begin
@@ -281,7 +286,7 @@ module tetrium_pu (
           if (fpd) begin fa <= fv[40:32]; fpa <= fv[40:32]; fprog <= fprog; fs <= F_RD; end
         end
         F_RD: if (f_ak) begin                   // one dword at a time (rare: once per loop and start of the game)
-          fn <= fn + 7'd1; fa <= fa + 9'd1;
+          fn <= fn + 10'd1 + {1'b0, fv[40:32]}; fa <= fa + 9'd1;   // (the pattern may leave out a piece)
           if (!f_flt && !fpm) begin fprog <= fprog + 4'd1; fa <= {5'd0, fprog + 4'd1}; fn <= '0; fs <= F_HW; end   // (another program may begin the same way)
           else if (fm[32]) fs <= fdsc.un ? F_UD : (fdsc.jo != 8'd0) ? F_JT : F_END;
         end
@@ -301,7 +306,7 @@ module tetrium_pu (
         F_W0: fs <= F_RD;                       // (the pattern memory's clock)
         default: begin
           fs <= F_IDLE;
-          sf[fslot] <= ft; sh[fslot] <= ft + {28'd0, fdsc.eo}; se[fslot] <= ft + {28'd0, fdsc.e2}; se_v[fslot] <= fdsc.e2v; sun[fslot] <= 1'b0; sl[fslot] <= {7'd0, {fn, 2'b00} - {7'd0, fm_l}}; sp[fslot] <= fprog; sv[fslot] <= 1'b1; fslot <= fslot + 2'd1;
+          sf[fslot] <= ft; sh[fslot] <= ft + {28'd0, fdsc.eo} + {16'd0, fdsc.us}; se[fslot] <= ft + {28'd0, fdsc.e2}; se_v[fslot] <= fdsc.e2v; sun[fslot] <= 1'b0; sl[fslot] <= {4'd0, {fn, 2'b00} - {10'd0, fm_l}}; sp[fslot] <= fprog; sv[fslot] <= 1'b1; fslot <= fslot + 2'd1;
         end
       endcase
       if (fno) fs <= F_IDLE;
@@ -318,6 +323,7 @@ module tetrium_pu (
   // ------------------------------------------------------------ sequencer
   qst_t        qs, qs1, qs2;
   dsc_t        dsc;
+  wire         nh = dsc.un || dsc.mb[0];        // (the turn's number is in the address alone: no way back to its head)
   logic [3:0]  it, it1, last;
   logic [5:0]  tv, tv1;                         // which stages hold a turn
   logic        stop, stop_i, nomore, hh;
@@ -353,7 +359,7 @@ module tetrium_pu (
   always_ff @(posedge clk) begin
     if (ev_rst) begin qs <= Q_IDLE; qs1 <= Q_IDLE; qs2 <= Q_IDLE; stop <= 1'b0; fin_i <= 1'b0; fin <= 1'b0; own <= 1'b0; rd_v <= 1'b0; tv <= '0; end
     else if (take) begin
-      own <= 1'b1; qs <= Q_PRO; past <= 1'b0; hc <= '0; dsc <= tdsc; pc <= tdsc.st; hd <= sh[hs]; hb <= tdsc.un ? h_ip : sf[hs]; hx <= tdsc.un ? sx[hs] : sf[hs] + {23'd0, tdsc.xo}; uc <= '0; he <= h_ip; ns <= !tdsc.un && (h_ip != sh[hs]); ab <= 1'b0; it <= 4'd15; stop <= 1'b0; nomore <= 1'b0; hh <= 1'b0; tv <= '0;
+      own <= 1'b1; qs <= Q_PRO; past <= 1'b0; hc <= '0; dsc <= tdsc; pc <= tdsc.st; hd <= sh[hs]; hb <= tdsc.un ? h_ip : sf[hs]; hx <= tdsc.un ? sx[hs] : sf[hs] + {23'd0, tdsc.xo} + {15'd0, tdsc.ub}; uc <= '0; he <= h_ip; ns <= !tdsc.un && (h_ip != sh[hs]); ab <= 1'b0; it <= 4'd15; stop <= 1'b0; nomore <= 1'b0; hh <= 1'b0; tv <= '0;
     end
     else if (en && busy_i) begin
       qs1 <= ev_abort ? Q_IDLE : qs; qs2 <= ev_abort ? Q_IDLE : qs1; fin_i <= 1'b0; fin <= fin_i; if (fin) own <= 1'b0; rd_v <= 1'b0;
@@ -366,14 +372,14 @@ module tetrium_pu (
         Q_LOOP: begin
           pc <= wrap ? dsc.lp : pc + 9'd1; if (it[3]) past <= 1'b1;
           if (wrap) begin
-            it <= it + 4'd1; tv <= {tv[4:0], !stop && !(irq_q && !dsc.un)} & tvm;
-            if (irq_q && !stop && !dsc.un) begin stop <= 1'b1; last <= it; hh <= 1'b1; end
+            it <= it + 4'd1; tv <= {tv[4:0], !stop && !(irq_q && !nh)} & tvm;
+            if (irq_q && !stop && !nh) begin stop <= 1'b1; last <= it; hh <= 1'b1; end
           end
           // the last turn's last row, and nobody behind it
-          if (!dsc.un && stop && !ev_kill && sure && pc == dsc.dr && tv == 6'(6'd1 << dsc.nst)) begin qs <= Q_EPI; pc <= dsc.lpe + 9'd1; it <= last; tv <= '0; end
+          if (!nh && stop && !ev_kill && sure && pc == dsc.dr && tv == 6'(6'd1 << dsc.nst)) begin qs <= Q_EPI; pc <= dsc.lpe + 9'd1; it <= last; tv <= '0; end
           if (stop && !ev_kill && tv == '0 && !hcd) hc <= hc + 3'd1;
           if (stop && tv == '0) uc <= uc + 3'd1;            // (unrolled code is never left half way: its last store comes first)
-          if (stop && !ev_kill && sure && tv == '0 && (!dsc.un || uc == 3'd6)) begin qs <= Q_EPI; pc <= dsc.lpe + 9'd1; it <= last; end
+          if (stop && !ev_kill && sure && tv == '0 && (!nh || uc == 3'd6)) begin qs <= Q_EPI; pc <= dsc.lpe + 9'd1; it <= last; end
         end
         default: begin
           if (pc != dsc.epe) pc <= pc + 9'd1;
@@ -463,10 +469,16 @@ module tetrium_pu (
   always_comb begin
     a_a = (x.a_fw && ar_v) ? ar : va_q;
     if (x.a_z) a_a = '0;
+`ifdef PU_DIV
+    if (x.a_ds[0]) a_a = d_st; if (x.a_ds[1]) a_a = d_sp;      // (from the divider: packed texture position, its step)
+`endif
     if (x.a_dk && x.a_bf) a_a[7:0] = 8'd0;
     a_b = ka_q;
     if (x.a_x)  a_b = {gq[31:8], gq[7:0] & {{2{!x.a_bf}}, {6{!x.a_bf && !x.a_sel}}}};
     if (x.a_t8) a_b[7:0] = (x.a_bf && lq3.v) ? mdat[7:0] : ba_q;
+`ifdef PU_DIV
+    if (x.a_ds != 2'd0) a_b = '0;
+`endif
     a_b ^= {32{x.a_sub}};
     a_lo = {1'b0, a_a[15:0]} + {1'b0, a_b[15:0]} + 17'(x.a_ci ? cy ^ x.a_sub : x.a_sub);
     a_hi = {1'b0, a_a[31:16]} + {1'b0, a_b[31:16]} + 17'(a_lo[16]);
@@ -475,8 +487,9 @@ module tetrium_pu (
   end
   assign gr_n = u.a_k[2:0];
   assign need_g = qs1 == Q_PRO && u.a_v && u.a_x;
+  assign gr_es = u.a_es;
   always_ff @(posedge clk) if (en) gq <= gr_d;
-  assign ev_t = (flt_k || alias_k) ? k_t : es_t;
+  assign ev_t = (flt_k || alias_k || dv_k) ? k_t : es_t;
   logic        es_v, es_c, es_nc, es_z, es_x;   // the add of the clock before could be the last turn's
 
   always_ff @(posedge clk) begin
@@ -495,11 +508,26 @@ module tetrium_pu (
       fl <= {(a_a[31] ^ a_y[31]) & (a_b[31] ^ a_y[31]), a_y[31], a_y == 32'd0, a_a[4] ^ a_b[4] ^ a_y[4] ^ (x.a_sub || x.a_t == 2'd2), ~^a_y[7:0], a_c && x.a_t != 2'd2};   // (DEC: the addition before it does not carry)
   end
 
+  // ------------------------------------------------------------ perspective: two divides a turn (tetrium_pudiv)
+`ifdef PU_DIV
+  logic d_bad;
+  wire  d_wr = awr && xlp && ok(xa_t);
+  tetrium_pudiv u_div (.clk, .rst(ev_rst || take), .en, .go_w(d_wr && x.a_dv == 2'd1), .go_u(d_wr && x.a_dv == 2'd2), .go_v(d_wr && x.a_dv == 2'd3),
+      .d(a_y), .t(xa_t), .old_u(en && lq3.v && lq3.q == 2'd1), .old_v(en && lq3.v && lq3.q == 2'd2), .old(mdat[31:12]), .ht(xs_t[1:0]), .hv(x.s_q[1]),
+      .st(d_st), .sp(d_sp), .qo(d_qo), .bad(d_bad), .bad_t(dv_t));
+  assign dv_k = d_bad && ok(dv_t);
+`else
+  assign dv_k = 1'b0; assign dv_t = '0; assign d_st = '0; assign d_sp = '0; assign d_qo = '0;
+`endif
+
   // ------------------------------------------------------------ rotate, mask, add the piece before
   logic [31:0] sr, s_a, s_m;
   logic [4:0]  s_n;
   always_comb begin
     s_a = (x.s_fw && ar_v) ? ar : vs_q;
+`ifdef PU_DIV
+    if (x.s_q != 2'd0) s_a = d_qo;
+`endif
     s_n = rm[x.s_r];
     s_m = x.s_km ? ks_q : '1;
     if (x.s_shr) s_m &= 32'hFFFF_FFFF >> s_n;
@@ -521,8 +549,9 @@ module tetrium_pu (
     endcase
     l_t = (x.l_tf && !xlp) ? {1'b1, w_b[35], w_b[26], w_b[17], w_b[8], 4'd0} :   // (behind the loop: which pixels were drawn)
           (x.l_tf && x.l_te) ? {mdat[7:0] != 8'hFF, mdat[7:0]} : x.l_tf ? mdq : bt_rq;      // (a byte just loaded, one a clock old)
-    if ((x.l_te || (x.l_tf && xlp)) && x.l_b != 2'd3) l_x[7:0] = l_t[7:0];
-    l_y = l_x + ((x.l_b == 2'd3) ? {24'd0, x.l_tn, x.l_k} : kl_q);
+    if ((x.l_te || (x.l_tf && xlp)) && x.l_b != 2'd3 && !x.l_dk) l_x[7:0] = l_t[7:0];
+    if (x.l_h) l_x[31:16] = 16'd0;
+    l_y = l_x + ((x.l_b == 2'd3) ? {21'd0, x.l_to, x.l_tn, x.l_k} : kl_q);
   end
   // the load's way to its data
   lq_t lq0, lq1, lq2;
@@ -531,7 +560,7 @@ module tetrium_pu (
   always_ff @(posedge clk) begin
     if (en) begin
       l_aq <= l_y;
-      lq0 <= '{v: xlv && !(x.l_gw && !x.l_dk) && (!xlp || ok(xl_tn)), lp: xlp, t: xl_tn, d: x.l_dk ? (x.l_dk && x.l_gw) ? {2'd0, x.l_d} : {x.l_ln[1] & x.l_sz, x.l_ln[0] & x.l_sz, x.l_d} : xl_w, ln: x.l_ln, sz: x.l_sz, dk: x.l_dk, dr: (x.l_dk && x.l_gw), ne: l_t[8], ck: x.l_b == 2'd3 && x.l_tf && !x.l_te && x.l_dk, dd: x.l_b == 2'd3 && x.l_te && !x.l_tf, cz: x.l_b == 2'd3 && x.l_te && x.l_tf && x.l_dk};
+      lq0 <= '{v: xlv && !(x.l_gw && !x.l_dk) && (!xlp || ok(xl_tn)), lp: xlp, t: xl_tn, d: x.l_dk ? (x.l_dk && x.l_gw) ? {2'd0, x.l_d} : {x.l_ln[1] & x.l_sz, x.l_ln[0] & x.l_sz, x.l_d} : xl_w, ln: x.l_ln, sz: x.l_sz, dk: x.l_dk, dr: (x.l_dk && x.l_gw), ne: l_t[8], ck: x.l_b == 2'd3 && x.l_tf && !x.l_te && x.l_dk, dd: x.l_b == 2'd3 && x.l_te && !x.l_tf, cz: x.l_b == 2'd3 && x.l_te && x.l_tf && x.l_dk, zz: !xlp && x.l_b == 2'd0 && x.l_te && x.l_tf && x.l_dk, q: x.l_q};
       lq1 <= lq0; lq2 <= lq1; lq3 <= lq2;
     end
     if (ev_rst || (en && ev_abort)) begin lq0.v <= 1'b0; lq1.v <= 1'b0; lq2.v <= 1'b0; lq3.v <= 1'b0; end
@@ -540,13 +569,13 @@ module tetrium_pu (
   assign l_v  = xlv && !(x.l_gw && !x.l_dk) && (!xlp || ok(xl_tn)) && !ev_abort;
   assign l_a  = l_y;
   assign l_sz = x.l_sz;
-  assign l_wr = !xlp && x.l_b == 2'd0;
+  assign l_wr = !xlp && x.l_b == 2'd0 && !x.l_tf;
   assign gw_v = xlv && x.l_gw && !x.l_dk && !ev_abort;
   assign gw_n = x.l_d;
   assign gw_d = (x.l_b == 2'd3) ? {w_b[34:27], w_b[25:18], w_b[16:9], w_b[7:0]} : l_y;
   // constants: a dword, or a byte into one of four lanes; from a register (a_dk)
-  wire        kmw = (en && lq3.v && lq3.dk && !lq3.dr && !lq3.ck) || bt_k;
-  wire        kaw = awr && x.a_dk;
+  wire        kmw = (en && lq3.v && lq3.dk && !lq3.dr && !lq3.ck && lq3.q == 2'd0) || bt_k;
+  wire        kaw = awr && x.a_dk && (!xlp || ok(xa_t));
   assign k_we = kmw || kaw;
   assign kbe = (kaw || bt_k || lq3.sz || lq3.ln == 2'd3) ? 4'hF : 4'(4'd1 << lq3.ln);
   assign kwa = kaw ? {x.a_k[4:3], x.a_d} : bt_k ? bt_a[4:0] : lq3.d;
@@ -564,8 +593,8 @@ module tetrium_pu (
 
   // ------------------------------------------------------------ store; the pages of the stores still to come
   logic [31:0] w_x, w_y;
-  logic [19:0] pg [4];
-  logic [3:0]  pgv;
+  logic [19:0] pg [4], ph [4];
+  logic [3:0]  pgv, phv;
   always_comb begin
     w_x = (x.w_fw && ar_v) ? ar : vw_q;
     if (x.w_o == 3'd7) w_x = '0;
@@ -574,8 +603,9 @@ module tetrium_pu (
   wire wok = xwv && (!xlp || ok(xw_tn)) && !(ns && xlp && !past && xw_tn == 4'd0);
   always_ff @(posedge clk) begin
     if (en) begin
-      if (wok && (x.w_sz == 2'd3)) begin pg[xw_tn[1:0]] <= w_y[31:12]; pgv[xw_tn[1:0]] <= 1'b1; end
-      if (!xlp) pgv <= '0;
+      if (wok && (x.w_sz == 2'd3) && x.w_m) begin ph[xw_tn[1:0]] <= w_y[31:12]; phv[xw_tn[1:0]] <= 1'b1; end
+      if (wok && (x.w_sz == 2'd3) && !x.w_m) begin pg[xw_tn[1:0]] <= w_y[31:12]; pgv[xw_tn[1:0]] <= 1'b1; end
+      if (!xlp) begin pgv <= '0; phv <= '0; end
       wq0 <= w_v && xlp; wq1 <= wq0; wq2 <= wq1; wq3 <= wq2; wt0 <= xw_tn; wt1 <= wt0; wt2 <= wt1; wt3 <= wt2;
     end
     if (ev_rst || (en && ev_abort)) begin wq0 <= 1'b0; wq1 <= 1'b0; wq2 <= 1'b0; wq3 <= 1'b0; end
@@ -589,7 +619,8 @@ module tetrium_pu (
   logic [3:0] al_t;
   always_ff @(posedge clk) begin
     if (en) begin
-      al_q <= lq0.v && lq0.lp && ((pgv[0] && l_aq[31:12] == pg[0]) || (pgv[1] && l_aq[31:12] == pg[1]) || (pgv[2] && l_aq[31:12] == pg[2]) || (pgv[3] && l_aq[31:12] == pg[3]));
+      al_q <= lq0.v && lq0.lp && ((pgv[0] && l_aq[31:12] == pg[0]) || (pgv[1] && l_aq[31:12] == pg[1]) || (pgv[2] && l_aq[31:12] == pg[2]) || (pgv[3] && l_aq[31:12] == pg[3]) ||
+              (phv[0] && l_aq[31:12] == ph[0]) || (phv[1] && l_aq[31:12] == ph[1]) || (phv[2] && l_aq[31:12] == ph[2]) || (phv[3] && l_aq[31:12] == ph[3]));
       al_t <= lq0.t;
     end
     if (ev_rst) al_q <= 1'b0;
@@ -597,19 +628,19 @@ module tetrium_pu (
   wire   flt_w   = fltw && wq3 && ok(wt3);
   assign flt_k   = flt_w || (flt && lq3.v && lq3.lp && ok(lq3.t));
   assign alias_k = al_q && ok(al_t);
-  assign k_t     = flt_w ? wt3 : flt_k ? lq3.t : al_t;
+  assign k_t     = flt_w ? wt3 : flt_k ? lq3.t : alias_k ? al_t : dv_t;
   // What the program takes for granted, checked before its first store: the code's first bytes are still those, a constant's low byte
   // is zero, a register has the value the turn before would have left (the add's result against the rotated one)
   logic  gd_v, bad_h;
   always_ff @(posedge clk) begin
     if (en) begin
       gd_v  <= xav && !xlp && qs2 == Q_PRO && x.a_t == 2'd2;
-      bad_h <= (lq3.v && lq3.ck && (((mdat ^ fv[31:0]) & fm[31:0]) != 32'd0)) || (lq3.v && lq3.cz && mdat[7:0] != 8'd0) || (gd_v && ar != sr);
+      bad_h <= (lq3.v && lq3.ck && (((mdat ^ fv[31:0]) & fm[31:0]) != 32'd0)) || (lq3.v && lq3.cz && mdat[7:0] != 8'd0) || (lq3.v && lq3.zz && mdat != 32'd0) || (lq3.v && lq3.q != 2'd0 && mdat[11:0] != 12'd0) || (gd_v && ar != sr) || (xav && !xlp && x.a_es && !gr_eok);
     end
     if (ev_rst || (en && ev_abort)) begin gd_v <= 1'b0; bad_h <= 1'b0; end
   end
-  assign ev_abort = (bad_h || (ev_kill && dsc.un) || (flt && lq3.v && !lq3.lp && (qs == Q_PRO || qs == Q_LOOP)) || (ev_kill && !past && ev_t == 4'd0));
-  assign ev_kill = (qs == Q_LOOP || qs == Q_EPI) && (flt_k || alias_k);   // also just behind the loop: the last turn's store may still fault
+  assign ev_abort = (bad_h || (ev_kill && nh) || (flt && lq3.v && !lq3.lp && (qs == Q_PRO || qs == Q_LOOP)) || (ev_kill && !past && ev_t == 4'd0));
+  assign ev_kill = (qs == Q_LOOP || qs == Q_EPI) && (flt_k || alias_k || dv_k);   // also just behind the loop: the last turn's store may still fault
 `ifdef PUDBG
   // what happened, counted per program: starts, ends, back to the head, aborts (head, fault, alias), loops forgotten, found, misses
   int dc [16][8]; int dn_ = 0, fl_ = 0, fc_ = 0;
@@ -647,3 +678,73 @@ module tetrium_pum #(parameter int DW = 32) (
   assign rdata = q;
 `endif
 endmodule
+
+`ifdef PU_DIV
+// Perspective: q = trunc(dividend * 16 / divisor) for two dividends a turn (u, v) with one divisor, two quotient bits a clock, exactly
+// what IDIV gives (magnitudes are divided, the sign comes last).  34 clocks for both; they run on when the unit waits.  A divisor
+// of 0 or a quotient beyond 32 bits: bad, the turn is the CPU's, which raises the fault.
+// Out of the quotients of this turn (q) and the one before (p): the packed texture position {v[21:6], u[21:6]} of q << 12 at the
+// turn's start, and its step a pixel, the difference / 16 as packed halves.  Each turn's quotients are kept for four turns.
+module tetrium_pudiv (
+    input  logic        clk, rst, en,
+    input  logic        go_w, go_u, go_v,      // d is the divisor, the first, the second dividend
+    input  logic [31:0] d,
+    input  logic [3:0]  t,
+    input  logic        old_u, old_v,          // the quotients in front of turn 0, from memory
+    input  logic [19:0] old,
+    input  logic [1:0]  ht,                    // a turn's quotient, as the game keeps it
+    input  logic        hv,
+    output logic [31:0] st, sp, qo,
+    output logic        bad,
+    output logic [3:0]  bad_t
+);
+  logic [31:0] w, n_u, n_v, dv, rm, q, fq;
+  logic        pu, pv, run, sw, neg, sel, er, fv, fneg, fsel, fer;
+  logic [3:0]  ct, tu, tr, ft;
+  logic [19:0] uc, vc, up, vp;
+  logic [39:0] h;
+  wire         ld  = (pu || pv) && (!run || ct == 4'd15);
+  wire  [31:0] n   = pu ? n_u : n_v;
+  wire  [31:0] na  = n[31] ? -n : n;
+  logic [31:0] r1, r2;
+  logic [32:0] s1, s2;
+  logic [1:0]  qb;
+  always_comb begin
+    r1 = {rm[30:0], q[31]};                    // (rm < dv: what leaves at the top counts in the compare)
+    s1 = {1'b0, r1} - {1'b0, dv};
+    qb[1] = rm[31] || !s1[32];
+    if (qb[1]) r1 = s1[31:0];
+    r2 = {r1[30:0], q[30]};
+    s2 = {1'b0, r2} - {1'b0, dv};
+    qb[0] = r1[31] || !s2[32];
+    if (qb[0]) r2 = s2[31:0];
+  end
+  wire [31:0] val  = fneg ? -fq : fq;
+  wire        ferr = fer || (fq[31] && !(fneg && fq[30:0] == 31'd0));
+  always_ff @(posedge clk) begin
+    if (go_w) w <= d;
+    if (go_u) begin n_u <= d; tu <= t; end
+    if (go_v) n_v <= d;
+    if (ld) begin
+      if (pu) begin dv <= w[31] ? -w : w; sw <= w[31]; tr <= tu; end
+      neg <= n[31] ^ (pu ? w[31] : sw); sel <= !pu; rm <= {28'd0, na[31:28]}; q <= {na[27:0], 4'd0}; ct <= '0;
+    end else if (run) begin rm <= r2; q <= {q[29:0], qb}; ct <= ct + 4'd1; end
+    if (run && ct == 4'd0) er <= (dv[31:4] == '0) && (rm[3:0] >= dv[3:0]);
+    fq <= {q[29:0], qb}; fneg <= neg; fsel <= sel; fer <= er; ft <= tr;
+    if (fv && !fsel) begin up <= uc; uc <= val[19:0]; end
+    if (fv && fsel)  begin vp <= vc; vc <= val[19:0]; end
+    if (old_u) uc <= old;
+    if (old_v) vc <= old;
+    if (fv && ferr && !bad) bad_t <= ft;
+    pu <= go_u || (pu && !ld); pv <= go_v || (pv && !(ld && !pu));
+    run <= ld || (run && ct != 4'd15); fv <= run && ct == 4'd15;
+    bad <= (fv && ferr) || (bad && !en);
+    if (rst) begin pu <= 1'b0; pv <= 1'b0; run <= 1'b0; fv <= 1'b0; bad <= 1'b0; end
+  end
+  tetrium_mlab #(.AW(2), .DW(40)) u_h (.clk, .we((fv && fsel) || old_v), .waddr(old_v ? 2'd3 : ft[1:0]), .wdata({old_v ? old : val[19:0], uc}), .raddr(ht), .rdata(h));
+  wire [13:0] su = uc[13:0] - up[13:0], sv = vc[13:0] - vp[13:0];
+  assign st = {vp[9:0], 6'd0, up[9:0], 6'd0};
+  assign sp = {sv, 2'd0, su, 2'd0};
+  assign qo = {hv ? h[39:20] : h[19:0], 12'd0};
+endmodule
+`endif

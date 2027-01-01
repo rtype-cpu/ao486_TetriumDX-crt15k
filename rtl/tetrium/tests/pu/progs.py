@@ -145,4 +145,42 @@ def all_():
     A(p,'d','d','d','four',1); A(p,'cnt','cnt','cnt','m1',1,t=2); W(p,'st','d','dd','PK',1); W(p,'pr','d','dd',None,1,sz=3)
     p.k('tb',('c','tb',4)); p.k('bp',('g',BP)); p.k('ff00',('i',0xff00)); p.k('dd',('g',DI)); p.k('four',('i',4)); p.k('m1',('i',-1)); [p.k(f'e{i}',('i',i-1)) for i in range(1,5)]
     p.Rsrc={'n0':None}; p.live=[('u4',DX),('d',SI),('cnt',CX)]; p.epi=[(DX,'V','u4'),(SI,'V','d'),(CX,'V','cnt')]; Q[p.name]=p
+    # ---- Descent: perspective walls with light, 16 pixels between two divides.  Pieces of its code (the see-through version of the
+    # 16 pixels lies between, and isn't compared)
+    PX=['8bc6 c1e81a 660fa4f006 03f2 268a00 8ae7 03dd 8a%s {tab%d:4}'%('a8' if i&1 else '88',i)+((' c1c9 {n16:1}' if i==1 else ' c1c910') if i&1 else '')+(' 890f 83c704' if i&3==3 else '') for i in range(16)]
+    DESC=('031d {dU:4} 032d {dV:4} 030d {dW:4} 0f8407ffffff 53 51 55 57 8bc3 8bd3 c1e004 c1fa1c f7f9 c1e00c 8bd8 8bc5 8bd5 c1e004 c1fa1c f7f9 8b0d {uA:4} 8b3d {vA:4} c1e0 {n12:1} 8be8 8bc1 c1e806 '
+          '8bf7 c1e60a 668bf0 8bc3 2bc1 c1f8 {n10:1} 8bd5 2bd7 c1e206 668bd0 891d {uB:4} 892d {vB:4} 5f 8b1d {lA:4} 8b2d {dl:4} f705 {tr:4} ffffffff 0f8405020000 {see:517} '
+          +' '.join(PX)+' 891d {lB:4} 5d 59 5b ff0d {cA:4} 0f8599fbffff')
+    # v1: the pixels alone, behind the divides; four a turn, four turns, never left half way
+    p=P('descent v1',['e','l','q','d','cnt']); p.code=DESC; p.skip=1; p.nh=1; p.eo2=0x296; p.xo2=0x452; p.xo=0; t=dict(d=9,cnt=6,st=19,pr=2,M=18)
+    for i in range(4):
+        d=0 if i else 1; pe=f'e{i or 4}'; pl=f'l{i or 4}'; ln='q' if i==3 else 'l'
+        A(p,f'e{i+1}','e','e','step',d,pn=pe); A(p,f'l{i+1}','q' if i==2 else 'l',ln,'dl',d,pn=pl)
+        S(p,f'Xa{i}','X','e','r10',d,k='m3f',pn=pe); S(p,f'X{i}','X','e','r20',d,k='mfc0',acc=f'Xa{i}',pn=pe)
+        L(p,f'T{i}',f'T{i//3}',0,x='X',k='es',px=f'X{i}'); L(p,f'P{i}','PK',i,v=ln,dist=d,pn=pl,te=f'T{i//3}',pt=f'T{i}',k='tab',h=1)
+        t.update({f'e{i+1}':2*i+1,f'l{i+1}':2*i+8,f'Xa{i}':2*i,f'X{i}':2*i+1,f'T{i}':2*i+2,f'P{i}':2*i+7})
+    A(p,'d','d','d','four',1); A(p,'cnt','cnt','cnt','m1',1,t=2); W(p,'st','d','zero','PK',1); W(p,'pr','d','zero',None,1,sz=3); S(p,'M','M','q','n0',0,k='ff00')
+    p.fix=(10,t); p.k('step',('g',DX)); p.k('dl',('g',BP)); p.k('es',('es',)); p.k('tab',('c','tab0',4)); [p.k(k) for k in('m3f','mfc0','ff00','four','m1','zero')]
+    p.Rsrc={'n0':None,'r10':'n10','r20':'-n12'}; p.live=[('e',SI),('l',BX),('d',DI),('cnt','four')]
+    p.epi=[(SI,'V','e'),(BX,'V','l'),(DI,'V','d'),(AX,'XT','M','T1',None),(CX,'PK')]; Q[p.name]=p
+    # v2: the whole loop, a turn is 16 pixels and both divides (tetrium_pudiv); a = when the pixels begin
+    p=P('descent v2',['e','l','U','V','W','d','cnt','q']); p.code=DESC; p.skip=1; p.xo2=0x467; p.xo=0; a=44
+    t=dict(W=0,U=6,V=8,d=10,cnt=12,step=a-3,e0=a,pr=14,pr2=15,M=a+38); p.qn=20
+    for n,dv,k in (('W',1,'dW'),('U',2,'dU'),('V',3,'dV')): A(p,n,n,n,k,1,dv=dv)
+    A(p,'step','K:step',None,ds=2); A(p,'e0','e',None,ds=1); A(p,'d','d','d','k16',1); A(p,'cnt','cnt','cnt','m1',1,t=2)
+    for i in range(16):
+        pl=f'l{i or 16}'; d=0 if i else 1; ln='q' if i==15 else 'l'; lt=f'T{i//15}'
+        A(p,f'e{i+1}','e','e','step',0,pn=f'e{i}'); A(p,f'l{i+1}','q' if i==14 else 'l',ln,'dl',d,pn=pl)
+        S(p,f'Xa{i}','X','e','r10',0,k='m3f',pn=f'e{i}'); S(p,f'X{i}','X','e','r20',0,k='mfc0',acc=f'Xa{i}',pn=f'e{i}')
+        L(p,f'T_{i}',lt,0,x='X',k='es',px=f'X{i}'); L(p,f'P{i}','PK',i&3,v=ln,dist=d,pn=pl,te=lt,pt=f'T_{i}',k='tab',h=1)
+        t.update({f'e{i+1}':a+2+2*i,f'l{i+1}':min(a+9+2*i,a+38),f'Xa{i}':a+1+2*i,f'X{i}':a+2+2*i,f'T_{i}':a+3+2*i,f'P{i}':a+8+2*i})
+    for g,o in enumerate(('zero','four','eight','o12')): W(p,f'st{g}','d',o,'PK',1,pb=[f'P{4*g+j}' for j in range(4)]); t[f'st{g}']=a+20+8*g
+    W(p,'pr','d','zero',None,1,sz=3); W(p,'pr2','d','o12',None,1,sz=3,m=1); S(p,'M','M','q','n0',0,k='ff00')
+    p.xe=[('step',f'e{i+1}',0,2,'ord') for i in range(16)]+[('e16','step',1,0,'ord'),('W','U',0,1,'ord'),('U','V',0,1,'ord'),('U','step',0,35,'ord'),('U','e0',0,19,'ord'),('step','e0',0,0,'ord')]
+    p.fix=(39,t); p.k('o12',('s','n12')); p.k('k16',('s','n16')); p.k('step',None); p.k('dW',('mm','dW')); p.k('dU',('mm','dU')); p.k('dV',('mm','dV')); p.k('dl',('mm','dl'))
+    for k in('uA','vA','lA','cA'): p.k(k,('c',k,4))
+    p.k('lv',('m','lA')); p.k('cv',('m','cA')); p.k('es',('es',)); p.k('tab',('c','tab0',4)); [p.k(k) for k in('m3f','mfc0','ff00','four','eight','m1','zero')]
+    p.chk=[('z','tr'),('u','uA'),('v','vA')]; p.vk=[('l','lv','P0'),('cnt','cv','cnt')]
+    p.Rsrc={'n0':None,'r10':'n10','r20':'-n12'}; p.live=[('U',BX),('V',BP),('W',CX),('d',DI)]; p.mem=[('l','lA'),('cnt','cA'),(1,'uA'),(2,'vA')]
+    p.epi=[(BX,'V','U'),(BP,'V','V'),(CX,'V','W'),(DI,'V','d'),(SI,'V','e'),(DX,'K','step'),(AX,'XT','M','T1',None)]; Q[p.name]=p
     return Q
