@@ -661,8 +661,8 @@ module tetrium_fetch #(
   // ---------------------------------------------------------------- return address stack
   wire         p_ret    = pred_taken && (be_kind == 2'd2);
   wire         p_call   = pred_taken && (be_kind == 2'd1);
-  (* keep = "true" *) wire [31:0] cret0 = blk_ip + {28'd0, {1'b0, w_end[0]} + 4'd1};  // IP after the predicted CALL
-  (* keep = "true" *) wire [31:0] cret1 = blk_ip + {28'd0, {1'b0, w_end[1]} + 4'd1};
+  (* keep *) wire [31:0] cret0 = blk_ip + {28'd0, {1'b0, w_end[0]} + 4'd1};  // IP after the predicted CALL
+  (* keep *) wire [31:0] cret1 = blk_ip + {28'd0, {1'b0, w_end[1]} + 4'd1};
   wire  [31:0] call_ret = sel1 ? cret1 : cret0;
   // per-way final target (RAS for a return), then the way select
   wire  [31:0] wti0 = (bw[0][BW-1 -: 2] == 2'd2) ? ras_top : bw[0][31:0];

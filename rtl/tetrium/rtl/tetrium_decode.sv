@@ -1712,8 +1712,8 @@ module tetrium_lsel (
     input  logic [1:0]  la, lb,
     output logic        y
 );
-  (* keep = "true" *) wire [6:0] s4;
-  (* keep = "true" *) wire [3:0] sa;
+  (* keep *) wire [6:0] s4;
+  (* keep *) wire [3:0] sa;
   genvar j;
   generate
   for (j = 0; j < 7; j = j + 1) begin : g_4

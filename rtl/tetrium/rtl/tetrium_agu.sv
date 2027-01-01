@@ -1063,8 +1063,8 @@ module tetrium_agu #(
   assign hold_a2 = (hold_e_d && (m_valid || x_act)) || m_rp || seg_stall;
   assign hold_a2m = hold_m || seg_stall;
   // decode's copies of hold_a, off hold_a2's B-stage enables (fo 585)
-  (* keep = "true" *) wire hold_a_dk = hold_m_d || seg_stall || (a_vld_eff && (sb_stall || pu_hold));
-  (* keep = "true" *) wire hold_a_lk = hold_m_d || seg_stall || (a_vld_eff && (sb_stall || pu_hold));
+  (* keep *) wire hold_a_dk = hold_m_d || seg_stall || (a_vld_eff && (sb_stall || pu_hold));
+  (* keep *) wire hold_a_lk = hold_m_d || seg_stall || (a_vld_eff && (sb_stall || pu_hold));
   assign hold_a_d = hold_a_dk;
   assign hold_a_l = hold_a_lk;
 `ifdef SIM
@@ -1541,10 +1541,10 @@ module tetrium_agu #(
   wire [4:0]  uss1x = {ssb[15:12], 1'b1} + {bp.soff[15:12], 1'b1};
   wire [3:0]  ups1 = ups1x[4:1], uss1 = uss1x[4:1];
   // (way 1's own copies of the set sums: each drives its way's RAM read addresses only)
-  (* keep = "true" *) wire [3:0] ups0b = sbase[15:12] + bp.off[15:12];
-  (* keep = "true" *) wire [4:0] ups1bx = {sbase[15:12], 1'b1} + {bp.off[15:12], 1'b1};
-  (* keep = "true" *) wire [3:0] uss0b = ssb[15:12] + bp.soff[15:12];
-  (* keep = "true" *) wire [4:0] uss1bx = {ssb[15:12], 1'b1} + {bp.soff[15:12], 1'b1};
+  (* keep *) wire [3:0] ups0b = sbase[15:12] + bp.off[15:12];
+  (* keep *) wire [4:0] ups1bx = {sbase[15:12], 1'b1} + {bp.off[15:12], 1'b1};
+  (* keep *) wire [3:0] uss0b = ssb[15:12] + bp.soff[15:12];
+  (* keep *) wire [4:0] uss1bx = {ssb[15:12], 1'b1} + {bp.soff[15:12], 1'b1};
   wire [41:0] ue_p, ue_s, uo_p, uo_s;      // (16 x 2: way 0)
   wire [41:0] ve_p, ve_s, vo_p, vo_s;      // (16 x 2: way 1)
   generate if (UML) begin : g_uml
@@ -1663,9 +1663,9 @@ module tetrium_agu #(
   endfunction
   wire [4:0] pmt_s0 = {1'b0, sbase[15:12]} + {1'b0, bp.off[15:12]};
   wire [5:0] pmt_s1 = {1'b0, sbase[15:12], 1'b1} + {1'b0, bp.off[15:12], 1'b1};
-  (* keep = "true" *) wire [3:0] pmt_e = u2d(sbase[19:16], bp.off[19:16], ue_p[29:26], pmt_s0[0] ? pmt_s1[5] : pmt_s0[4]);
-  (* keep = "true" *) wire [3:0] pmt_o = u2d(sbase[19:16], bp.off[19:16], uo_p[29:26], pmt_s0[0] ? pmt_s0[4] : pmt_s1[5]);
-  (* keep = "true" *) wire [3:0] pmt_w = {pp_en && |pmt_o, pp_en && ~|pmt_o, pp_en && |pmt_e, pp_en && ~|pmt_e};
+  (* keep *) wire [3:0] pmt_e = u2d(sbase[19:16], bp.off[19:16], ue_p[29:26], pmt_s0[0] ? pmt_s1[5] : pmt_s0[4]);
+  (* keep *) wire [3:0] pmt_o = u2d(sbase[19:16], bp.off[19:16], uo_p[29:26], pmt_s0[0] ? pmt_s0[4] : pmt_s1[5]);
+  (* keep *) wire [3:0] pmt_w = {pp_en && |pmt_o, pp_en && ~|pmt_o, pp_en && |pmt_e, pp_en && ~|pmt_e};
   logic [50:0] u2p_n;
   always_comb u2p_n = U2M ? u2l(sbase, bp.off, ue_p, uo_p, ve_p, vo_p, 1'b0, b_user, bp.pwr, wp,
                                 {|pmt_o, |pmt_e}, pmt_w) : '0;
