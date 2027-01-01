@@ -729,4 +729,23 @@ module tetrium_core #(
 `else
   assign dbg_perf = '0;
 `endif
+`ifdef SIM
+  // A block pushed now must not take the id of one that decode still reads by its id (sk, IR and the pixels behind
+  // them), nor, without fused pixels about, of one in the stages in front of E (fetch's pl_set: the last 16 pushed).
+  function automatic logic id_in(input logic [3:0] b0, input logic [4:0] iend);      // (q_bid among the blocks from b0 on)
+    return 4'(q_bid - b0) <= 4'((iend - 5'd1) >> 3);
+  endfunction
+  logic [5:0] px_n;
+  always_ff @(posedge clk) begin
+    px_n <= (rst || u_dec.fp_v) ? 6'd63 : (px_n != 0) ? px_n - 6'd1 : px_n;
+    if (!rst && q_push) begin
+      if ((u_dec.sk_v && id_in(u_dec.dsk.b0, u_dec.dsk.iend)) || (u_dec.ir_v && id_in(u_dec.ir_b0, u_dec.ir_iend)) ||
+          (u_dec.fp_v && id_in(u_dec.fp0.b0, u_dec.fp0.iend)) || (u_dec.fp_n[1] && id_in(u_dec.fp1.b0, u_dec.fp1.iend)))
+        $fatal(1, "core: a block decode needs loses its id %0d", q_bid);
+      if (px_n == 0 && ((a_valid && !c_inj && 4'(c_bid - q_bid) <= 4'd1) || (a2_valid && !u_agu.bp.inj && 4'(u_agu.bp.bid - q_bid) <= 4'd1) ||
+                        (m_valid && !m_inj && 4'(m_bid - q_bid) <= 4'd1)))
+        $fatal(1, "core: more than 16 blocks in front of E (%0d: %0d %0d %0d)", q_bid, c_bid, u_agu.bp.bid, m_bid);
+    end
+  end
+`endif
 endmodule
