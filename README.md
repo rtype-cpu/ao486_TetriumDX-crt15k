@@ -35,13 +35,22 @@ Run the script again to update or remove the core.
 
 ## New in the 2027-01-01 build
 
-- **Faster.** FastDoom (`FDOOM.EXE`, demo3) runs at about 106 fps on a MiSTer. The 2026-12-19 build ran it at 66 fps.
-  The CPU recognises the drawing loops of Doom, FastDoom, Heretic and Hexen and runs them faster. The games are
-  not changed.
+- **Faster**, see the table below. The CPU recognises the drawing loops of Doom, FastDoom, Heretic and Hexen and runs
+  them faster. The games are not changed.
 - **No more freeze on quitting.** Some games, Doom among them, could hang now and then when you quit to DOS.
 - **No more freeze on saving to a slow SD card.** This fix is in `boot0.rom`, which the install script updates for you.
 - **HDMI picture in TV mode.** 320x200 games could look scrambled over HDMI while the VGA port was in TV 15kHz mode.
 - It has the newer TetriumDX CPU (2026-12-20), with its author's fixes.
+
+Frames per second on the same MiSTer, with unmodified games and the same `boot0.rom`:
+
+| Game | 2026-12-19 build | 2027-01-01 build | Gain |
+|---|---|---|---|
+| FastDoom, `FDOOM13H.EXE` (the one 0MHz starts), demo3 | 59.3 | 120.3 | +103% |
+| FastDoom, `FDOOM.EXE`, demo3 | 65.9 | 106.5 | +62% |
+| Original Doom, `DOOM.EXE`, demo3, screen size 10, no sound | 50.4 | 65.9 | +31% |
+| Heretic, demo1 | 41.1 | 63.9 | +56% |
+| Hexen, demo1 | 26.8 | 37.1 | +38% |
 
 Everything the last build had is still there, and your settings stay as they are.
 
