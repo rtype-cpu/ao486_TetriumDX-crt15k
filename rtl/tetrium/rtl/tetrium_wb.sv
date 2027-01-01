@@ -32,6 +32,7 @@ module tetrium_wb #(
     input  logic        w_v,
     input  logic [31:0] w_lin,        // address of the first byte
     input  logic [31:2] w_lin4,       // word address of the next word (w_lin + 4)
+    input  logic [3:0]  w_bm,         // the store's bytes
     input  logic [1:0]  w_sz,         // 0: 1 byte, 1: 2 bytes, 2: 4 bytes
     input  logic [31:0] w_data,
     input  logic        w_two,        // store needs two entries (precomputed in E)
@@ -68,7 +69,7 @@ module tetrium_wb #(
 
   // ---------------------------------------------------------------- store -> word entries
   wire        two  = w_two;
-  wire [3:0]  bm   = (w_sz == 2'd0) ? 4'b0001 : (w_sz == 2'd1) ? 4'b0011 : 4'b1111;
+  wire [3:0]  bm   = w_bm;
   wire [7:0]  be8  = w_nowr ? 8'h00 : 8'({4'b0000, bm} << w_lin[1:0]);
   // the data rotated to the byte lanes of its address: right for both words under their enables
   wire [31:0] drot = 32'({w_data, w_data} >> {~w_lin[1:0] + 2'd1, 3'b000});

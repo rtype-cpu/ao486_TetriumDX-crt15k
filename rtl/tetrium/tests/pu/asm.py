@@ -1,0 +1,199 @@
+import random,sys
+from fields import pack,W as UW
+import progs
+LAT={'L':3,'A':1,'S':1,'W':1}
+PK={'mff':22,'mhi':27,'e1':31,'e2':25,'e3':17,'e4':26,'m1':16,'two':17,'m3f':18,'mfc0':19,'ff00':20,'four':21,'m4':23,'sd':24,'zero':31}
+PKV={22:0xff,27:-256,16:-1,17:2,18:0x3f,19:0xfc0,20:0xff00,21:4,23:-4,24:-80,25:1,26:3,31:0}
+PR={'n0':3,'r25':4,'r26':5,'r4':6}; PRV={3:0,4:25,5:26,6:4}
+def edges(p):
+    """(producer, consumer, distance, latency, kind)"""
+    E=[]; w={}                                   # var -> op that writes it last in the turn
+    for o in p.ops: w.setdefault((o['slot'] if o['slot']!='L' else 'B',o.get('dst')),[]).append(o['n'])
+    def prod(sl,v,pn=None): return pn or w[(sl,v)][-1]
+    for o in p.ops:
+        s=o['slot']; n=o['n']
+        if s in 'AS':
+            v,d=o['src']; E.append((prod('A',v,o.get('pn')),n,d,1,'V'))
+        if o.get('acc'): E.append((o['acc'],n,0,1,'acc'))
+        if o.get('t8'): E.append((prod('B',o['t8'][0]),n,o['t8'][1],3,'t8'))
+        if s=='L':
+            if o.get('x'): E.append((prod('S',o['x']),n,0,1,'X'))
+            if o.get('v'): E.append((prod('A',o['v'][0]),n,o['v'][1],1,'V'))
+            if o.get('te'): E.append((prod('B',o['te']),n,0,3,'te'))
+            if o.get('kdep'): E.append((o['kdep'],n,0,4,'kd'))
+        if s=='W':
+            v,d=o['v']; E.append((prod('A',v),n,d,1,'V'))
+            if o.get('b'):
+                for q in w[('B',o['b'][0])]: E.append((q,n,o['b'][1],4,'B'))
+            if o.get('sr'): E.append((o['sr'],n,0,1,'sr'))
+        for q in o.get('after',[]): E.append((q,n,0,1,'cy' if o.get('ci') else 'ord'))
+    return E
+def check(p,T,II,E):
+    O={o['n']:o for o in p.ops}; tm=8 if p.t8 else 4
+    cyw=[o['n'] for o in p.ops if o.get('cw')]; sh=[o['n'] for o in p.ops if o['slot']=='S']
+    for a,b,d,l,k in E:
+        ta=T[a]-d*II; tb=T[b]
+        if tb<ta+l: return False
+        if k in('cy',):
+            a2=O[b].get('cyof') or a
+            for q in cyw:
+                for j in range(-6,7):
+                    if T[a2]<T[q]+j*II<tb: return False
+        if k in('acc','sr'):
+            for q in sh:
+                for j in range(-6,7):
+                    if ta<T[q]+j*II<tb: return False
+        if k in('V','X','te','B','t8'):           # its place is not written again before
+            end=tb; bank=O[a]['slot']; nm=O[a]['dst']
+            for o in p.ops:
+                if o['slot']==bank and o.get('dst')==nm:
+                    if bank=='L' and O[a]['ln']!=o['ln'] : continue
+                    dl=3 if bank=='L' else 0
+                    for j in range(-8,9):
+                        if j%tm: 
+                            continue
+                        if (o['n'],j)!=(a,0) and ta+dl<T[o['n']]+dl+(j)*II<end: return False
+    rw=sorted(T[o['n']]%II for o in p.ops if o['slot']=='W' and o['sz']!=3)
+    for i,x in enumerate(rw):
+        if len(rw)>1 and min((rw[(i+1)%len(rw)]-x)%II or II,II)<p.mw: return False
+    for o in p.ops:                               # the pages to come are known before the next turn loads
+        if o['slot']=='W' and o['sz']==3 and T[o['n']]>=II: return False
+    return max(T.values())//II<=5
+def sched(p,tries=3000,seed=1):
+    E=edges(p); ops=p.ops; cnt={k:sum(o['slot']==k for o in ops) for k in 'ASLW'}
+    R=random.Random(seed); pre={}
+    for e in E: pre.setdefault(e[1],[]).append(e)
+    lo=max(max(cnt.values()),p.mw*sum(o['slot']=='W' and o['sz']!=3 for o in ops),2)
+    for II in range(lo,lo+6):
+        best=None
+        H={o['n']:0 for o in ops}
+        for _ in range(20):
+            for a,b,d,l,k in E: H[a]=max(H[a],min(H[b]+l-d*II,200))
+        for tr in range(tries):
+            pr={n:H[n]+R.random()*4 for n in H}; T={}; use={'A':{},'S':{},'L':{},'W':{}}; todo={o['n']:o for o in ops}; bud=150
+            last={}
+            while todo and bud:
+                bud-=1; n=max(todo,key=lambda q:pr[q]); o=todo.pop(n); u=use[o['slot']]
+                e=max([0]+[T[a]+l-d*II for a,b,d,l,k in pre.get(n,[]) if a in T])
+                if n in last: e=max(e,last[n]+1)
+                t=next((t for t in range(e,e+II) if t%II not in u),None)
+                if t is None: t=e; v=u[t%II]; del T[v]; todo[v]=next(q for q in ops if q['n']==v)
+                u[t%II]=n; T[n]=t; last[n]=t
+                for a,b,d,l,k in E:
+                    if a==n and b in T and b!=n and T[b]<t+l-d*II: use[next(q for q in ops if q['n']==b)['slot']].pop(T[b]%II); del T[b]; todo[b]=next(q for q in ops if q['n']==b)
+            if todo: continue
+            m=min(T.values())//II*II; T={n:t-m for n,t in T.items()}
+            if not check(p,T,II,E): continue
+            L=max(T.values())
+            if best is None or L<best[0]: best=(L,T)
+            if tr>600 and best: break
+        if best: return II,best[1],E
+    raise SystemExit('no schedule '+p.name)
+def nm(l,x): return l.index(x) if x in l else (l.append(x) or len(l)-1)
+def assemble(p):
+    II,T,E=sched(p); O={o['n']:o for o in p.ops}; lp=[{} for _ in range(II)]
+    V=list(p.V); X=[]; B=[]; tb,off=progs.code(p.code)
+    def kk(n): return 31 if n is None else PK[n] if n in PK else ki[n]
+    ki={n:i for i,n in enumerate([k for k in p.K if k not in PK])}; ri={r:i for i,r in enumerate([r for r in p.Rsrc if r not in PR])}
+    pr={(b,k,o):a for a,b,d,l,k in E for o in [0]}
+    first={}                                      # first clock a constant is needed
+    def use(n,t):
+        if n is not None and n not in PK: first[n]=min(first.get(n,999),t)
+    def fwd(n,kind): a,d,l=next((a,d,l) for a,b,d,l,k in E if b==n and k==kind); return T[n]-(T[a]-d*II)
+    for n,t in T.items():
+        o=O[n]; r=lp[t%II]; s=t//II; u=lambda **k: r.update(k)
+        if o.get('k'): use(o['k'],t)
+        if o['slot']=='A':
+            v,d=o['src']; u(a_v=1,a_s=s,a_n=nm(V,v),a_o=s+d,a_fw=int(fwd(n,'V')==1),a_k=kk(o['k']),a_sub=o.get('sub',0),a_ci=o.get('ci',0),a_h=o.get('h',0),a_d=nm(V,o['dst']),a_cw=o.get('cw',0),a_t=o.get('t',0))
+            if o.get('t8'): b,bd=o['t8']; u(a_t8=1,a_bn=nm(B,b),a_bo=s+bd,a_bf=int(fwd(n,'t8')==3))
+        elif o['slot']=='S':
+            v,d=o['src']; u(s_v=1,s_s=s,s_n=nm(V,v),s_o=s+d,s_fw=int(fwd(n,'V')==1),s_r=PR.get(o['r'],ri.get(o['r'],0)),s_k=kk(o['k']),s_km=int(o['k'] is not None),s_shr=o.get('shr',0),s_acc=int(bool(o.get('acc'))),s_d=nm(X,o['dst'])); 
+            if o['r'] not in PR: use('R'+o['r'],t)
+        elif o['slot']=='L':
+            u(l_v=1,l_s=s,l_k=kk(o['k']),l_sz=o.get('sz',0),l_ln=o['ln'])
+            if o['dst'][:2]=='K:': i=ki[o['dst'][2:]]; u(l_dk=1,l_d=i&7,l_ln=i>>3)
+            else: u(l_d=nm(B,o['dst']))
+            if o.get('x'): u(l_b=1,l_n=nm(X,o['x']),l_o=s,l_fw=int(fwd(n,'X')==1))
+            if o.get('v'): u(l_b=2,l_n=nm(V,o['v'][0]),l_o=s+o['v'][1],l_fw=int(fwd(n,'V')==1))
+            if o.get('te'): u(l_te=1,l_tn=nm(B,o['te']),l_to=s,l_tf=int(fwd(n,'te')==3))
+        else:
+            v,d=o['v']; u(w_v=1,w_s=s,w_n=nm(V,v),w_o=s+d,w_fw=int(fwd(n,'V')==1),w_k=kk(o['k']),w_sz=o['sz'],w_m=o['m'],w_sr=int(bool(o['sr'])))
+            if o.get('b'): u(w_bn=nm(B,o['b'][0]),w_s=s); assert s+o['b'][1]<8
+            if o.get('b') and o['b'][1]: u(w_b1=1) # bytes of the turn before
+    # ------------------------------------------------ before the loop: constants (load slot) and registers (add slot)
+    ld=[]; ad=[]; chain=[]                        # loads: (first use, fields); adds
+    for n,src in p.Ksrc.items():
+        if n in PK or n=='pb': continue
+        i=ki[n]; f=first.get(n,0)
+        def im(o): return dict(l_v=1,l_b=3,l_tn=o>>5,l_k=o&31)
+        if src[0]=='c': ld.append((f,n,dict(im(off[src[1]][0]),l_dk=1,l_sz=1,l_ln=i>>3,l_d=i&7)))
+        elif src[0]=='s': assert i<8; ld.append((f,n,dict(im(off[src[1]][0]),l_dk=1,l_ln=3,l_d=i&7)))
+        elif src[0]=='cc':
+            j=i
+            for q,lane in ((src[1],0),(src[2],1)): ld.append((f,n,dict(im(off[q][0]),l_dk=1,l_ln=lane,l_d=j&7)))
+        elif src[0]=='cg': ld.append((f-3,n,dict(im(off[src[1]][0]),l_dk=1,l_sz=1,l_ln=i>>3,l_d=i&7))); chain.append((n,src[2]))
+        elif src[0] in('g','g0'): ad.append(dict(a_v=1,a_z=1,a_x=1,a_dk=1,a_k=src[1]|(i>>3)<<3,a_d=i&7,a_bf=int(src[0]=='g0')))
+    for r,src in p.Rsrc.items():
+        if r in PR or not src: continue
+        ld.append((first['R'+r],'R'+r,dict(l_v=1,l_b=3,l_tn=off[src.strip('-')][0]>>5,l_k=off[src.strip('-')][0]&31,l_dk=1,l_gw=1,l_d=ri[r],l_ln=int(src[0]=='-'))))
+    for v,g in p.live: 
+        if isinstance(g,int): ad.append(dict(a_v=1,a_z=1,a_x=1,a_k=g,a_d=nm(V,v)))
+        else: chain.append(('V'+v,g))
+    for b,g in p.blive: ad.append(dict(a_v=1,a_z=1,a_x=1,a_k=g,a_d=nm(B,b),a_t=1))
+    ld.sort(key=lambda z:z[0]); rows=[]
+    def at(i):
+        while len(rows)<=i: rows.append({})
+        return rows[i]
+    Np=0; when={}
+    cn=getattr(p,'cnt',None)
+    if cn:                                         # the counter in memory: its address, then itself
+        o=off['ca'][0]; kc=max([v for v in ki.values()]+[-1])+1; assert kc<8
+        ld.insert(0,(-9,'ca',dict(l_v=1,l_b=3,l_tn=o>>5,l_k=o&31,l_dk=1,l_sz=1,l_ln=kc>>3,l_d=kc&7)))
+    for i,(f,n,d) in enumerate(ld): at(i).update(d); when[n]=i; Np=max(Np,i+4-f)
+    if cn:
+        i=max(len(ld),4); at(i).update(dict(l_v=1,l_b=0,l_k=kc,l_dk=1,l_sz=1,l_ln=kc+1>>3,l_d=kc+1&7)) if i else 0
+        ad_c=(i+4,dict(a_v=1,a_z=1,a_k=kc+1,a_d=nm(V,cn)))
+        at(ad_c[0]).update(ad_c[1]); Np=max(Np,i+4+2-T[cn])
+    kl=lambda i: i>=3 and i-3<len(rows) and rows[i-3].get('l_dk') and not rows[i-3].get('l_gw')   # the constants' write port is taken by a load
+    for n,g in chain:
+        if n[0]=='V':                              # a variable from a constant
+            i=when[g]+4
+            while 'a_v' in at(i): i+=1
+            at(i).update(dict(a_v=1,a_z=1,a_k=ki[g],a_d=nm(V,n[1:]))); Np=max(Np,i+2)
+        else:
+            i=max(when[n]+4,1)
+            while 'a_v' in at(i) or 'a_v' in at(i-1) or kl(i): i+=1
+            at(i-1).update(dict(a_v=1,a_z=1,a_x=1,a_k=g,a_d=7)); at(i).update(dict(a_v=1,a_n=7,a_fw=1,a_dk=1,a_bf=1,a_k=ki[n],a_d=ki[n]&7)); Np=max(Np,i+2-first[n])
+    for d in sorted(ad,key=lambda d:-d.get('a_dk',0)):
+        i=0
+        while 'a_v' in at(i) or d.get('a_dk') and kl(i): i+=1
+        at(i).update(d); Np=max(Np,i+2)
+    if getattr(p,'floor',0):                       # Doom's floors: DH comes from [EBX] of the turn before
+        i=max(len(rows),0); at(i); rows[i].update(dict(a_v=rows[i].get('a_v',0)))
+        # EBX as an address: BX into V, load
+        at(i).update(dict(a_v=1,a_z=1,a_x=1,a_k=progs.BX,a_d=7)); at(i+1).update(dict(l_v=1,l_b=2,l_n=7,l_fw=1,l_k=31,l_d=nm(B,'PK'),l_ln=1))
+        Np=max(Np,i+1+4-T['st'])
+    Np=max(Np,len(rows)); at(Np-1); pro=rows[:Np]
+    # ------------------------------------------------ behind it: registers as the game expects them, the counter
+    ep=[]
+    for g,k,*a in p.epi:
+        b=dict(l_v=1,l_gw=1,l_d=g,l_k=31)
+        if k=='V': b.update(l_b=2,l_n=nm(V,a[0]))
+        elif k=='X': b.update(l_b=1,l_n=nm(X,a[0]))
+        elif k=='XT': b.update(l_b=1,l_n=nm(X,a[0]),l_te=1,l_tn=nm(B,a[1]))
+        elif k=='XS': b.update(l_b=1,l_n=a[0])
+        elif k=='PK': b.update(l_b=3,w_bn=nm(B,'PK'))
+        elif k=='T':
+            b.update(l_b=0,l_te=1,l_tn=nm(B,a[0]),l_k=kk(a[1]) if a[1] in ki else 31)
+        elif k=='VM': b.update(l_b=2,l_n=nm(V,a[0]),l_te=1,l_tf=1,w_bn=nm(B,'PK'))
+        elif k=='KM': b.update(l_b=0,l_te=1,l_tf=1,l_k=kk(a[0]),w_bn=nm(B,'PK'))
+        ep.append(b)
+    while len(ep)<3: ep.append({})
+    for i,(v_,k_,acc,d_) in enumerate(getattr(p,'es2',[])): ep[i].update(s_v=1,s_n=nm(V,v_),s_r=3,s_km=int(k_ is not None),s_k=kk(k_),s_acc=acc,s_d=d_)
+    if getattr(p,'es',None): v_,r_,k_=p.es; ep[0].update(s_v=1,s_n=nm(V,v_),s_r=PR[r_],s_km=1,s_k=kk(k_),s_d=6)
+    if cn: ep[0].update(s_v=1,s_n=nm(V,cn),s_r=3,s_d=7); ep[1].update(w_v=1,w_o=7,w_sr=1,w_k=kc,w_sz=2)
+    assert len(V)<=(4 if p.t8 else 8) and len(X)<=8 and len(B)<=8,(V,X,B)
+    return dict(II=II,T=T,pro=pro,lp=lp,ep=ep,V=V,X=X,B=B,ki=ki,tmpl=tb,off=off)
+if __name__=='__main__':
+    for n,p in progs.all_().items():
+        a=assemble(p); print('%-12s II %2d  stages %d  before %2d  behind %d  rows %2d  V%d X%d B%d'%(n,a['II'],max(a['T'].values())//a['II']+1,len(a['pro']),len(a['ep']),len(a['pro'])+a['II']+len(a['ep']),len(a['V']),len(a['X']),len(a['B'])))

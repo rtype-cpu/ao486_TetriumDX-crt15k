@@ -55,6 +55,13 @@ module tetrium_agu #(
     input  logic [3:0]  c_bid,
     input  logic        c_inj,
     input  logic [5:0]  c_srdm,
+    // the programmable drawing unit (PU): what E lets it do, its uop in M, the result of its uop in E
+    input  logic        pu_ok,         // no trap flag, no breakpoints
+    input  logic        pu_irq,        // an interrupt waits
+    input  logic        e_pu, e_puf,   // the uop in E is the unit's (and ends in this cycle); it faulted
+    output logic        m_pu, m_puf,   // (m_puf: its last uop, with the flags)
+    output logic [3:0]  m_pbe,
+    output logic [31:0] m_pwd,
     output logic        a_repkill,
     // stall / flush
     input  logic        hold_m,
@@ -737,7 +744,7 @@ module tetrium_agu #(
   logic hold_a2;
   (* keep *) wire hold_a2m;   // (kept: one input of A1's hold, which Quartus then merges into sb_stall's last LUT as before)
   // (A1's hold from mem's hold_m, as before (hold_a2m); the B stage's own copy, hold_a2, from exec's terms: below)
-  assign hold_a = hold_a2m || (a_vld_eff && sb_stall);
+  assign hold_a = hold_a2m || (a_vld_eff && (sb_stall || pu_hold));
   wire adv = a_vld_eff && !hold_a;
   always_ff @(posedge clk) begin
     dk_idle <= !b_valid && !m_valid && !e_valid;
@@ -838,18 +845,18 @@ module tetrium_agu #(
       ra_v  <= 1'b0;
       ba_we <= 1'b0;
     end else begin
-      ra_v  <= (adv && !killrep && a_misp) || a_bad;
+      ra_v  <= (adv && !killrep && a_misp) || a_bad || pu_rd;
       ba_we <= (adv && !killrep && (a_res || ((abr == ABR_NONE) && c_pt && a_last))) || a_bad;
     end
     ra_csb   <= csb_a;
-    ra_ip    <= a_bad ? c_ip_start : (a_res && a_taken) ? tgt : c_ip_next;
+    ra_ip    <= pu_rd ? pu_rip : a_bad ? c_ip_start : (a_res && a_taken) ? tgt : c_ip_next;
     ba_lin   <= brlin;
     ba_taken <= a_taken;
-    ba_inval <= !a_res || a_bad;
+    ba_inval <= !a_res || a_bad || pu_rd;
     ba_tgt   <= tgt;
     ba_kind  <= (abr == ABR_JMPD) ? (s_push ? 2'd1 : 2'd3) : 2'd0;   // call / jmp rel / LOOP, JCXZ
-    ba_bid   <= c_bid;
-    ra_rpush <= (abr == ABR_JMPD && s_push) && !a_bad;    // redirecting CALL rel (stack restored first)
+    ba_bid   <= pu_rd ? pu_bid : c_bid;
+    ra_rpush <= (abr == ABR_JMPD && s_push) && !a_bad && !pu_rd;    // redirecting CALL rel (stack restored first)
     ra_rip   <= c_ip_next;
   end
 
@@ -901,6 +908,12 @@ module tetrium_agu #(
     logic        ld32, ld8, ldt0, ldt1;
     logic [52:0] rid;
     logic        ldtw;         // loads LDTR (LLDT, task switch): the LDT base changes
+`ifdef PU
+    logic        pu, puf;      // the drawing unit's uop: its store's bytes and data; the last one
+    logic [3:0]  pbe;
+    logic [31:0] pwd;
+    logic [5:0]  pfl;
+`endif
 `ifdef UCOV
     logic [ROM_AW:0] upc;
 `endif
@@ -916,6 +929,7 @@ module tetrium_agu #(
   logic [15:0] d1bit;
   always_comb d1bit = dbit(d1);
   always_comb begin
+    a1p = '0;
     a1p.uw = a_uw;
     if (uskip) begin
       a1p.uw[UW_EOP_L +: UW_EOP_W] = 7'(E_NOP);
@@ -1029,8 +1043,8 @@ module tetrium_agu #(
   assign hold_a2 = (hold_e_d && (m_valid || x_act)) || m_rp || seg_stall;
   assign hold_a2m = hold_m || seg_stall;
   // decode's copies of hold_a, off hold_a2's B-stage enables (fo 585)
-  (* keep = "true" *) wire hold_a_dk = hold_m_d || seg_stall || (a_vld_eff && sb_stall);
-  (* keep = "true" *) wire hold_a_lk = hold_m_d || seg_stall || (a_vld_eff && sb_stall);
+  (* keep = "true" *) wire hold_a_dk = hold_m_d || seg_stall || (a_vld_eff && (sb_stall || pu_hold));
+  (* keep = "true" *) wire hold_a_lk = hold_m_d || seg_stall || (a_vld_eff && (sb_stall || pu_hold));
   assign hold_a_d = hold_a_dk;
   assign hold_a_l = hold_a_lk;
 `ifdef SIM
@@ -1054,20 +1068,138 @@ module tetrium_agu #(
   endgenerate
   always_ff @(posedge clk) begin
     if (rst || flush_e) b_valid <= 1'b0;
-    else if (!hold_a2)  b_valid <= adv;
+    else if (!hold_a2)  b_valid <= adv || pu_iss;
   end
   always_ff @(posedge clk) begin
     if (!hold_a2) begin
+`ifdef PU
+      bp      <= pu_sel ? pup : a1p;
+`else
       bp      <= a1p;
-      b_ssel  <= {ssel[8:7], ssel[6] && dsc_ti, ssel[6] && !dsc_ti, ssel[5:0]};
-      b_srcs  <= srcs;
-      b_spush <= s_push;
-      b_sdsc  <= s_dsca;
-      b_sfz   <= s_fz;
+`endif
+      b_ssel  <= pu_sel ? 10'b0000001000 : {ssel[8:7], ssel[6] && dsc_ti, ssel[6] && !dsc_ti, ssel[5:0]};
+      b_srcs  <= pu_sel ? 6'd0 : srcs;
+      b_spush <= s_push && !pu_sel;
+      b_sdsc  <= s_dsca && !pu_sel;
+      b_sfz   <= s_fz || pu_sel;
       b_dti   <= dsc_ti;
       b_setcs <= setcs;
     end
   end
+
+  // ---------------------------------------------------------------- the programmable drawing unit (tetrium_pu.sv)
+  // A known loop's first instruction waits in A1 while the unit sends its uops into A2: one a clock, a load
+  // and a store (both of DS) or a register write.  Their results come back in order; the last uop carries the
+  // flags and the address behind the loop (or its head's, after an interrupt or a fault: the CPU's own
+  // instructions then do the next turn and raise the fault).
+  logic        pu_hold, pu_sel, pu_iss, pu_rd;
+  logic [31:0] pu_rip;
+  logic [3:0]  pu_bid;
+`ifdef PU
+  ap_t         pup;
+  logic        pu_en, pu_h, pu_bj, pu_act, pu_ng, pu_lv, pu_lz, pu_lw, pu_wv, pu_gv, pu_fin, pu_finh, pu_finf, pu_rdv, pu_freq, pu_flat;
+  logic [2:0]  pu_gn, pu_gwn;
+  logic [31:0] pu_la, pu_wa, pu_wd, pu_gwd, pu_iph, pu_ipe, pu_fla;
+  logic [3:0]  pu_be;
+  logic [5:0]  pu_fl;
+  logic [2:0]  pu_is;                 // uops issued one, two, three steps ago
+  logic        a1_first, pu_moved;
+  logic [31:0] ip_prev;
+  always_ff @(posedge clk) begin
+    if (rst || flush_e || ra_v || a_bad) a1_first <= 1'b1;
+    else if (adv) a1_first <= a_last;
+    if (adv) ip_prev <= c_ip_start;
+    pu_flat <= (sb_n[0] == sb_n[3]) && (sb_n[1] == sb_n[3]) && (sb_n[2] == sb_n[3]) && e_pm && sd_n[1];
+    if (pu_h && !pu_own_q) pu_bid <= c_bid;
+  end
+  wire [31:0]  pu_back = ip_prev - c_ip_start;
+  assign pu_h  = a_vld_eff && a1_first && !c_inj && pu_ok && pu_flat && c_as32 && !a_csv;
+  assign pu_bj = (pu_back < 32'd512) && (pu_back != 32'd0);
+  wire   pu_fly = (b_valid && bp.pu) || (m_valid && mp.pu) || e_puv;
+  logic  e_puv;                                                   // the unit's uop in E
+  always_ff @(posedge clk) if (rst || flush_e) e_puv <= 1'b0; else if (!hold_e_d) e_puv <= m_valid && !m_rp && mp.pu;
+  // results: at most three wait
+  logic [32:0] rf [4];
+  logic [1:0]  rf_w, rf_r;
+  logic [2:0]  rf_n;
+  wire         pu_pop = pu_en && pu_is[2];
+  wire         pu_got = (rf_n != 3'd0) || e_pu;
+  wire  [32:0] pu_res = (rf_n != 3'd0) ? rf[rf_r] : {e_puf, e_byp_d};
+  always_ff @(posedge clk) begin
+    if (rst || flush_e || !pu_act) begin rf_w <= '0; rf_r <= '0; rf_n <= '0; end
+    else begin
+      if (e_pu) begin rf[rf_w] <= {e_puf, e_byp_d}; rf_w <= rf_w + 2'd1; end
+      if (pu_pop) rf_r <= rf_r + 2'd1;
+      rf_n <= rf_n + 3'(e_pu) - 3'(pu_pop);
+    end
+    if (rst || flush_e || !pu_act) pu_is <= '0;
+    else if (pu_en) pu_is <= {pu_is[1:0], pu_iss};
+    if (rst || flush_e) pu_moved <= 1'b0;
+    else if (pu_rdv) pu_moved <= 1'b1;
+    else if (!pu_act) pu_moved <= 1'b0;
+  end
+  logic pu_own_q;
+  assign pu_own_q = pu_act;
+  assign pu_en  = !hold_a2 && (!pu_is[2] || pu_got) && !(pu_ng && pend_g[pu_gn]);
+  wire   pu_pr  = pu_freq && a_vld_eff && !hold_a2 && !pu_act;    // the finder's read: an instruction that does nothing
+  assign pu_iss = (pu_act && pu_en && (pu_lv || pu_wv || pu_gv || pu_fin)) || pu_pr;
+  assign pu_sel = pu_act || pu_freq;
+  assign pu_rd  = pu_rdv || (pu_act && pu_en && pu_fin && pu_finh && pu_moved);
+  assign pu_rip = pu_rdv ? pu_ipe : pu_iph;
+  always_comb begin
+    pup = '0;
+    pup.pu = 1'b1;
+    pup.uw[UW_EOP_L +: UW_EOP_W] = 7'(E_PASSB);
+    pup.uw[UW_SB_L +: UW_SB_W]   = (pu_pr || pu_lv) ? 5'(S_MEM) : 5'(S_IMM);
+    pup.uw[UW_MRD_L]             = pu_pr || pu_lv;
+    pup.uw[UW_WR_L +: UW_WR_W]   = (pu_wv && !pu_pr) ? 2'(WR_SEC) : 2'(WR_NONE);
+    pup.uw[UW_D1_L +: UW_D1_W]   = (pu_gv && !pu_pr) ? 5'(D_OPR) : 5'(D_NONE);
+    pup.uw[UW_D2_L +: UW_D2_W]   = 5'(D_NONE);
+    pup.op       = {5'b10111, pu_gwn};
+    pup.w        = 1'b1;
+    pup.sz       = (pu_be == 4'b0001 && pu_wv) ? 2'd0 : (pu_be == 4'b0011 && pu_wv) ? 2'd1 : 2'd2;
+    pup.msz      = (pu_pr || pu_lz) ? 2'd2 : 2'd0;
+    pup.os32     = 1'b1;
+    pup.as32     = 1'b1;
+    pup.sreg     = 3'd3;
+    pup.imm      = pu_gwd;
+    pup.off      = pu_pr ? pu_fla : pu_la;
+    pup.soff     = pu_wa;
+    pup.prd      = pu_pr || pu_lv;
+    pup.pwr      = pu_lv && pu_lw && !pu_pr;
+    pup.pnb1     = {2{pup.msz[1]}};
+    pup.pnx      = NXW'(pup.pnb1);
+    pup.schk     = pu_wv && !pu_pr;
+    pup.snb1     = (pup.sz == 2'd0) ? 2'd0 : (pup.sz == 2'd1) ? 2'd1 : 2'd3;
+    pup.ld32     = 1'b1;
+    pup.teq      = 1'b1;
+    pup.dmask    = (pu_gv && !pu_pr) ? (16'd1 << pu_gwn) : 16'd0;
+    pup.last     = pu_pr || pu_fin;
+    pup.puf      = pu_fin && pu_finf && !pu_pr;
+    pup.pbe      = pu_be;
+    pup.pwd      = pu_wd;
+    pup.pfl      = pu_fl;
+    pup.bid      = pu_bid;
+    pup.ip_start = pu_pr ? c_ip_start : pu_iph;
+    pup.ip_next  = pu_pr ? c_ip_start : (pu_fin && !pu_finh) ? pu_ipe : pu_iph;
+  end
+  wire [1:0] b_wrk = bp.uw[UW_WR_L +: UW_WR_W];
+  tetrium_pu u_pu (
+      .clk, .rst, .flush(flush_e), .en(pu_en), .h_v(pu_h), .h_ip(c_ip_start), .h_bj(pu_bj), .wt(pu_fly), .hold(pu_hold), .act(pu_act),
+      .need_g(pu_ng), .gr_n(pu_gn), .gr_d(gb[pu_gn]), .l_v(pu_lv), .l_a(pu_la), .l_sz(pu_lz), .l_wr(pu_lw),
+      .w_v(pu_wv), .w_a(pu_wa), .w_be(pu_be), .w_d(pu_wd), .gw_v(pu_gv), .gw_n(pu_gwn), .gw_d(pu_gwd),
+      .fin(pu_fin), .fin_h(pu_finh), .fin_f(pu_finf), .ip_hd(pu_iph), .ip_end(pu_ipe), .fl(pu_fl), .rd_v(pu_rdv),
+      .mdat(pu_act ? pu_res[31:0] : e_byp_d), .flt(pu_act && pu_is[2] && pu_res[32]), .irq(pu_irq),
+      .sn_v(b_valid && (b_wrk != 2'(WR_NONE))), .sn_a((b_wrk == 2'(WR_SEC)) ? bp.soff : bp.off), .sn_sz(bp.sz),
+      .f_req(pu_freq), .f_la(pu_fla), .f_gnt(pu_pr), .f_ack(e_pu && !pu_act), .f_flt(e_puf));
+  assign m_pu  = m_valid && mp.pu;
+  assign m_puf = mp.puf;
+  assign m_pbe = mp.pbe;
+  assign m_pwd = mp.pwd;
+`else
+  assign pu_hold = 1'b0; assign pu_sel = 1'b0; assign pu_iss = 1'b0; assign pu_rd = 1'b0; assign pu_rip = '0; assign pu_bid = '0;
+  assign m_pu = 1'b0; assign m_puf = 1'b0; assign m_pbe = '0; assign m_pwd = '0;
+`endif
   // Late base: its lanes from the load's data (mdat) or E's result (lw0), registers both, ORed into the
   // segment base (0 for these uops).  A uop held here with its value ready keeps it in b_lv.
   logic [31:0] b_lv;
@@ -1077,10 +1209,10 @@ module tetrium_agu #(
   always_ff @(posedge clk) begin
     if (rst) begin b_ltl <= 1'b0; b_lta <= 1'b0; b_sll <= '0; b_sla <= '0; b_lv <= '0; end
     else if (!hold_a2) begin
-      b_ltl <= |(srcbi & lcl);
-      b_lta <= |(srcbi & lca);
-      b_sll <= {3{|(srcbi & lcl)}} & lcl_be;
-      b_sla <= {3{|(srcbi & lca)}} & lca_be;
+      b_ltl <= |(srcbi & lcl) && !pu_sel;
+      b_lta <= |(srcbi & lca) && !pu_sel;
+      b_sll <= {3{|(srcbi & lcl) && !pu_sel}} & lcl_be;
+      b_sla <= {3{|(srcbi & lca) && !pu_sel}} & lca_be;
       b_lv  <= '0;
     end else if ((b_ltl && e_byp_ok) || (b_lta && e_wpend)) begin
       b_ltl <= 1'b0; b_lta <= 1'b0; b_sll <= '0; b_sla <= '0;
@@ -1225,6 +1357,9 @@ module tetrium_agu #(
                  (bp.dkf == DF_RX) ? r[0] : (bp.dkf == DF_SX || bp.dkf == DF_SY) && bp.dkc;
       n_fzf[5] = ad ? (bp.fza[3] == bp.fza[2]) && (s != bp.fza[3]) : (bp.dkf == DF_RX) && (r[31] ^ r[0]);
     end
+`ifdef PU
+    if (bp.pu) n_fzf = bp.pfl;
+`endif
   end
 
   // ---------------------------------------------------------------- paging: D-TLB check
@@ -1805,8 +1940,8 @@ module tetrium_agu #(
   (* keep *) wire [31:0] ssb_na = s_dsca ? (dsc_ti ? e_ldtb : e_gdtb) : s_push ? sb_n[2] : s_fz ? sb_n[3] : sb_n[0];
   (* keep *) wire [31:0] ssb_nb = b_sdsc ? (b_dti ? e_ldtb : e_gdtb) : b_spush ? sb_n[2] : b_sfz ? sb_n[3] : sb_n[0];
   always_ff @(posedge clk) begin
-    b_sbase  <= hold_a2 ? sbn_b : sbn_a;
-    b_ssb    <= hold_a2 ? ssb_nb : ssb_na;
+    b_sbase  <= hold_a2 ? sbn_b : pu_sel ? sb_n[3] : sbn_a;
+    b_ssb    <= hold_a2 ? ssb_nb : pu_sel ? sb_n[3] : ssb_na;
     e_ldtw_q  <= e_ldtw && !rst;
     e_ldtw_q2 <= e_ldtw_q && !rst;
   end

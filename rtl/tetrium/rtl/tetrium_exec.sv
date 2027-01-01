@@ -56,6 +56,11 @@ module tetrium_exec #(
     input  logic [31:0] m_off,
     input  logic        m_spw, input logic [31:0] m_spv,
     input  logic        m_siw, input logic [31:0] m_siv,
+    input  logic        m_pu, m_puf,    // the drawing unit's uop (tetrium_agu): its store's bytes and data; its last one
+    input  logic [3:0]  m_pbe,
+    input  logic [31:0] m_pwd,
+    output logic        e_pu, e_puf,    // it ends in this cycle; it faulted (nothing is raised: the unit goes back a turn)
+    output logic        pu_ok, pu_irq,
     input  logic        m_diw, input logic [31:0] m_div,
     input  logic [5:0]  m_fzf,
     input  logic [17:0] m_dk,           // piece of Build's loops (tetrium_dk.svh, dkw_t)
@@ -256,6 +261,7 @@ module tetrium_exec #(
     output logic [31:0] w_lin,
     output logic [31:2] w_lin4,
     output logic [1:0]  w_sz,
+    output logic [3:0]  w_bm,         // its bytes
     output logic [31:0] w_data,
     output logic        w_two,
     output logic        w_nowr,         // the W store writes nothing (accessed bit already set, ARPL no change)
@@ -541,6 +547,19 @@ module tetrium_exec #(
   logic        c_rf6, c_rf9;   // R also: the flags image / the flag-dependent value
   logic        c_swo;          // the segment register write value is not Rn
   logic [9:0]  c_x0;           // x0r one-hot (registered at E entry; the eop / size / rfix case off the result path)
+
+  // the drawing unit's uop in E
+  logic        puq, pufq, pu_flt_n;
+  logic [3:0]  pbe;
+  logic [31:0] pwdq;
+  always_ff @(posedge clk) begin
+    if (rst) begin puq <= 1'b0; pufq <= 1'b0; end
+    else if (!hold_e) begin puq <= m_pu; pufq <= m_pu && m_puf; pbe <= m_pbe; pwdq <= m_pwd; end
+  end
+  wire   pu_flt = puq && pu_flt_n;
+  assign e_pu   = complete && puq;
+  assign e_puf  = pu_flt;
+  assign pu_ok  = !tf && !(|dr7[7:0]) && !cr0[18];
 
   // ---------------------------------------------------------------- M-stage operand fetch
   wire [6:0] m_eop  = m_uw[UW_EOP_L +: UW_EOP_W];
@@ -1181,7 +1200,7 @@ module tetrium_exec #(
   wire sup_d;
   logic       shb;
   logic       sh_z;
-  wire        st_will = wr_en && (!fault_x || st_keep) && ((eop == E_PROBE) ||
+  wire        st_will = wr_en && (!fault_x || st_keep) && !pu_flt && ((eop == E_PROBE) ||
                         (!st_sup && !sup_d && !((eop == E_SHIFT || eop == E_SHXD) && shb && sh_z)));
   // the store is translated: also the push of a CALL whose target is beyond the CS limit,
   // so that the push's #PF comes before that #GP (the 486 pushes, then transfers); it
@@ -1449,7 +1468,7 @@ module tetrium_exec #(
   assign e_st_fx = HAS_FPU && v && wr_en && !st_sup && st_tok && !fp_rdy;
   assign e_st_a0 = e_st_lin[31:2];
   assign e_st_a1 = e_st_lin4;
-  wire [3:0] st_bm  = (sz == 2'd0) ? 4'b0001 : (sz == 2'd1) ? 4'b0011 : 4'b1111;
+  wire [3:0] st_bm  = puq ? pbe : (sz == 2'd0) ? 4'b0001 : (sz == 2'd1) ? 4'b0011 : 4'b1111;
   wire [7:0] st_be8 = 8'({4'b0000, st_bm} << st_lin[1:0]);
   assign e_st_be0 = st_be8[3:0];
   assign e_st_be1 = st_be8[7:4];
@@ -2048,6 +2067,7 @@ module tetrium_exec #(
       E_AAD, E_AAM: begin sres = 1'b1; fssz = 2'd0; end
       default: ;
     endcase
+    if (pufq) begin {n_of, n_sf, n_zf, n_af, n_pf, n_cf} = fzf; f_we = 9'b1_0001_1111; end
     // a rider's flags replace those of the instruction in front of it (INC / DEC: not its CF)
     if (er.v && er.wf) begin
       n_af = er.add && rar[1]; n_of = er.add && rar[0];
@@ -2782,7 +2802,8 @@ module tetrium_exec #(
       $fatal(1, "exec: registered x87 pending-error terms differ");
 `endif
   assign fp_nwe = fp_fst && fp_nwf && es_e;
-  assign fault_ni = ibf || gdflt || xc_nz || acp || acs || pf_q || ud_q || trflt || derr || brflt || nmflt || cpl0_flt || d_f ||
+  assign fault_ni = !puq && pu_flt_n;
+  assign pu_flt_n = ibf || gdflt || xc_nz || acp || acs || pf_q || ud_q || trflt || derr || brflt || nmflt || cpl0_flt || d_f ||
                   fp_mf || fp_fz;
   assign fault_x = fault_ni || ipflt_x;
   assign fault   = fault_x || ipflt_b || crflt;                          // restart at the instruction's first byte
@@ -2911,6 +2932,7 @@ module tetrium_exec #(
   // (out of HLT; shutdown is left by NMI in any case)
   wire nmi_go    = nmi_pend && (!nmi_blk || shutdown);
   wire take_intr = intr && n_if;
+  assign pu_irq = (intr && ifl) || (nmi_pend && !nmi_blk) || stop_req || sstep;
   // data breakpoints: the matches of the instruction's accesses (a store that is really
   // made), collected up to its end (a REP iteration's end; held over the instruction after
   // MOV SS with its trap); DR6.B set for every match once any breakpoint is enabled,
@@ -3794,15 +3816,16 @@ module tetrium_exec #(
   always_ff @(posedge clk) begin
     if (rst) w_v <= 1'b0;
     // (a shift / rotate by a zero count stores nothing)
-    else if (!hold_w) w_v <= complete && wr_en && (!fault_x || st_keep) && !st_sup && !((eop == E_SHIFT || eop == E_SHXD) && shb && sh_z);
+    else if (!hold_w) w_v <= complete && wr_en && (!fault_x || st_keep) && !pu_flt && !st_sup && !((eop == E_SHIFT || eop == E_SHXD) && shb && sh_z);
   end
   always_ff @(posedge clk) begin
     if (!hold_w) begin
       w_lin  <= e_st_lin;
       w_lin4 <= e_st_lin4;
-      w_data <= R;
+      w_data <= puq ? pwdq : R;
       w_sz   <= sz;
-      w_two  <= st_be8[4];
+      w_bm   <= st_bm;
+      w_two  <= |st_be8[7:4];
       w_nowr <= sup_d;
       w_hlo  <= sxs ? sx_h : e_st_hlo;     // (M4: a line-crossing store's first line from its first check cycle)
       w_hhi  <= e_st_hhi;

@@ -353,7 +353,12 @@ module tetrium_decode #(
   wire        fz_c1 = ({fw[0], fw[1], fw[2], fw[3]} == 32'h01CA_8A04);
   wire        fz_c2 = ({fw[0], fw[1], fw[2], fw[3]} == 32'h8A04_1E03);
   wire        fz_cs = ({fw[0], fw[1], fw[2], fw[3]} == 32'h8A04_1E0F);
-  wire        fz_w  = hv && fzok && !fz_t && !fz_pf && !cb_pt && (fz_c1 || fz_c2 || fz_cs);     // (one of these)
+`ifdef NOFZ
+  localparam bit FIXZ = 1'b0;            // without the fused pixels
+`else
+  localparam bit FIXZ = 1'b1;
+`endif
+  wire        fz_w  = FIXZ && hv && fzok && !fz_t && !fz_pf && !cb_pt && (fz_c1 || fz_c2 || fz_cs);     // (one of these)
   // the pattern at off of block 0, and its last byte there with no predicted-taken end up to it
   logic       z_m, z_s;
   logic [31:0] z_d;
@@ -442,7 +447,15 @@ module tetrium_decode #(
   wire   [7:0] fo_cnt = fk[FK_B] ? fw[13] : fw[12];
   wire         fo_c = (fo_cnt == 8'd25 || fo_cnt == 8'd26 || fo_cnt == 8'd16);
   wire         pc_en = hv && pc_ok && fzok && !fz_t && !fz_pf && !cb_pt;
-  wire         fo_d  = pc_en && fo_on && ({fw[0], fw[1]} == fk_p[23:8]) && (fk_s3 || fw[2] == fk_p[7:0]);
+  // (NOLOOPS: without the loops' fixed pieces, which the drawing unit (tetrium_pu.sv) replaces; NOLOOPS_Q: only Quake's stay)
+`ifdef NOLOOPS
+  localparam bit FIX = 1'b0, FIXQ = 1'b0;
+`elsif NOLOOPS_Q
+  localparam bit FIX = 1'b0, FIXQ = 1'b1;
+`else
+  localparam bit FIX = 1'b1, FIXQ = 1'b1;
+`endif
+  wire         fo_d  = FIX && pc_en && fo_on && ({fw[0], fw[1]} == fk_p[23:8]) && (fk_s3 || fw[2] == fk_p[7:0]);
   wire         dk_w;                             // (a piece of Build's loops, below)
   assign       fo_w  = fo_d || dk_w;
   // (enough of it to take it, and all of it: that is known in D2 only, see pc_miss)
@@ -541,10 +554,10 @@ module tetrium_decode #(
   assign       dk_av = (dk_l[4:3] == 2'd0) || ((dk_l[4:3] == 2'd1) ? nbv && (!nb_pt || dk_l[2:0] < nb_e) : nbv && !nb_pt && n2v && (!n2_pt || dk_l[2:0] < n2_e));
   // (H5's flags are the rotation's: by 2 and more)
   wire         dk_m  = dk_s[5] ? &dq_ok : &dk_ok && (dk_s[4:0] != DS_H5[4:0] || |fw[10][4:1]);
-  assign       dk_w    = pc_en && !fo_on && (dk_s[5] ? &dq_ok[127:112] : &dk_ok[127:112]);
+  assign       dk_w    = pc_en && !fo_on && (dk_s[5] ? FIXQ && &dq_ok[127:112] : FIX && &dk_ok[127:112]);
   // (Quake's: and one bit each of bytes 6, 7 and 11.  A row's and a span's last turn start like D1, D2 and W1)
   wire         dk_m4   = dk_s[5] ? &{dq_ok[127:96], dq_ok[79], dq_ok[71], dq_ok[39]} : &dk_ok[127:96];
-  assign       dk_hit  = pc_en && !fo_on && dk_av && dk_m4 && !fp_v;
+  assign       dk_hit  = pc_en && !fo_on && (dk_s[5] ? FIXQ : FIX) && dk_av && dk_m4 && !fp_v;
   assign       dk_done = dk_w && (dk_av ? !dk_m4 : !cb && fz_x);
 `ifdef SIM
   always_ff @(posedge clk) if (!rst && dk_w && (fz_w || fo_d)) $fatal(1, "decode: two kinds of pieces at once");

@@ -1,0 +1,122 @@
+# the loops as programs of the unit: ops, constants, registers.  A V S X L B K W names are the unit's banks.
+import random
+class P:
+    def __init__(s,name,V,t8=0,mw=1): s.name=name; s.V=V; s.t8=t8; s.mw=mw; s.ops=[]; s.K={}; s.Ksrc={}; s.R={}; s.Rsrc={}; s.X={}; s.B={}; s.live=[]; s.blive=[]; s.epi=[]
+    def k(s,n,src=None):
+        if n is None: return None
+        if n not in s.K: s.K[n]=len(s.K)
+        if src: s.Ksrc[n]=src
+        return s.K[n]
+    def op(s,**o): s.ops.append(o)
+def A(p,n,dst,src,k=None,dist=0,**o): p.op(slot='A',n=n,dst=dst,src=(src,dist),k=k,**o)
+def S(p,n,dst,src,r,dist=0,k=None,**o): p.op(slot='S',n=n,dst=dst,src=(src,dist),r=r,k=k,**o)
+def L(p,n,dst,ln,x=None,v=None,te=None,k=None,dist=0,**o): p.op(slot='L',n=n,dst=dst,ln=ln,x=x,v=(v,dist) if v else None,te=te,k=k,**o)
+def W(p,n,v,k,b=None,dist=0,bd=0,sr=None,sz=2,m=0,**o): p.op(slot='W',n=n,v=(v,dist),k=k,b=(b,bd) if b else None,sr=sr,sz=sz,m=m,**o)
+AX,CX,DX,BX,SP,BP,SI,DI=range(8)
+def code(h):      # code template with {name} holes: bytes and the holes' offsets
+    b=bytearray(); off={}
+    for t in h.split():
+        if t[0]=='{': n,w=t[1:-1].split(':'); off.setdefault(n,(len(b),int(w))); b+=bytes(int(w))
+        else: b+=bytes.fromhex(t)
+    return b,off
+def all_():
+    Q={}
+    # ---- Duke / Blood walls
+    p=P('duke wall',['edx','esi','dx','ebp','edi'])
+    p.code='c1e9 {n:1} 8bde 81e3 {m:4} 81c2 {i1:4} 81d6 {i2:4} 8a89 {t1:4} 8a9b {t2:4} 8bc5 c1e8 {n2:1} 8a89 {p1:4} 8aab {p2:4} 8bdd c1e110 81e3 {m2:4} 80c2 {bl:1} 8a80 {t3:4} 80d6 {bh:1} 8a9b {t4:4} 81d5 {i3:4} 8a88 {p3:4} 8aab {p4:4} 898f {o:4} 81c7 {a:4} 8bce 73 {j:1}'
+    for v,s in (('esi',0),('ebp',0)): pass
+    A(p,'edx','edx','dx','i1',1,cw=1); A(p,'esi','esi','esi','i2',1,ci=1,after=['edx']); A(p,'dx','dx','edx','b',h=1,cw=1,after=['esi']); A(p,'ebp','ebp','ebp','i3',1,ci=1,after=['dx']); A(p,'edi','edi','edi','a',1,t=1)
+    S(p,'X1','X1','esi','n',1,shr=1); S(p,'X2','X2','esi','n0',1,k='m'); S(p,'X3','X3','ebp','n2',1,shr=1); S(p,'X4','X4','ebp','n0',1,k='m2')
+    for i,l in ((1,2),(2,3),(3,0),(4,1)): L(p,f'T{i}',f'T{i}',0,x=f'X{i}',k=f't{i}'); L(p,f'P{i}','PK',l,x=f'X{i}',te=f'T{i}',k=f'p{i}')
+    W(p,'st','edi','o','PK',1); W(p,'pr','edi','o',None,1,sz=3)
+    p.k('b')
+    for n in ('i1','i2','i3','a','m','m2','t1','t2','t3','t4','p1','p2','p3','p4','o'): p.k(n,('c',n,4))
+    p.k('b',('cc','bl','bh')); p.Rsrc={'n':'n','n2':'n2','n0':None}; p.live=[('dx',DX),('esi',SI),('ebp',BP),('edi',DI)]
+    p.epi=[(DX,'V','dx'),(SI,'V','esi'),(CX,'V','esi'),(BP,'V','ebp'),(DI,'V','edi'),(AX,'XT','X3','T3',None),(BX,'XT','X4','T4',None)]
+    Q[p.name]=p
+    # ---- Duke / Blood floors (from the loop's top; its first store: the bytes in EBX)
+    p=P('duke floor',['su1','sb1','su2','sb2','edi','ebp'])
+    p.code=('891f c1c0 {n:1} 25 {m:4} 81ee {ilo:4} 81da {ihi:4} 83ef {s4:1} 8a88 {t:4} 8bc2 c1c0 {n:1} 25 {m:4} 81ee {ilo:4} 81da {ihi:4} 8ab9 {p:4} 8a88 {t:4} 8bc2 c1c0 {n:1} 8a99 {p:4} 25 {m:4} c1e310 81ee {ilo:4} 81da {ihi:4} 8a88 {t:4} 8bc2 c1c0 {n:1} 25 {m:4} '
+            '81ee {ilo:4} 81da {ihi:4} 8ab9 {p:4} 8a88 {t:4} 8bc2 83ed {s5:1} 90 8a99 {p:4} 0f83 {j:4}')
+    for i in range(1,5):
+        a,b=('su2','sb2') if i%2 else ('su1','sb1'); c,d=('su1','sb1') if i%2 else ('su2','sb2'); ds=1 if i==1 else 0; q=(lambda z:f'{z}{i-1}' if i>1 else f'{z}4')
+        A(p,f'u{i}',c,a,'ilo',ds,sub=1,cw=1,pn=q('u')); A(p,f'b{i}',d,b,'ihi',ds,sub=1,ci=1,pn=q('b'),after=[f'u{i}'],cyof=f'u{i}')
+        if i==1: S(p,'X1','X1','sb2','n',1,k='m',pn='b4')
+        else: S(p,f'X{i}',f'X{i}',b,'n',0,k='m',pn=f'b{i-1}')
+        L(p,f'T{i}',f'T{i}',0,x=f'X{i}',k='t'); L(p,f'P{i}','PK',{1:3,2:2,3:1,4:0}[i],te=f'T{i}',k='p0')
+    A(p,'edi','edi','edi','s4',1,sub=1); A(p,'ebp','ebp','ebp','s5',1,sub=1,t=1); W(p,'st','edi',None,'PK',1,1,kz=1); W(p,'pr','edi',None,None,1,sz=3,kz=1)
+    for n in ('m','ilo','ihi','t'): p.k(n,('c',n,4))
+    p.k('p0',('cg','p',CX)); p.k('cxh',('g0',CX)); p.k('s4',('s','s4')); p.k('s5',('s','s5')); p.Rsrc={'n':'-n'}; p.live=[('su2',SI),('sb2',DX),('edi',DI),('ebp',BP)]; p.blive=[('PK',BX)]
+    p.eaxin=1
+    p.epi=[(SI,'V','su2'),(DX,'V','sb2'),(AX,'V','sb2'),(DI,'V','edi'),(BP,'V','ebp'),(CX,'T','T4','cxh'),(BX,'PK')]
+    p.e2=2
+    Q[p.name]=p
+    # ---- see-through walls
+    p=P('duke holes',['ebp','esi','edx','ecx','edi','cnt'])
+    p.code=('fec9 0f8488000000 8bc5 8bde c1e8 {n:1} c1eb {n:1} 81c5 {i1:4} 81c6 {i2:4} 8a80 {t1:4} 8a9b {t2:4} 3cff 12d2 80fbff 12d2 8a9b {p2:4} 8ab8 {p1:4} 8bc2 c1e8 {n:1} c1e310 8a80 {t3:4} 3cff 12d2 81c2 {i3:4} 8ab8 {p3:4} 8bc1 c1e8 {n:1} 81c1 {i4:4} 8a80 {t4:4} 3cff 12d2 8a98 {p4:4} c0e204 33c0 81c7 {a:4} 8ac2 05 {jt:4} ffe0')
+    p.eo=8; p.xo=144; p.z8=1
+    for i,(r,k) in enumerate((('ebp','i1'),('esi','i2'),('edx','i3'),('ecx','i4')),1):
+        A(p,r,r,r,k,1); S(p,f'X{i}',f'X{i}',r,'n',1,shr=1); L(p,f'T{i}',f'T{i}',0,x=f'X{i}',k=f't{i}'); L(p,f'P{i}','PK',{1:0,2:1,3:2,4:3}[i] if 0 else {1:3,2:2,3:1,4:0}[i],x=f'X{i}',te=f'T{i}',k=f'p{i}')
+    A(p,'edi','edi','edi','a',1); A(p,'cnt','cnt','cnt','m1',1,t=2); W(p,'st','edi',None,'PK',0,m=1,kz=1); W(p,'pr','edi',None,None,0,sz=3,kz=1)
+    for n in ('i1','i2','i3','i4','a','t1','t2','t3','t4','p1','p2','p3','p4','jt'): p.k(n,('c',n,4))
+    p.k('m1',('i',-1)); p.k('mff',('i',0xff))
+    p.Rsrc={'n':'n'}; p.live=[('ebp',BP),('esi',SI),('edx',DX),('ecx',CX),('edi',DI),('cnt',CX)]; p.es2=[('cnt','mff',0,7),('ecx','mhi',1,7)]
+    p.k('mhi',('i',-256))
+    p.epi=[(BP,'V','ebp'),(SI,'V','esi'),(DX,'VM','edx'),(AX,'KM','jt'),(CX,'XS',7),(DI,'V','edi'),(BX,'PK')]
+    Q[p.name]=p
+    # ---- slopes: one pixel a turn
+    p=P('duke slope',['esi','edi','ebp','esp','cnt'])
+    p.code='c1eb {n:1} 03f1 c1ea {n2:1} 81e3 {m:4} 03f8 81c5 {a:4} 8a9413 {t:4} 8b9c24 {d:4} 83ec04 8a0413 8bde 884500 8bd7 ff0d {ca:4} 75 {j:1}'
+    A(p,'esi','esi','esi','cx',1); A(p,'edi','edi','edi','axh',1,t8=('P',1)); A(p,'ebp','ebp','ebp','a',1); A(p,'esp','esp','esp','m4',1); A(p,'cnt','cnt','cnt','m1',1,t=2)
+    S(p,'Xa','Xa','edi','n2',1,shr=1); S(p,'X','X','esi','n',1,k='m',shr=1,acc='Xa')
+    L(p,'T','T',0,x='X',k='t'); L(p,'Bs','K:pb',0,v='esp',dist=1,k='d',sz=1); L(p,'P','P',0,x='Xa',te='T',k='pb',kdep='Bs')
+    W(p,'st','ebp',None,'P',0,kz=1,sz=0); W(p,'pr','ebp',None,None,1,sz=3,kz=1)
+    for n in ('m','a','t','d'): p.k(n,('c',n,4))
+    p.k('cx',('g',CX)); p.k('axh',('g0',AX)); p.k('m4',('i',-4)); p.k('m1',('i',-1)); p.k('pb')
+    p.Rsrc={'n':'n','n2':'n2'}; p.live=[('esi',SI),('edi',DI),('ebp',BP),('esp',SP)]; p.cnt='cnt'; p.blive=[('P',AX)]
+    p.epi=[(SI,'V','esi'),(DI,'V','edi'),(BP,'V','ebp'),(SP,'V','esp'),(BX,'V','esi'),(DX,'V','edi'),(AX,'T','P','axh')]; Q[p.name]=p
+    # ---- Doom, original: walls, two pixels a turn
+    p=P('doom wall',['e1','e2','edi','cnt'],mw=2)
+    p.code='8bcd 81c5 {s:4} 8807 c1e9 {c:1} 8bd5 81c5 {s:4} 885f {o:1} c1ea {c:1} 8a040e 81c7 {d:4} 8a1c16 ff0d {ca:4} 8a00 8a1b 75 {j:1}'
+    A(p,'e1','e1','e2','s',1); A(p,'e2','e2','e1','s'); A(p,'edi','edi','edi','d',1); A(p,'cnt','cnt','cnt','m1',1,t=2)
+    S(p,'X1','X1','e2','c',1,shr=1); S(p,'X2','X2','e1','c',0,shr=1)
+    for i,r,h in ((1,AX,'axh'),(2,BX,'bxh')): L(p,f'T{i}',f'T{i}',0,x=f'X{i}',k='si'); L(p,f'P{i}',f'P{i}',0,te=f'T{i}',k=h)
+    W(p,'s1','edi',None,'P1',1,1,kz=1,sz=0); W(p,'s2','edi','o','P2',1,1,sz=0); p.probe_s=1
+    for n in ('s','d'): p.k(n,('c',n,4))
+    p.k('o',('s','o')); p.k('si',('g',SI)); p.k('axh',('g0',AX)); p.k('bxh',('g0',BX)); p.k('m1',('i',-1))
+    p.Rsrc={'c':'c'}; p.live=[('e2',BP),('edi',DI)]; p.cnt='cnt'; p.blive=[('P1',AX),('P2',BX)]
+    p.epi=[(BP,'V','e2'),(DI,'V','edi'),(AX,'T','P1','axh'),(BX,'T','P2','bxh'),(CX,'X','X1'),(DX,'X','X2')]; Q[p.name]=p
+    # ---- Doom, original: floors, two pixels a turn
+    p=P('doom floor',['e1','e2','edi','cnt'],mw=2)
+    p.code='0fa4e916 8a33 0fa4e906 81c5 {s:4} 81e1ff0f0000 668917 0fa4ea16 83c702 0fa4ea06 81c5 {s:4} 81e2ff0f0000 8a040e 8a1c16 ff0d {ca:4} 8a10 75 {j:1}'
+    A(p,'e1','e1','e2','s',1); A(p,'e2','e2','e1','s'); A(p,'edi','edi','edi','two',1); A(p,'cnt','cnt','cnt','m1',1,t=2)
+    for i,e,d in ((1,'e2',1),(2,'e1',0)): S(p,f'Xa{i}',f'Xa{i}',e,'r26',d,k='m3f'); S(p,f'X{i}',f'X{i}',e,'r4',d,k='mfc0',acc=f'Xa{i}')
+    for i,ln,h in ((1,0,'axh'),(2,1,'bxh')): L(p,f'T{i}',f'T{i}',0,x=f'X{i}',k='si'); L(p,f'P{i}','PK',ln,te=f'T{i}',k=h,)
+    W(p,'st','edi',None,'PK',1,1,kz=1,sz=1); p.late2=1
+    p.k('s',('c','s',4)); p.k('two',('i',2)); p.k('m1',('i',-1)); p.k('m3f',('i',0x3f)); p.k('mfc0',('i',0xfc0)); p.k('si',('g',SI)); p.k('axh',('g0',AX)); p.k('bxh',('g0',BX))
+    p.Rsrc={'r26':('i',26),'r4':('i',4)}; p.live=[('e2',BP),('edi',DI)]; p.cnt='cnt'; p.floor=1; p.blive=[('PK',DX)]
+    p.epi=[(BP,'V','e2'),(DI,'V','edi'),(CX,'X','X1'),(AX,'T','T1','axh'),(BX,'T','T2','bxh'),(DX,'XT','X2','PK',None)]; Q[p.name]=p
+    # ---- FastDoom / Heretic / Hexen columns: one pixel a turn (unrolled code: a count)
+    p=P('fast col',['e','d'],t8=1,mw=2); p.code='{dk:4}'
+    A(p,'e','e','e','cx',1); A(p,'d','d','d','sd',1,t=3); S(p,'X','X','e','r25',0,shr=1)
+    L(p,'T','T',0,x='X',k='si',xd=1); L(p,'P','P',0,te='T',k='axh'); W(p,'st','d','db','P',1,sz=0)
+    p.k('cx',('g',CX)); p.k('si',('g',SI)); p.k('axh',('g0',AX)); p.k('sd',('i',-80)); p.Rsrc={'r25':('i',25)}; p.blive=[]; p.k('db',('g',DI)); p.k('dk',('c','dk',4)); p.live=[('e',DX),('d','dk')]; p.epi=[(DX,'V','e')]; Q[p.name]=p
+    # ---- Quake depth values, four a turn
+    p=P('quake depth',['z1','z2','z3','z4','edi','cnt'])
+    p.code='89d0 01da c1e8 {n:1} 89d6 01da 81e6 {m:4} 09f0 89d5 8907 01da c1ed {n:1} 89d6 01da 81e6 {m:4} 09f5 896f {d:1} 83c7 {a:1} 49 75 {j:1}'
+    for i in range(1,5): A(p,f'z{i}',f'z{i}',f'z{i-1}' if i>1 else 'z4','bx',0 if i>1 else 1)
+    A(p,'edi','edi','edi','a',1); A(p,'cnt','cnt','cnt','m1',1,t=2)
+    S(p,'a','Xa','z4','n',1,shr=1); S(p,'b','X1','z1','n0',0,k='m',acc='a'); S(p,'c','Xc','z2','n',0,shr=1); S(p,'e','X2','z3','n0',0,k='m',acc='c')
+    W(p,'s1','edi',None,None,1,sr='b',kz=1); W(p,'s2','edi','d',None,1,sr='e')
+    p.k('m',('c','m',4)); p.k('bx',('g',BX)); p.k('a',('s','a')); p.k('d',('s','d')); p.k('m1',('i',-1)); p.Rsrc={'n':'n','n0':None}; p.live=[('z4',DX),('edi',DI),('cnt',CX)]
+    p.epi=[(DX,'V','z4'),(DI,'V','edi'),(CX,'V','cnt'),(AX,'X','X1'),(BP,'X','X2'),(SI,'XS',6)]; p.es=('z3','n0','m'); Q[p.name]=p
+    # ---- Quake lighting: four pixels a turn (unrolled: a count)
+    p=P('quake light',['u1','u2','u3','u4','d','cnt'])
+    p.code='{tb:4} {cntk:4}'
+    for i in range(1,5):
+        q,d=(f'u{i-1}',0) if i>1 else ('u4',1)
+        A(p,f'u{i}',f'u{i}',q,'bp',d); S(p,f'M{i}',f'M{i}',q,'n0',d,k='ff00'); L(p,f'T{i}',f'T{i}',0,v='d',dist=1,k=f'e{i}'); L(p,f'P{i}','PK',i-1,x=f'M{i}',te=f'T{i}',k='tb')
+    A(p,'d','d','d','four',1); A(p,'cnt','cnt','cnt','m1',1,t=2); W(p,'st','d','dd','PK',1); W(p,'pr','d','dd',None,1,sz=3)
+    p.k('tb',('c','tb',4)); p.k('bp',('g',BP)); p.k('ff00',('i',0xff00)); p.k('dd',('g',DI)); p.k('four',('i',4)); p.k('m1',('i',-1)); [p.k(f'e{i}',('i',i-1)) for i in range(1,5)]
+    p.Rsrc={'n0':None}; p.live=[('u4',DX),('d',SI),('cnt',CX)]; p.epi=[(DX,'V','u4'),(SI,'V','d'),(CX,'V','cnt')]; Q[p.name]=p
+    return Q

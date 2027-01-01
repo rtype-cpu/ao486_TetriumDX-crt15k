@@ -27,6 +27,13 @@ endif
 # TetriumDX by default (HAS_FPU, x87 lockstep against the model's i486DX); FPU=0: TetriumSX,
 # separate build directories
 FPU    ?= 1
+# PU=1: with the programmable drawing unit (rtl/tetrium_pu.sv) in place of the loops' fixed pieces; PUROM: its programs
+PUROM  ?= $(abspath tests/pu/all.pu)
+ifneq ($(PU),)
+PUFLAGS = -DPU -DNOLOOPS -DNOFZ '-DPU_FILE="$(PUROM)"'
+SIMD    := $(SIMD)_pu
+DBGD    := $(DBGD)_pu
+endif
 ifeq ($(FPU),0)
 SIMD    := $(SIMD)_sx
 DBGD    := $(DBGD)_sx
@@ -47,7 +54,7 @@ XREF    = build/x86ref/libx86ref.a
 XFLAGS  = -CFLAGS -I$(abspath tb/x86ref) -LDFLAGS "$(abspath $(XREF)) -lm"
 RTL     = $(R)/gen/$(P)_pkg.sv $(R)/$(P)_prims.sv $(R)/$(P)_fetch.sv $(R)/$(P)_decode.sv \
           $(R)/$(P)_agu.sv $(R)/$(P)_mem.sv $(R)/$(P)_exec.sv $(R)/$(P)_wb.sv \
-          $(R)/$(P)_biu.sv $(R)/$(P)_core.sv $(R)/$(P)_mmu.sv $(R)/$(P)_fpu.sv
+          $(R)/$(P)_biu.sv $(R)/$(P)_core.sv $(R)/$(P)_mmu.sv $(R)/$(P)_fpu.sv $(R)/$(P)_pu.sv
 HDRS    = $(wildcard $(R)/*.svh)
 UCODE   = $(abspath $(R)/gen/ucode_rom.hex)
 FPUGEN  = $(R)/gen/fpu_rom.hex $(R)/gen/fpu_disp.hex $(R)/gen/fpu_kon.hex $(R)/gen/fpu_defs.svh
@@ -56,7 +63,7 @@ FPUROMS = '-DFPU_ROM_FILE="$(abspath $(R)/gen/fpu_rom.hex)"' '-DFPU_DISP_FILE="$
 # -fno-reorder: Verilator 5.020's statement reordering miscompiles the A-select
 # registers in decode (found by the 86Box lockstep).  -O0 and -fno-reorder are correct.
 VFLAGS  = --cc --exe --build -O3 -fno-reorder -j 8 -Wno-fatal -Wno-WIDTH -Wno-UNUSED -Wno-CASEINCOMPLETE \
-          -I$(R)/gen -I$(R) -DSIM -DUCOV -CFLAGS -DUCOV '-DUCODE_FILE="$(UCODE)"' --top-module $(P)_core \
+          -I$(R)/gen -I$(R) -DSIM $(PUFLAGS) -DUCOV -CFLAGS -DUCOV '-DUCODE_FILE="$(UCODE)"' --top-module $(P)_core \
           -CFLAGS -O2 --x-assign fast --x-initial fast $(XFLAGS) $(BWFLAGS) $(COVFLAGS) $(FPUFLAGS) $(FPUROMS)
 BIN     = $(SIMD)/V$(P)_core
 T      ?=
