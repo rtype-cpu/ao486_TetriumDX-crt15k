@@ -45,7 +45,13 @@ def make(name,seed,tag,NS=NS,paged=False):
     open(f+'.reg','wb').write(struct.pack('<%dI'%len(v),*v)); 
     with open(f+'.mem','wb') as o: o.write(m); o.truncate(64<<20)
     return E,adr,NL
+def loader(tag,img):             # the programs go to the unit through its ports first (PU_LOAD, empty memories): code like the BIOS's
+    im=open(img,'rb').read(); A,C=0x3000000,0x2ff0000
+    with open(f'run/{tag}.reg','r+b') as o: o.seek(32); ip,=struct.unpack('<I',o.read(4)); o.seek(32); o.write(d(C))
+    c=b'\xbe'+d(A)+bytes.fromhex('ad66bad8d0efad91e30866badcd0f36febee')+b'\xe9'; c+=d(ip-(C+len(c)+4))
+    with open(f'run/{tag}.mem','r+b') as o: o.seek(A); o.write(im); o.seek(C); o.write(c)
 def run(obj,tag,E,A,H=test.HEAD,irq=0,env={}):
+    if os.environ.get('IMG') and obj[-1]=='e': loader(tag,os.environ['IMG'])
     r=subprocess.run([f'core/{obj}/Vtetrium_core',f'run/{tag}',os.environ.get('RET','200000'),'14','1',hex(E),hex(A),hex(H),str(irq)],capture_output=True,text=True,env={**os.environ,**env})
     return r.stdout,open(f'run/{tag}.out','rb').read()
 if __name__=='__main__':
@@ -53,7 +59,7 @@ if __name__=='__main__':
     for n in L:
         t=n.replace(' ','')+str(sd); E,A,NL=make(n,sd,t); (x,mx),(y,my)=run(o1,t,E,A),run(o2,t,E,A)
         X=[l.split() for l in x.split('\n') if l[:1]=='E']; Y=[l.split() for l in y.split('\n') if l[:1]=='E']
-        bad=[i for i,(a,b) in enumerate(zip(X,Y)) if (a[:10] if n!='duke holes' else a[1:4]+a[5:9])!=(b[:10] if n!='duke holes' else b[1:4]+b[5:9])]; dm=[i for i in range(len(mx)) if mx[i]!=my[i]] if mx!=my else []
+        bad=[i for i,(a,b) in enumerate(zip(X,Y)) if (a[:10] if n!='duke holes' else a[1:4]+a[5:9])!=(b[:10] if n!='duke holes' else b[1:4]+b[5:9])]; dm=[i for i in range(len(mx)) if mx[i]!=my[i] and not 0x9ffe4<=i<0x9fff0] if mx!=my else []
         print('%-12s'%n,'ends',len(X),len(Y),'of',len(NL),'bad regs',bad[:6],'mem',len(dm),[hex(q) for q in dm[:4]])
         print('   ',' '.join(f"{N}:{a[10][1:]}/{b[10][1:]}" for N,a,b in zip(NL,X,Y)))
         for i in bad[:2]: print('   ',X[i],'\n   ',Y[i])

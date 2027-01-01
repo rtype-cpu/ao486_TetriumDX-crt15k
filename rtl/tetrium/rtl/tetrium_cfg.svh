@@ -89,3 +89,12 @@
 `define BUS_DW 64          // default Wishbone data width (16, 32, 64, 128)
 `endif
 `endif
+
+// the drawing unit: addresses it gives the decoder (two for each loop it knows)
+`ifndef PU_NH
+`ifdef PU_BIG
+`define PU_NH 16
+`else
+`define PU_NH 8
+`endif
+`endif

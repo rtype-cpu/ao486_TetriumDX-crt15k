@@ -91,8 +91,8 @@ module tetrium_decode #(
     output logic [31:0] c_imm_o,
     output logic [31:0] c_ip_start,    // first prefix
     output logic [31:0] c_ip_nx,       // IP of the next instruction
-    input  logic [7:0][11:0] pu_hl,    // the drawing unit's loops: low address bits of their ways in
-    input  logic [7:0]  pu_hlv,
+    input  logic [`PU_NH-1:0][11:0] pu_hl,    // the drawing unit's loops: low address bits of their ways in
+    input  logic [`PU_NH-1:0] pu_hlv,
     output logic        c_hint,        // c_ip_start could be one
     output logic [1:0]  c_rep,         // [1]=present [0]=F3
     output logic        c_os32,        // operand size 32
@@ -123,6 +123,7 @@ module tetrium_decode #(
   logic [4:0]  c_eai;          // index register {AL, valid, number}
   logic [1:0]  c_eas;          // index scale
   logic        c_dss;          // default segment SS (else DS)
+`include "tetrium_cfg.svh"
 `include "ucode_class.svh"
 `include "ucode_disp.svh"
 `include "tetrium_asel.svh"
@@ -1469,7 +1470,7 @@ module tetrium_decode #(
   logic        pu_hm;
   always_comb begin
     pu_hm = 1'b0;
-    for (int i = 0; i < 8; i++) if (pu_hlv[i] && pu_hl[i] == st_lo) pu_hm = 1'b1;
+    for (int i = 0; i < `PU_NH; i++) if (pu_hlv[i] && pu_hl[i] == st_lo) pu_hm = 1'b1;
   end
   always_ff @(posedge clk) begin
     if (rst) begin

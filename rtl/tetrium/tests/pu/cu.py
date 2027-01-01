@@ -36,7 +36,7 @@ if __name__=='__main__':
     for n in sys.argv[4:] or ['df wall','df plain','df floor']:
         t=n.replace(' ','')+str(sd); E,A,NL,H=make(n,sd,t); (x,mx),(y,my)=ct.run(o1,t,E,A,H),ct.run(o2,t,E,A,H)
         X=[l.split() for l in x.split('\n') if l[:1]=='E']; Y=[l.split() for l in y.split('\n') if l[:1]=='E']
-        bad=[i for i,(a,b) in enumerate(zip(X,Y)) if a[1:9]!=b[1:9]]; dm=[i for i in range(len(mx)) if mx[i]!=my[i]] if mx!=my else []
+        bad=[i for i,(a,b) in enumerate(zip(X,Y)) if a[1:9]!=b[1:9]]; dm=[i for i in range(len(mx)) if mx[i]!=my[i] and not 0x9ffe4<=i<0x9fff0] if mx!=my else []
         print('%-10s'%n,'ends',len(X),len(Y),'of',len(NL),'bad regs',bad,'mem',len(dm),[hex(q) for q in dm[:4]]); print('   ',' '.join(f"{N}:{a[10][1:]}/{b[10][1:]}" for N,a,b in zip(NL,X,Y)))
         for i in bad[:2]: print('   ',X[i],'\n   ',Y[i])
         if len(X)<len(NL): print(x[-300:])

@@ -60,8 +60,10 @@ module tetrium_agu #(
     input  logic        pu_irq,        // an interrupt waits
     input  logic        pu_inv,        // memory written from outside, other pages
     input  logic        c_hint,        // the instruction's low address bits are those of a known loop
-    output logic [7:0][11:0] pu_hl,    // those
-    output logic [7:0]  pu_hlv,
+    input  logic        pu_ldc, pu_ldw, // the unit's programs from outside: a control word, a data word
+    input  logic [31:0] pu_ldd,
+    output logic [`PU_NH-1:0][11:0] pu_hl,    // those
+    output logic [`PU_NH-1:0] pu_hlv,
     input  logic        e_pu, e_puf,   // the uop in E is the unit's (and ends in this cycle); it faulted
     output logic        m_pu, m_puf,   // (m_puf: its last uop, with the flags)
     output logic [3:0]  m_pbe,
@@ -1234,7 +1236,7 @@ module tetrium_agu #(
   end
   wire [1:0] b_wrk = bp.uw[UW_WR_L +: UW_WR_W], m_wrk = mp.uw[UW_WR_L +: UW_WR_W];
   tetrium_pu u_pu (
-      .clk, .rst, .flush(flush_e), .en(pu_enu), .h_v(a_vld_eff), .h_ok(pu_hok), .h_hint(c_hint), .h_adv(adv), .h_ip(c_ip_start), .h_pv(ip_prev), .h_ij(ij_prev), .inv(pu_inq), .hl(pu_hl), .hlv(pu_hlv), .fin_r(pu_finr), .wt(pu_fly), .hold(pu_hu), .act(pu_act),
+      .clk, .rst, .flush(flush_e), .en(pu_enu), .h_v(a_vld_eff), .h_ok(pu_hok), .h_hint(c_hint), .h_adv(adv), .h_ip(c_ip_start), .h_pv(ip_prev), .h_ij(ij_prev), .inv(pu_inq), .hl(pu_hl), .hlv(pu_hlv), .ld_c(pu_ldc), .ld_w(pu_ldw), .ld_d(pu_ldd), .fin_r(pu_finr), .wt(pu_fly), .hold(pu_hu), .act(pu_act),
       .need_g(pu_ng), .gr_n(pu_gn), .gr_d(pu_ges ? pu_esb : gb[pu_gn]), .gr_es(pu_ges), .gr_eok(pu_eok), .l_v(pu_lv), .l_a(pu_la), .l_sz(pu_lz), .l_wr(pu_lw),
       .w_v(pu_wv), .w_a(pu_wa), .w_be(pu_be), .w_d(pu_wd), .gw_v(pu_gv), .gw_n(pu_gwn), .gw_d(pu_gwd),
       .fin(pu_fin), .fin_h(pu_finh), .fin_f(pu_finf), .ip_hd(pu_iph), .ip_end(pu_ipe), .fl(pu_fl), .rd_v(pu_rdv),

@@ -191,8 +191,10 @@ module tetrium_core #(
   logic m_spw, m_siw, m_diw, m_cxw;
   logic [31:0] m_spv, m_siv, m_div, m_cxv;
   logic [5:0]  m_fzf;
-  logic [7:0][11:0] pu_hl;
-  logic [7:0] pu_hlv;
+  logic [`PU_NH-1:0][11:0] pu_hl;
+  logic [`PU_NH-1:0] pu_hlv;
+  logic pu_ldc, pu_ldw;
+  logic [31:0] pu_ldd;
   logic c_hint;
   logic pu_ok, pu_irq, e_pu, e_puf, m_pu, m_puf;      // the drawing unit (tetrium_pu.sv)
   logic [3:0]  m_pbe;
@@ -483,6 +485,16 @@ module tetrium_core #(
   end
 
   wire io_ok      = !w_v && sb_empty;
+`ifdef PU_LOAD
+  // (the drawing unit's programs: OUT D0D8 control, OUT D0DC data, dwords)
+  always_ff @(posedge clk) begin
+    pu_ldc <= !rst && io_req && io_we && !io_inta && io_done && io_port == 16'hD0D8;
+    pu_ldw <= !rst && io_req && io_we && !io_inta && io_done && io_port == 16'hD0DC;
+    pu_ldd <= io_wdata;
+  end
+`else
+  assign pu_ldc = 1'b0, pu_ldw = 1'b0, pu_ldd = '0;
+`endif
   // 8-byte code blocks touched by a store: its first byte's and its last byte's
   // (the last byte's block is the next one when the second word is used and starts it)
   wire        e_nb = (e_st_be1 != 4'h0) && e_st_lin[2];
@@ -531,7 +543,7 @@ module tetrium_core #(
       .a_upc, .m_upc,
 `endif
       .c_op, .c_pg, .c_modrm, .c_disp, .c_imm, .c_ip_start, .c_ip_nx, .c_rep,
-      .c_os32, .c_as32, .c_lock, .c_ud, .c_sreg, .c_pt, .c_ptgt, .c_bid, .c_inj, .c_srdm, .pu_hl, .pu_hlv, .c_hint, .pu_inv(snoop_q || mm_flush || mm_invlpg || a20_chg), .pu_ok, .pu_irq, .e_pu, .e_puf, .m_pu, .m_puf, .m_pbe, .m_pwd,
+      .c_os32, .c_as32, .c_lock, .c_ud, .c_sreg, .c_pt, .c_ptgt, .c_bid, .c_inj, .c_srdm, .pu_hl, .pu_hlv, .pu_ldc, .pu_ldw, .pu_ldd, .c_hint, .pu_inv(snoop_q || mm_flush || mm_invlpg || a20_chg), .pu_ok, .pu_irq, .e_pu, .e_puf, .m_pu, .m_puf, .m_pbe, .m_pwd,
       .a_repkill, .hold_m, .hold_e_d, .hold_a, .hold_m_d, .hold_a_d, .hold_a_l, .c_fzp, .c_fo, .c_dk, .e_cf, .e_valid, .m_dk, .fz_al, .c_rid, .m_rid, .a20m, .init_seg, .init_csbase, .flush_e(flush_r || rst), .e_gpr, .e_df, .e_pm, .e_t0, .e_byp_t0, .e_t1, .e_byp_t1, .e_idtb, .e_gdtb, .e_ldtb, .e_trb, .e_trl, .e_tss32, .c_ecv, .a_ssbase, .a_sacc, .e_ldtw,
       .ewh0, .ewh1, .ewv0, .ewv1,
       .esw_en, .esw_r, .esw_k, .esw_base, .esw_lim, .esw_acc, .esw_db, .esw_nul, .edf_en, .edf_v, .ss_snap, .ss_rest,

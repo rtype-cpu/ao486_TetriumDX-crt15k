@@ -115,6 +115,25 @@ module tetrium_rom #(
   always_ff @(posedge clk) if (re) q <= mem[addr];
 endmodule
 
+// Block RAM with a hex file's contents, a write port and a read enable.
+module tetrium_pram #(parameter int AW = 9, parameter int DW = 32, parameter FILE = "x.hex") (
+    input  logic          clk, re, we,
+    input  logic [AW-1:0] raddr, waddr,
+    input  logic [DW-1:0] wdata,
+    output logic [DW-1:0] rdata
+);
+`ifdef ALTERA
+  (* ramstyle = "M10K, no_rw_check" *) logic [DW-1:0] mem [0:(1<<AW)-1];
+`else
+  (* ram_style = "block" *) logic [DW-1:0] mem [0:(1<<AW)-1];
+`endif
+  initial $readmemh(FILE, mem);
+  always_ff @(posedge clk) begin
+    if (we) mem[waddr] <= wdata;
+    if (re) rdata <= mem[raddr];
+  end
+endmodule
+
 // Distributed RAM: one synchronous write port, NR asynchronous read ports.
 // In simulation (SIM defined) 'clr' flash-clears the whole array.
 module tetrium_lutram #(
