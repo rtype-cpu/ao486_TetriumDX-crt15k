@@ -213,7 +213,9 @@ module tetrium_core #(
   logic [31:0] ba_lin;
   // mem
   logic hold_m, m_adv;
-  logic [31:0] m_data, x_data;
+  logic [31:0] m_data, x_data, m_dx;
+  logic [95:0] m_do;
+  logic [3:0]  m_dxs;
   logic [3:0] x_hb;
   logic m_ldwait, x_act, x_hit, x_cached, x_fill, x_fill_done, du_req;
   logic x_fbg, x_fsame, x_fvi, x_tb, x_cd;
@@ -554,7 +556,7 @@ module tetrium_core #(
       .fill_req(dfill_req), .fill_line(dfill_line), .fill_cw(dfill_cw), .w_fhold(dc_whold), .fill_we(df_we), .fill_row(f_row), .fill_hm(f_hm),
       .fill_data(f_data), .fill_done(df_done),
       .inv_all, .inv_busy(dc_ibusy), .snp_v(dsn_v), .snp_line(dsn_l),
-      .m_data, .m_ldwait, .m_fwd);
+      .m_data, .m_do, .m_dxs, .m_dx, .m_ldwait, .m_fwd);
 
   tetrium_exec #(.HAS_CPUID(HAS_CPUID), .CPU_SIG(CPU_SIG), .HAS_FPU(HAS_FPU)) u_exec (
       .clk, .rst,
@@ -562,7 +564,7 @@ module tetrium_core #(
       .m_adv, .m_valid, .m_uw, .m_last, .m_bnd, .m_w, .m_sz, .m_msz, .m_op, .m_pg, .m_modrm, .m_imm, .m_disp, .m_ip_start,
       .m_ip_next, .m_sreg, .m_rep, .m_as32, .m_os32, .m_pt, .m_ptgt, .m_bid, .m_inj, .m_abr, .m_off,
       .m_spw, .m_spv, .m_siw, .m_siv, .m_diw, .m_div, .m_fzf, .m_rid, .e_prok, .e_clp, .retire2(dbg_ret_pair), .m_dk, .e_cf, .e_fzok, .m_cxw, .m_cxv,
-      .m_tgt, .m_teq, .m_tbad, .m_brlin, .m_cxnz, .m_ataken, .m_aex, .m_dmask, .m_ldm, .m_ld32, .m_ld8, .m_ldt0, .m_ldt1, .m_amis, .m_xc, .m_xs, .m_data, .m_ldwait, .m_fwd,
+      .m_tgt, .m_teq, .m_tbad, .m_brlin, .m_cxnz, .m_ataken, .m_aex, .m_dmask, .m_ldm, .m_ld32, .m_ld8, .m_ldt0, .m_ldt1, .m_amis, .m_xc, .m_xs, .m_data, .m_do, .m_dxs, .m_dx, .m_ldwait, .m_fwd,
       .m_lin, .m_lin4, .m_slin, .m_slin4, .m_l20,
       .m_pppn, .m_pok, .m_ppcd, .m_sppn, .m_sok, .m_ucpl, .e_st_xp, .e_st_fx,
       .mm_flush, .mm_invlpg, .mm_inva, .mm_lpkill, .e_cr3, .tr_we, .tr_sel7, .tr_d, .tr6, .tr7,

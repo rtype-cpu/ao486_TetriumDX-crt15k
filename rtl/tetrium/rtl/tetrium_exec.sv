@@ -80,7 +80,10 @@ module tetrium_exec #(
     input  logic [2:0]  m_xc,           // exception found before E: 1 #UD, 2 #GP, 3 #SS
     input  logic [1:0]  m_amis,         // {secondary, primary} access misaligned
     input  logic        m_xs,           // ... on the store address only (the load goes first)
-    input  logic [31:0] m_data,
+    input  logic [31:0] m_data,         // (testbench: the same as the three below)
+    input  logic [95:0] m_do,
+    input  logic [3:0]  m_dxs,
+    input  logic [31:0] m_dx,
     input  logic        m_ldwait,
     input  logic [15:0] m_fwd,          // per load byte {valid, entry, lane[1:0]} owed by the store in E
     input  logic [31:0] m_lin,
@@ -1312,30 +1315,53 @@ module tetrium_exec #(
   always_ff @(posedge clk)
     if (!rst && (dm_a != e_dm_e || byp_qa != byp_q || byp_oka != byp_ok)) $fatal(1, "exec: AGU scoreboard copies differ");
 `endif
+  // The load data's register: M's data (the cache's, the latest) one level in front of it, with the OR of the
+  // ways; what E brings while it waits comes in where M has forwarded or saved bytes.
+  (* keep *) logic [31:0] mdat_o;
+  (* keep *) logic [3:0]  mdat_s;
+  always_comb begin
+    logic stop, xds;
+    logic [7:0] o;
+    stop = (e_pdone && !w_ok) || (act && tstop);
+    xds  = (lst == L_DEC) && !fsel_any && !stop;
+    for (int k = 0; k < 4; k++) begin
+      o = mdat[k*8 +: 8];
+      if (fsel_any) begin
+        if (fsel[k*4 + 3]) o = w_d[fsel[k*4 +: 2]*8 +: 8];          // (either word: same lanes)
+      end else if (!stop) begin
+        if (lst == L_UNC && du_done && !(xr_part && xr_hb[k])) o = du_data[k*8 +: 8];
+        if (`DC_ER && lst == L_FILL && er_need[k] && x_fcov[k]) o = x_fdat[k*8 +: 8];
+      end
+      if (xds) o = x_data[k*8 +: 8];       // (a miss: the bytes of a line that hit, kept for CD + NW)
+      mdat_o[k*8 +: 8] = hold_e ? o : m_dx[k*8 +: 8];
+      mdat_s[k] = hold_e || m_dxs[k];
+    end
+  end
+  always_ff @(posedge clk)
+    for (int k = 0; k < 4; k++)
+      mdat[k*8 +: 8] <= mdat_s[k] ? mdat_o[k*8 +: 8] : (m_do[k*8 +: 8] | m_do[32 + k*8 +: 8] | m_do[64 + k*8 +: 8]);
+`ifdef SIM
+  logic mdat_h; logic [31:0] mdat_c;
+  always_ff @(posedge clk) begin
+    mdat_h <= hold_e || rst; mdat_c <= m_data;
+    if (!mdat_h && mdat != mdat_c) $fatal(1, "exec: load data register differs from M's data");
+  end
+`endif
   always_ff @(posedge clk) begin
     if (!hold_e) begin
-      mdat   <= m_data;
       fsel   <= (m_xc == 3'd0) ? m_fwd : 16'h0;   // bytes owed by the store now completing in E
       fwq    <= (m_xc == 3'd0) && mfwd_any;
       ldwait <= (m_ldwait || m_lk) && m_adv && !flush_r && (m_xc == 3'd0) && !m_noacc;   // a faulting uop needs no data
     end else if (fsel_any) begin
       // that store is in W now: merge its bytes (one extra cycle)
-      for (int k = 0; k < 4; k++)
-        if (fsel[k*4 + 3])
-          mdat[k*8 +: 8] <= w_d[fsel[k*4 +: 2]*8 +: 8];    // (either word: same lanes)
       fsel <= 16'h0; fwq <= 1'b0;
     end else if ((e_pdone && !w_ok) || (act && tstop)) begin
       ldwait <= 1'b0;                  // #PF / a static check fault: the load does not happen
     end else if (lst == L_DEC) begin
-      mdat   <= x_data;                // (a miss: the bytes of a line that hit, kept for CD + NW)
       if (xr_hit) ldwait <= 1'b0;
     end else if (lst == L_UNC && du_done) begin
-      for (int k = 0; k < 4; k++)
-        if (!(xr_part && xr_hb[k])) mdat[k*8 +: 8] <= du_data[k*8 +: 8];
       ldwait <= 1'b0;
     end else if (`DC_ER && lst == L_FILL) begin
-      for (int k = 0; k < 4; k++)
-        if (er_need[k] && x_fcov[k]) mdat[k*8 +: 8] <= x_fdat[k*8 +: 8];
       if (er_done) ldwait <= 1'b0;
     end
     if (rst) begin ldwait <= 1'b0; fsel <= 16'h0; fwq <= 1'b0; end

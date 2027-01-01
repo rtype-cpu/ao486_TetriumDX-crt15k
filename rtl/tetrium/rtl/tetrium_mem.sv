@@ -135,6 +135,9 @@ module tetrium_mem #(
     input  logic [31:4] snp_line,
     // results to E
     output logic [31:0] m_data,
+    output logic [95:0] m_do,          // m_data before its last level: the ways' three partial ORs,
+    output logic [3:0]  m_dxs,         //  the bytes that come from m_dx instead
+    output logic [31:0] m_dx,
     output logic        m_ldwait,
     output logic [15:0] m_fwd         // per load byte {valid, entry, lane[1:0]} of the store in E
 );
@@ -645,6 +648,7 @@ module tetrium_mem #(
   end
   always_comb
     for (int k = 0; k < 4; k++) m_data[k*8 +: 8] = mxs[k] ? mx[k*8 +: 8] : (mo0[k*8 +: 8] | mo1[k*8 +: 8] | mo2[k*8 +: 8]);
+  assign m_do = {mo2, mo1, mo0}; assign m_dxs = mxs; assign m_dx = mx;     // (E's register has this level with its own)
 `ifdef SIM
   // the same data as the select chain it replaces, every cycle
   always_ff @(posedge clk)
