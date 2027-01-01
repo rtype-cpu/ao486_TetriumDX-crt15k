@@ -63,7 +63,7 @@ def loader(tag,img):             # the programs go to the unit through its ports
 def cmpk(n,a):                      # what has to be the same: not what the code behind the loop overwrites
     if n=='duke holes': return a[1:4]+a[5:9]
     a=a[:9]+[hex(int(a[9],16)&~1)] if n in('wh floor','wh holes') else a[:10]      # (carry: a bit of a pixel)
-    return a[:4]+a[5:] if n=='wh holes' else a                              # (EBX: shifted in the last ending)
+    return a[:4]+a[5:] if n in('wh holes','duke sprite') else a                              # (EBX: shifted in the last ending)
 def run(obj,tag,E,A,H=test.HEAD,irq=0,env={}):
     if os.environ.get('IMG') and obj[-1]=='e': loader(tag,os.environ['IMG'])
     r=subprocess.run([f'core/{obj}/Vtetrium_core',f'run/{tag}',os.environ.get('RET','200000'),'14','1',hex(E),hex(A),hex(H),str(irq)],capture_output=True,text=True,env={**os.environ,**env})

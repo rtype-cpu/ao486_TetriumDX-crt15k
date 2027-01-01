@@ -126,6 +126,17 @@ def all_():
     p.k('o',('to',163+32+2,4)); p.k('m1',('i',-1)); p.k('mff',('i',0xff)); p.k('mhi',('i',-256)); p.Rsrc={'n':'n'}
     p.live=[('ecx',CX),('ebp',BP),('esi',SI),('edx',DX),('edi',DI),('cnt',CX)]; p.es2=[('cnt','mff',0,7),('ecx','mhi',1,7)]
     p.epi=[(BP,'V','ebp'),(SI,'V','esi'),(DX,'VM','edx',1),(AX,'KM','jt',2),(CX,'XS',7),(DI,'V','edi'),(BX,'PK')]; Q[p.name]=p
+    # ---- Duke: a single column of a wall; of a sprite or see-through wall
+    p=P('duke col',['edx','edi','ecx'],t8=1,mw=2); p.code='8bda c1eb {n:1} 81c7 {a:4} 8a1c1e 03d0 49 8a5c1d00 881f 75 {j:1}'
+    A(p,'edx','edx','edx','ax',1,cw=1); A(p,'edi','edi','edi','a',1); A(p,'ecx','ecx','ecx','m1',1,t=2,cf=1,after=['edx']); S(p,'X','X','edx','n',1,shr=1)
+    L(p,'T','T',0,x='X',k='si'); L(p,'P','P',0,x='X',te='T',k='bp'); W(p,'st','edi',None,'P',0,kz=1,sz=0); W(p,'pr','edi',None,None,0,sz=3,kz=1)
+    p.k('ax',('g',AX)); p.k('bp',('g',BP)); p.k('si',('g',SI)); p.k('a',('c','a',4)); p.k('m1',('i',-1)); p.Rsrc={'n':'n'}; p.live=[('edx',DX),('edi',DI),('ecx',CX)]
+    p.epi=[(DX,'V','edx'),(DI,'V','edi'),(CX,'V','ecx'),(BX,'XT','X','P',None)]; Q[p.name]=p
+    p=P('duke sprite',['edx','edi','ecx'],t8=1,mw=2); p.code='8bda c1eb {n:1} 8a1c1e 80fbff 7406 8a5c1d00 881f 03d0 81c7 {a:4} 83e901 73 {j:1}'
+    A(p,'edx','edx','edx','ax',1); A(p,'edi','edi','edi','a',1); A(p,'ecx','ecx','ecx','e2',1,sub=1,t=1); S(p,'X','X','edx','n',1,shr=1)
+    L(p,'T','T',0,x='X',k='si'); L(p,'P','P',0,x='X',te='T',k='bp'); W(p,'st','edi',None,'P',1,kz=1,sz=0,m=1); W(p,'pr','edi',None,None,1,sz=3,kz=1)
+    p.k('ax',('g',AX)); p.k('bp',('g',BP)); p.k('si',('g',SI)); p.k('a',('c','a',4)); p.k('e2',('i',1)); p.Rsrc={'n':'n'}; p.live=[('edx',DX),('edi',DI),('ecx',CX)]
+    p.epi=[(DX,'V','edx'),(DI,'V','edi'),(CX,'V','ecx'),(BX,'XT','X','P',None)]; Q[p.name]=p      # (BL after a clear pixel: the palette's byte, not FF; not read)
     # ---- slopes: one pixel a turn
     p=P('duke slope',['esi','edi','ebp','esp','cnt'])
     p.code='c1eb {n:1} 03f1 c1ea {n2:1} 81e3 {m:4} 03f8 81c5 {a:4} 8a9413 {t:4} 8b9c24 {d:4} 83ec04 8a0413 8bde 884500 8bd7 ff0d {ca:4} 75 {j:1}'

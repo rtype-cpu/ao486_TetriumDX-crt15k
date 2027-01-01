@@ -69,6 +69,7 @@ def case(name,N,R):
         for i in range(1,5): c[f't{i}']=TEX+256*rb(5); c[f'p{i}']=PAL+256*rb(4); c[f'i{i}']=rb(32)&(~0xff if i in(1,4) else M)
     elif name=='wh floor': n=R.choice([6,7,7,8]); c=dict(n=n,m=(-1<<32-n)&M|(1<<14-n)-1,P=rb(32)&~0xff,b=rb(8),E=rb(32),t=TEX,p=PAL,s4=4,j=0); g[CX]=rb(3)<<8|rb(8); g[DI]=DST-4; g[BP]=N
     elif name=='wh sprite': c=dict(n=24,p=PAL+256*rb(4),a=320); g[SI]=TEX+256*rb(5); g[CX]=N; g[DI]=DST
+    elif name in('duke col','duke sprite'): c=dict(n=R.choice([24,25,26]),a=320); g[SI]=TEX+256*rb(5); g[BP]=PAL+256*rb(4); g[CX]=N-(name=='duke sprite'); g[DI]=DST
     elif name=='duke slope': c=dict(n=26,n2=20,m=0x3f,a=1,t=TEX,d=0,ca=0x6f000); g[SP]=0x70000+4*N; g[BP]=DST; g[BX]=g[SI]; g[DX]=g[DI]; g[AX]=rb(32); [m.__setitem__(slice(0x70000+4*i,0x70004+4*i),struct.pack('<I',PAL+256*rb(4)-0)) for i in range(N+1)]
     elif name=='doom wall': c=dict(s=rb(32),c=25,o=80,d=160,ca=0x6f000); g[SI]=TEX+rb(12); g[DI]=DST; g[AX]=PAL+rb(8); g[BX]=(g[AX]&~255)|rb(8)
     elif name=='doom floor': c=dict(s=rb(32),ca=0x6f000); g[SI]=TEX; g[DI]=DST; g[AX]=PAL+rb(8); g[BX]=(g[AX]&~255)|rb(8)
