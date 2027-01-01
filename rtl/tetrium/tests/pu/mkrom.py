@@ -18,7 +18,7 @@ def rom(names):
         un=f('un',None); ux=(1<<115)|(un[0]<<110)|(un[1]<<94)|(un[2]<<77)|(un[3]<<68) if un else 0
         if not un: ux=(f('eo2')<<94)|(f('xo2')<<77)|(f('nh')<<68)
         ds=0                                      # the descriptor, its fields from the top (dsc_t)
-        for v,w_ in ((f('jo'),8),(ux>>68,48),(f('xo',len(a['tmpl'])),9),(f('z8'),1),(int(f('e2',None) is not None),1),(f('e2',0) or 0,4),(f('eo'),4),
+        for v,w_ in ((192^f('jt_at') if f('jt_at') else 0,8),(f('jo'),8),(ux>>68,48),(f('xo',len(a['tmpl'])),9),(f('z8'),1),(int(f('e2',None) is not None),1),(f('e2',0) or 0,4),(f('eo'),4),
                      (st,RW),(mx//n2,3),(dr,RW),(np,RW),(np+n2-1,RW),(st+len(rows)-1,RW),(int(p.t8),1)): assert v<1<<w_,(n,v,w_); ds=ds<<w_|v
         row+=len(rows); pm[DB+2*i]=ds&((1<<84)-1); pm[DB+1+2*i]=ds>>84
         mk=[]
@@ -31,8 +31,8 @@ def rom(names):
         for q in range(min(L,256)): cm[i<<8|q]=max([0]+[z+1 for z in range(3) if all(q+j<L and mk[q+j]==0 for j in range(1<<z))])
         if f('jo'): mk[p.jo:p.jo+4]=[0]*4         # (compared with the code's address)
         if f('tail'):
-            g=192-L; b+=bytes(g); mk+=[0]*g
-            for k in range(16): x=p.tail[16*k:16*k+16]; n_=x.index(0xe9)+5; b+=x; mk+=[255]*n_+[0]*(16-n_)
+            g=(f('jt_at') or 192)-L; b+=bytes(g); mk+=[0]*g; z=len(p.tail)//16
+            for k in range(16): x=p.tail[z*k:z*k+z]; n_=f('tl')[k] if f('tl') else x.index(0xe9)+5; b+=x; mk+=f('tmk')[z*k:z*k+z] if f('tmk') else [255]*n_+[0]*(z-n_)
             L=len(b)
         pad=-L%4; b+=bytes(pad); mk+=[0]*pad; k=len(b)//4; w=lambda v,j: int.from_bytes(bytes(v[4*j:4*j+4]),'little')
         pm[i]=(w(mk,0)<<42)|(int(i==len(names)-1)<<41)|((pat>>1 if BIG else pat)<<32)|w(b,0)

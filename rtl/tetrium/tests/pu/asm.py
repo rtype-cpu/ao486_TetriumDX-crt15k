@@ -26,7 +26,7 @@ def edges(p):
             if o.get('b'):
                 for q in o.get('pb') or w[('B',o['b'][0])]: E.append((q,n,o['b'][1],DL+2,'B'))
             if o.get('sr'): E.append((o['sr'],n,0,1,'sr'))
-        for q in o.get('after',[]): E.append((q,n,0,1,'cy' if o.get('ci') or o.get('sel') else 'ord'))
+        for q in o.get('after',[]): E.append((q,n,0,1,'cy' if o.get('ci') or o.get('sel') or o.get('cf') else 'ord'))
     E+=getattr(p,'xe',[])
     return E
 def check(p,T,II,E):
@@ -115,7 +115,7 @@ def assemble(p):
         if o['slot']=='A' and not o['src'][0]:    # from the divider: into a variable or a constant
             i=ki[o['dst'][2:]] if o['dst'][:2]=='K:' else 0; u(a_v=1,a_s=s,a_ds=o['ds'],**(dict(a_dk=1,a_k=i>>3<<3,a_d=i&7) if o['dst'][:2]=='K:' else dict(a_d=nm(V,o['dst']))))
         elif o['slot']=='A':
-            v,d=o['src']; u(a_v=1,a_dv=o.get('dv',0),a_s=s,a_n=nm(V,v),a_o=s+d,a_fw=int(fwd(n,'V')==1),a_k=kk(o['k']),a_sub=o.get('sub',0),a_ci=o.get('ci',0),a_sel=o.get('sel',0),a_h=o.get('h',0),a_d=nm(V,o['dst']),a_cw=o.get('cw',0),a_t=o.get('t',0))
+            v,d=o['src']; u(a_v=1,a_dv=o.get('dv',0),a_s=s,a_n=nm(V,v),a_o=s+d,a_fw=int(fwd(n,'V')==1),a_k=kk(o['k']),a_sub=o.get('sub',0),a_ci=o.get('ci',0),a_sel=o.get('sel',0),a_h=o.get('h',0),a_h8=o.get('h8',0),a_d=nm(V,o['dst']),a_cw=o.get('cw',0),a_t=o.get('t',0))
             if o.get('t8'): b,bd=o['t8']; u(a_t8=1,a_bn=nm(B,b),a_bo=s+bd,a_bf=int(fwd(n,'t8')==DL))
         elif o['slot']=='S':
             v,d=o['src']; u(s_v=1,s_s=s,s_n=nm(V,v),s_o=s+d,s_fw=int(fwd(n,'V')==1),s_r=PR.get(o['r'],ri.get(o['r'],0)),s_k=kk(o['k']),s_km=int(o['k'] is not None),s_shr=o.get('shr',0),s_acc=int(bool(o.get('acc'))),s_d=nm(X,o['dst'])); 
@@ -132,13 +132,17 @@ def assemble(p):
             if o.get('b'): u(w_bn=nm(B,o['b'][0]),w_s=s); assert s+o['b'][1]<8
             if o.get('b') and o['b'][1]: u(w_b1=1) # bytes of the turn before
     # ------------------------------------------------ before the loop: constants (load slot) and registers (add slot)
-    ld=[]; ad=[]; chain=[]                        # loads: (first use, fields); adds
+    rots=[]; ld=[]; ad=[]; chain=[]                        # loads: (first use, fields); adds
     for n,src in p.Ksrc.items():
         if n in PK or n=='pb': continue
         i=ki[n]; f=first.get(n,0)
         def im(o): return dict(l_v=1,l_b=3,l_to=o>>8,l_tn=o>>5&7,l_k=o&31)
         if src[0]=='dd': ld.append((f,n,dict(im(p.un[0]-1),l_dk=1,l_sz=1,l_te=1,l_ln=i>>3,l_d=i&7)))
         elif src[0]=='c': ld.append((f,n,dict(im(off[src[1]][0]),l_dk=1,l_sz=1,l_ln=i>>3,l_d=i&7,**(dict(l_te=1,l_tf=1) if n in getattr(p,'low0',[]) else {}))))
+        elif src[0]=='to': ld.append((f,n,dict(im(src[1]),l_dk=1,l_sz=1,l_ln=i>>3,l_d=i&7)))
+        elif src[0]=='dl':                        # a dword (its low byte zero) with a byte over it
+            ld.append((f,n,dict(im(off[src[1]][0]),l_dk=1,l_sz=1,l_ln=i>>3,l_d=i&7,l_te=1,l_tf=1))); ld.append((f,n,dict(im(off[src[2]][0]),l_dk=1,l_ln=0,l_d=i&7))); assert i<8
+        elif src[0]=='rot': ld.append((f-5,n,dict(im(off[src[1]][0]),l_dk=1,l_sz=1,l_ln=i>>3,l_d=i&7))); rots.append((n,src[2]))
         elif src[0]=='s': assert i<8; ld.append((f,n,dict(im(off[src[1]][0]),l_dk=1,l_ln=3,l_d=i&7)))
         elif src[0]=='cc':
             j=i
@@ -200,6 +204,10 @@ def assemble(p):
             i=max(when[n]+DL+2,1)
             while 'a_v' in at(i) or 'a_v' in at(i-1) or kl(i): i+=1
             at(i-1).update(dict(a_v=1,a_z=1,a_x=1,a_k=g,a_d=7)); at(i).update(dict(a_v=1,a_n=7,a_fw=1,a_dk=1,a_bf=1,a_k=ki[n],a_d=ki[n]&7)); Np=max(Np,i+2-first[n])
+    for n,r in rots:                               # a constant rotated by one of the code's counts
+        i=max(when[n],when['R'+r])+DL+2
+        while 'a_v' in at(i) or 's_v' in at(i+1) or 'a_v' in at(i+2) or kl(i+2): i+=1
+        at(i).update(dict(a_v=1,a_z=1,a_k=ki[n],a_d=7)); at(i+1).update(dict(s_v=1,s_n=7,s_fw=1,s_r=ri[r],s_k=0,s_d=7)); at(i+2).update(dict(a_v=1,a_ds=3,a_dk=1,a_k=ki[n],a_d=ki[n]&7)); Np=max(Np,i+4-first[n])
     for d in sorted(ad,key=lambda d:-d.get('a_dk',0)):
         i=0
         while 'a_v' in at(i) or d.get('a_dk') and kl(i): i+=1
@@ -252,8 +260,9 @@ def assemble(p):
         elif k=='PK': b.update(l_b=3,w_bn=nm(B,'PK'))
         elif k=='T':
             b.update(l_b=0,l_te=1,l_tn=nm(B,a[0]),l_k=kk(a[1]) if a[1] in ki else 31)
-        elif k=='VM': b.update(l_b=2,l_n=nm(V,a[0]),l_te=1,l_tf=1,w_bn=nm(B,'PK'))
-        elif k=='KM': b.update(l_b=0,l_te=1,l_tf=1,l_k=kk(a[0]),w_bn=nm(B,'PK'))
+        elif k=='AL': b.update(l_b=0,l_te=1,l_h=1,l_k=kk(a[0]))      # the byte drawn last
+        elif k=='VM': b.update(l_ln=a[1] if len(a)>1 else 0,l_b=2,l_n=nm(V,a[0]),l_te=1,l_tf=1,w_bn=nm(B,'PK'))
+        elif k=='KM': b.update(l_ln=a[1] if len(a)>1 else 0,l_b=0,l_te=1,l_tf=1,l_k=kk(a[0]),w_bn=nm(B,'PK'))
         ep.append(b)
     lb={}                                          # the bytes these read are there?
     for o in p.ops:

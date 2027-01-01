@@ -5,6 +5,14 @@ from asm import assemble
 M=0xffffffff; d=lambda x:struct.pack('<I',x&M)
 RG=dict(zip(range(8),range(8)))
 NS=[1,1,2,3,4,5,8,16,40,1,2,3]
+def odd_low(s,c,p,H,r,i):            # a constant whose low byte has to be zero isn't
+    pos=0; n='P' if 'P' in c else r.choice(['i1','i4'] if p.name=='wh wall' else ['i4'])
+    for t in p.code.split():
+        if t[0]=='{':
+            k,w=t[1:-1].split(':')
+            if k==n: s+=b'\xc7\x05'+d(H+pos)+d(c[n]|1+r.randrange(255))
+            pos+=int(w)
+        else: pos+=len(t)//2
 def make(name,seed,tag,NS=NS,paged=False):
     Q=progs.all_(); p=Q[name]; a=assemble(p); mx=max(NS)
     m,_,_=test.case(name,mx,random.Random(seed)); H=test.HEAD; b=bytearray(a['tmpl']); L=len(b)
@@ -15,6 +23,7 @@ def make(name,seed,tag,NS=NS,paged=False):
         for k,x in enumerate(en):
             q=H+192+16*k; x=bytes.fromhex(x); x+=b'\xe9'+d(H-(q+len(x)+5)); m[q:q+len(x)]=x
         E=H+144; m[H+p.jo:H+p.jo+4]=d(H+192)
+    if name=='wh holes': E=H+p.xo; m[H+p.jo:H+p.jo+4]=d(H+p.jt_at); m[H+p.jt_at:H+p.jt_at+512]=p.tail
     m[E:E+6]=b'\xff\x25'+d(0x2e000)     # jmp [2e000]
     S=0x20000; adr=S; NL=[4]+NS
     for i,N in enumerate(NL):
@@ -32,10 +41,11 @@ def make(name,seed,tag,NS=NS,paged=False):
                 pos+=w
             else: pos+=len(t)//2
         if name=='duke holes': g[1]=g[1]&~255|(N+1); g[7]=test.DST; g[3]=0; g[0]=0
+        if name in('wh wall','wh holes'): g[1]=g[1]&~255|N
         if name!='duke slope': g[4]=0x9fff0
         if odd and i%3==2:          # what the unit takes for granted isn't so: the CPU has to do it alone
             r=random.Random(seed*77+i); q=lambda k: g.__setitem__(k,(g[k]^1<<r.randrange(32)) if i&1 else r.getrandbits(32))
-            {'duke wall':lambda:q(1),'duke floor':lambda:q(0),'duke slope':lambda:q(3) if i&1 else q(2)}.get(name,lambda:0)()
+            {'wh wall':lambda:odd_low(s,c,p,H,r,i),'wh holes':lambda:odd_low(s,c,p,H,r,i),'wh floor':lambda:odd_low(s,c,p,H,r,i),'duke wall':lambda:q(1),'duke floor':lambda:q(0),'duke slope':lambda:q(3) if i&1 else q(2)}.get(name,lambda:0)()
         for r in range(8): s+=bytes([0xb8+r])+d(g[r])
         o=adr+len(s); s+=b'\xe9'+d(H+(2 if name=='duke floor' and i&1 else 0)-(o+5)); assert len(s)<0x400; m[adr:adr+len(s)]=s; adr=nxt
     m[adr:adr+2]=b'\xeb\xfe'; m[0x100:0x120]=struct.pack('<4Q',0,0x00CF9B000000FFFF,0x00CF93000000FFFF,0)
@@ -50,6 +60,10 @@ def loader(tag,img):             # the programs go to the unit through its ports
     with open(f'run/{tag}.reg','r+b') as o: o.seek(32); ip,=struct.unpack('<I',o.read(4)); o.seek(32); o.write(d(C))
     c=b'\xbe'+d(A)+bytes.fromhex('ad66bad8d0efad91e30866badcd0f36febee')+b'\xe9'; c+=d(ip-(C+len(c)+4))
     with open(f'run/{tag}.mem','r+b') as o: o.seek(A); o.write(im); o.seek(C); o.write(c)
+def cmpk(n,a):                      # what has to be the same: not what the code behind the loop overwrites
+    if n=='duke holes': return a[1:4]+a[5:9]
+    a=a[:9]+[hex(int(a[9],16)&~1)] if n in('wh floor','wh holes') else a[:10]      # (carry: a bit of a pixel)
+    return a[:4]+a[5:] if n=='wh holes' else a                              # (EBX: shifted in the last ending)
 def run(obj,tag,E,A,H=test.HEAD,irq=0,env={}):
     if os.environ.get('IMG') and obj[-1]=='e': loader(tag,os.environ['IMG'])
     r=subprocess.run([f'core/{obj}/Vtetrium_core',f'run/{tag}',os.environ.get('RET','200000'),'14','1',hex(E),hex(A),hex(H),str(irq)],capture_output=True,text=True,env={**os.environ,**env})
@@ -59,7 +73,7 @@ if __name__=='__main__':
     for n in L:
         t=n.replace(' ','')+str(sd); E,A,NL=make(n,sd,t); (x,mx),(y,my)=run(o1,t,E,A),run(o2,t,E,A)
         X=[l.split() for l in x.split('\n') if l[:1]=='E']; Y=[l.split() for l in y.split('\n') if l[:1]=='E']
-        bad=[i for i,(a,b) in enumerate(zip(X,Y)) if (a[:10] if n!='duke holes' else a[1:4]+a[5:9])!=(b[:10] if n!='duke holes' else b[1:4]+b[5:9])]; dm=[i for i in range(len(mx)) if mx[i]!=my[i] and not 0x9ffe4<=i<0x9fff0] if mx!=my else []
+        bad=[i for i,(a,b) in enumerate(zip(X,Y)) if cmpk(n,a)!=cmpk(n,b)]; dm=[i for i in range(len(mx)) if mx[i]!=my[i] and not 0x9ffe4<=i<0x9fff0] if mx!=my else []
         print('%-12s'%n,'ends',len(X),len(Y),'of',len(NL),'bad regs',bad[:6],'mem',len(dm),[hex(q) for q in dm[:4]])
         print('   ',' '.join(f"{N}:{a[10][1:]}/{b[10][1:]}" for N,a,b in zip(NL,X,Y)))
         for i in bad[:2]: print('   ',X[i],'\n   ',Y[i])

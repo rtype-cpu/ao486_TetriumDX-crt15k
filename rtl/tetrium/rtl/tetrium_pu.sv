@@ -75,7 +75,7 @@ module tetrium_pu (
 `endif
   localparam int SW = $clog2(NS);
   localparam int NP32 = (2 << PW) >> 5;        // (the constants' 32 rows come after the descriptors' two each)
-  typedef struct packed { logic [7:0] jo; logic un; logic [4:0] tl; logic [15:0] us; logic [16:0] ub; logic [8:0] mb; logic [8:0] xo; logic z8, e2v; logic [3:0] e2, eo; logic [RW-1:0] st; logic [2:0] nst; logic [RW-1:0] dr, lp, lpe, epe; logic t8; } dsc_t;   // (stages - 1, the last one's last row)
+  typedef struct packed { logic [7:0] jb, jo; logic un; logic [4:0] tl; logic [15:0] us; logic [16:0] ub; logic [8:0] mb; logic [8:0] xo; logic z8, e2v; logic [3:0] e2, eo; logic [RW-1:0] st; logic [2:0] nst; logic [RW-1:0] dr, lp, lpe, epe; logic t8; } dsc_t;   // (stages - 1, the last one's last row)
   typedef enum logic [3:0] { F_IDLE, F_ARM, F_HEAD, F_HW, F_CMP, F_RD, F_JT, F_JC, F_END, F_UD, F_UN, F_UX, F_W0 } fst_t;
   typedef enum logic [1:0] { Q_IDLE, Q_PRO, Q_LOOP, Q_EPI } qst_t;
   typedef struct packed { logic v, lp; logic [3:0] t; logic [4:0] d; logic [1:0] ln; logic sz, dk, dr, ne, ck, dd, cz, zz; logic [1:0] q; } lq_t;
@@ -173,7 +173,7 @@ module tetrium_pu (
   end
   // (eo: the turns' boundary, where the unit takes over, behind the code's first byte; e2: a second way in, in front of which
   //  only the first turn's store lies, ns; xo: where the loop is left to; z8: the count is a byte)
-  // (jo: where the code holds the address of its table of endings, which lies 192 bytes behind its start; 0: no such table)
+  // (jo: where the code holds the address of its table of endings, which lies 192 (^ jb) bytes behind its start; 0: no such table)
   // (un: unrolled code, entered by a computed jump at the copy which draws the first pixel, and left behind the last one.  tl: a
   //  copy's length up to its store's ModRM byte; the stores' offsets go down by us, or up by ub where that would be below zero, the
   //  last copy's is zero; mb: bytes in front of the end from which on the unit isn't worth it)
@@ -325,7 +325,7 @@ module tetrium_pu (
     case (fs)
       F_CMP:   fno = fpd ? (ftj != fdsc.un) : (fv[41] || (&fprog));
       F_RD:    fno = f_ak && (f_flt || (!fpm && (fx_v || (&fprog))));
-      F_JC:    fno = fd != ft + 32'd192;
+      F_JC:    fno = fd != ft + {24'd0, fdsc.jb ^ 8'd192};
       F_UX:    fno = fux;
       default: ;
     endcase
@@ -533,6 +533,9 @@ module tetrium_pu (
 `ifdef PU_DIV
     if (x.a_ds[0]) a_a = d_st; if (x.a_ds[1]) a_a = d_sp;      // (from the divider: packed texture position, its step)
 `endif
+`ifdef PU_BIG
+    if (&x.a_ds) a_a = sr;                     // (a constant worked out before the loop: what was rotated in the clock before)
+`endif
     if (x.a_dk && x.a_bf) a_a[7:0] = 8'd0;
     a_b = ka_q;
     if (x.a_x)  a_b = {gq[31:8], gq[7:0] & {{2{!x.a_bf}}, {6{!x.a_bf && !x.a_sel}}}};
@@ -541,7 +544,13 @@ module tetrium_pu (
     if (x.a_ds != 2'd0) a_b = '0;
 `endif
     a_b ^= {32{x.a_sub}};
+`ifdef PU_BIG
+    begin logic gb;                            // (between bits 7 and 8 a place which passes the carry on, or not)
+      {a_lo[16:8], gb, a_lo[7:0]} = {1'b0, a_a[15:8], !x.a_h8, a_a[7:0]} + {1'b0, a_b[15:8], 1'b0, a_b[7:0]} + 18'(x.a_ci ? cy ^ x.a_sub : x.a_sub);
+    end
+`else
     a_lo = {1'b0, a_a[15:0]} + {1'b0, a_b[15:0]} + 17'(x.a_ci ? cy ^ x.a_sub : x.a_sub);
+`endif
     a_hi = {1'b0, a_a[31:16]} + {1'b0, a_b[31:16]} + 17'(a_lo[16]);
     a_y  = {x.a_h ? a_a[31:16] : a_hi[15:0], a_lo[15:0]};
     a_c  = (x.a_h ? a_lo[16] : a_hi[16]) ^ x.a_sub;
@@ -565,8 +574,9 @@ module tetrium_pu (
   always_ff @(posedge clk) begin
     if (en) ar_v <= xav && (xlp || qs1 != Q_LOOP);
     if (awr) begin ar <= a_y; if (x.a_cw && (!xlp || ok(xa_t))) cy <= a_c; end
+    if (take) cy <= 1'b0;
     if (awr && xlp && ok(xa_t) && x.a_t != 2'd0)
-      fl <= {(a_a[31] ^ a_y[31]) & (a_b[31] ^ a_y[31]), a_y[31], a_y == 32'd0, a_a[4] ^ a_b[4] ^ a_y[4] ^ (x.a_sub || x.a_t == 2'd2), ~^a_y[7:0], a_c && x.a_t != 2'd2};   // (DEC: the addition before it does not carry)
+      fl <= {(a_a[31] ^ a_y[31]) & (a_b[31] ^ a_y[31]), a_y[31] && !dsc.z8, a_y[7:0] == 8'd0 && (dsc.z8 || a_y[31:8] == 24'd0), a_a[4] ^ a_b[4] ^ a_y[4] ^ (x.a_sub || x.a_t == 2'd2), ~^a_y[7:0], x.a_t == 2'd2 ? cy : a_c};   // (DEC: the carry of the addition before it, which the program keeps; else there is none)
   end
 
   // ------------------------------------------------------------ perspective: two divides a turn (tetrium_pudiv)
@@ -600,6 +610,8 @@ module tetrium_pu (
   // ------------------------------------------------------------ load address
   logic [31:0] l_x, l_y;
   logic [8:0]  l_t, mdq;
+  wire  [3:0]  dr4 = {w_b[35], w_b[26], w_b[17], w_b[8]};
+  logic [7:0]  lh [4];                          // the byte drawn last, after each turn (Witchaven: stays in AL, and not every turn draws)
   always_ff @(posedge clk) if (en) mdq <= {mdat[7:0] != 8'hFF, mdat[7:0]};
   always_comb begin
     case (x.l_b)
@@ -611,6 +623,11 @@ module tetrium_pu (
     l_t = (x.l_tf && !xlp) ? {1'b1, w_b[35], w_b[26], w_b[17], w_b[8], 4'd0} :   // (behind the loop: which pixels were drawn)
           (x.l_tf && x.l_te) ? {mdat[7:0] != 8'hFF, mdat[7:0]} : x.l_tf ? mdq : bt_rq;      // (a byte just loaded, one a clock old)
     if ((x.l_te || (x.l_tf && xlp)) && x.l_b != 2'd3 && !x.l_dk) l_x[7:0] = l_t[7:0];
+`ifdef PU_BIG
+    if (!xlp && x.l_h) l_x[7:0] = lh[xl_tn[1:0]];
+    else if (!xlp && x.l_tf && x.l_ln == 2'd1) l_x[7:0] = {4'd0, dr4};
+    else if (!xlp && x.l_tf && x.l_ln == 2'd2) l_x[8:0] = {dr4, 5'd0};
+`endif
     if (x.l_h) l_x[31:16] = 16'd0;
     l_y = l_x + ((x.l_b == 2'd3) ? {21'd0, x.l_to, x.l_tn, x.l_k} : kl_q);
   end
@@ -674,7 +691,13 @@ module tetrium_pu (
   assign w_v  = wok && !(x.w_sz == 2'd3) && |w_be && !ev_abort;
   assign w_a  = w_y;
   assign w_d  = x.w_sr ? sr : {w_b[34:27], w_b[25:18], w_b[16:9], w_b[7:0]};
-  assign w_be = (x.w_sz == 2'd0) ? 4'b0001 : (x.w_sz == 2'd1) ? 4'b0011 : x.w_m ? {w_b[35], w_b[26], w_b[17], w_b[8]} : 4'b1111;
+  assign w_be = (x.w_sz == 2'd0) ? {3'd0, !x.w_m || w_b[8]} : (x.w_sz == 2'd1) ? 4'b0011 : x.w_m ? {w_b[35], w_b[26], w_b[17], w_b[8]} : 4'b1111;
+`ifdef PU_BIG
+  always_ff @(posedge clk) begin
+    if (baw) lh[xa_t[1:0]] <= a_y[7:0];
+    else if (en && wok && xlp && x.w_m && x.w_sz == 2'd0) lh[xw_tn[1:0]] <= w_b[8] ? w_b[7:0] : lh[xw_tn[1:0] - 2'd1];
+  end
+`endif
   // a load from a page that is being drawn on: no overlapping turns here, the CPU goes on alone
   logic al_q;
   logic [3:0] al_t;

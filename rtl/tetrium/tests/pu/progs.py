@@ -23,6 +23,17 @@ def code(h):      # code template with {name} holes: bytes and the holes' offset
 HOLES=bytearray()
 for k,x in enumerate(['','881f','887f01','66891f','c1eb10885f02','881fc1eb10885f02','c1eb0866895f01','66891fc1eb10885f02','c1eb10887f03','881fc1eb10887f03','887f01c1eb10887f03','66891fc1eb10887f03','c1eb1066895f02','881fc1eb1066895f02','887f01c1eb1066895f02','891f']):
     x=bytes.fromhex(x); x+=b'\xe9'+(-(192+16*k+len(x)+5)&0xffffffff).to_bytes(4,'little'); HOLES+=x.ljust(16,b'\0')
+def wh_tail(o=-320,top=163,ex=131):   # its endings: the bytes drawn, DEC CL, to the start, or out of the loop
+    t=bytearray(); tl=[]; d=lambda x:(x&0xffffffff).to_bytes(4,'little')
+    st=lambda c,k: bytes.fromhex(c)+d(o+k)      # (the offsets are the game's to change: not compared)
+    w=lambda m,r=0: b'' if not m else st('889f',r) if m==1 else st('88bf',r+1) if m==2 else st('66899f',r)
+    for k in range(16):
+        lo,hi=k&3,k>>2; x=w(lo) if hi or lo else b''
+        if k==15: x=st('899f',0)
+        elif k==6: x=bytes.fromhex('c1eb08')+st('66899f',1)
+        elif hi: x+=bytes.fromhex('c1eb10')+w(hi,2)
+        x+=bytes.fromhex('fec9'); x+=b'\x0f\x85'+d(-(top+32*k+len(x)+6)); q=ex-(top+32*k+len(x)+2); x+=b'\xeb'+bytes([q&255]) if q>=-128 else b'\xe9'+d(q-3); tl.append(len(x)); t+=x.ljust(32,b'\x90')
+    return t,tl
 def all_():
     Q={}
     # ---- Duke / Blood walls
@@ -69,6 +80,52 @@ def all_():
     p.k('mhi',('i',-256))
     p.epi=[(BP,'V','ebp'),(SI,'V','esi'),(DX,'VM','edx'),(AX,'KM','jt'),(CX,'XS',7),(DI,'V','edi'),(BX,'PK')]
     Q[p.name]=p
+    # ---- Witchaven: walls (Duke's in another order, one count in CL)
+    p=P('wh wall',['ecx','ebp','esi','edx','edi','cnt'])
+    p.code=('8bc1 c1e8 {n:1} 81c1 {i1:4} 8a80 {t1:4} 8ab8 {p1:4} 8bc5 c1e8 {n:1} 81c5 {i2:4} 8a80 {t2:4} 81c7 {a:4} 8a98 {p2:4} 8bc6 c1e8 {n:1} c1e310 8a80 {t3:4} 81c6 {i3:4} 8ab8 {p3:4} '
+            '8bc2 c1e8 {n:1} 81c2 {i4:4} 8a80 {t4:4} fec9 8a98 {p4:4} 899f {o:4} 75 {j:1}')
+    p.z8=1; p.low0=['i1','i4']
+    for i,r in enumerate(('ecx','ebp','esi','edx'),1):
+        A(p,r,r,r,f'i{i}',1,cw=int(i==4)); S(p,f'X{i}',f'X{i}',r,'n',1,shr=1); L(p,f'T{i}',f'T{i}',0,x=f'X{i}',k=f't{i}'); L(p,f'P{i}','PK',4-i,x=f'X{i}',te=f'T{i}',k=f'p{i}')
+    A(p,'edi','edi','edi','a',1); A(p,'cnt','cnt','cnt','m1',1,t=2,cf=1,after=['edx']); W(p,'st','edi','o','PK',0); W(p,'pr','edi','o',None,0,sz=3)
+    for n in ('i1','i2','i3','i4','a','o','t1','t2','t3','t4','p1','p2','p3','p4'): p.k(n,('c',n,4))
+    p.k('m1',('i',-1)); p.k('mff',('i',0xff)); p.k('mhi',('i',-256)); p.Rsrc={'n':'n'}
+    p.live=[('ecx',CX),('ebp',BP),('esi',SI),('edx',DX),('edi',DI),('cnt',CX)]; p.es2=[('cnt','mff',0,7),('ecx','mhi',1,7)]
+    p.epi=[(BP,'V','ebp'),(SI,'V','esi'),(DX,'V','edx'),(CX,'XS',7),(DI,'V','edi'),(AX,'XT','X4','T4',None),(BX,'PK')]; Q[p.name]=p
+    # ---- Witchaven: floors.  AL, DL: the second coordinate's top byte, its carry stays in the byte
+    p=P('wh floor',['su1','sb1','su2','sb2','edi','ebp'])
+    px=lambda i:(('8d90 {P:4} 25 {m:4}','8d82 {P:4} 81e2 {m:4}')[i&1],('c1c0 {n:1}','c1c2 {n:1}')[i&1],'81c6 {E:4}',('80d2 {b:1}','14 {b:1}')[i&1],('8a88 {t:4}','8a8a {t:4}')[i&1])
+    a1,a2,a3,a4=map(px,(1,2,3,4))
+    p.code=' '.join([*a1,a2[0],'8a99 {p:4}',*a2[1:],a3[0],'8ab9 {p:4}',*a3[1:4],'c1e310',a3[4],a4[0],'8a99 {p:4}',*a4[1:],'83c7 {s4:1} 8ab9 {p:4} c1c310 4d 891f 0f85 {j:4}'])
+    for i in range(1,5):
+        a,b=('su2','sb2') if i%2 else ('su1','sb1'); c,d=('su1','sb1') if i%2 else ('su2','sb2'); ds=1 if i==1 else 0; q=(lambda z:f'{z}{i-1}' if i>1 else f'{z}4')
+        A(p,f'u{i}',c,a,'E',ds,cw=1,pn=q('u')); A(p,f'b{i}',d,b,'P',ds,ci=1,h8=1,pn=q('b'),after=[f'u{i}'],cyof=f'u{i}')
+        if i==1: S(p,'X1','X1','sb2','n',1,k='m',pn='b4')
+        else: S(p,f'X{i}',f'X{i}',b,'n',0,k='m',pn=f'b{i-1}')
+        L(p,f'T{i}',f'T{i}',0,x=f'X{i}',k='t'); L(p,f'P{i}','PK',i-1,te=f'T{i}',k='p0')
+    A(p,'edi','edi','edi','s4',1); A(p,'ebp','ebp','ebp','m1',1,t=2); W(p,'st','edi',None,'PK',0,kz=1); W(p,'pr','edi',None,None,0,sz=3,kz=1)
+    p.k('P',('dl','P','b')); p.k('m',('rot','m','n')); p.k('E',('c','E',4)); p.k('t',('c','t',4)); p.k('p0',('cg','p',CX)); p.k('cxh',('g0',CX)); p.k('s4',('s','s4')); p.k('m1',('i',-1)); p.Rsrc={'n':'-n'}
+    p.live=[('su2',SI),('sb2',DX),('edi',DI),('ebp',BP)]
+    p.epi=[(SI,'V','su2'),(DX,'V','sb2'),(AX,'X','X4'),(DI,'V','edi'),(BP,'V','ebp'),(CX,'T','T4','cxh'),(BX,'PK')]; Q[p.name]=p
+    # ---- Witchaven: sprites, one pixel a turn; AL keeps the byte drawn last
+    p=P('wh sprite',['edx','edi','ecx'],t8=1,mw=2); p.code='8bda c1eb {n:1} 8a1c1e 80fbff 7408 8a83 {p:4} 8807 03d5 81c7 {a:4} 49 75 {j:1}'
+    A(p,'edx','edx','edx','bp',1); A(p,'edi','edi','edi','a',1); A(p,'ecx','ecx','ecx','m1',1,t=2); S(p,'X','X','edx','n',1,shr=1)
+    L(p,'T','T',0,x='X',k='si'); L(p,'P','P',0,x='X',te='T',k='p'); W(p,'st','edi',None,'P',1,kz=1,sz=0,m=1); W(p,'pr','edi',None,None,1,sz=3,kz=1)
+    p.k('axh',('g0',AX)); p.k('bp',('g',BP)); p.k('si',('g',SI)); p.k('a',('c','a',4)); p.k('p',('c','p',4)); p.k('m1',('i',-1)); p.Rsrc={'n':'n'}
+    p.live=[('edx',DX),('edi',DI),('ecx',CX)]; p.blive=[('L',AX)]
+    p.epi=[(DX,'V','edx'),(DI,'V','edi'),(CX,'V','ecx'),(BX,'XT','X','T',None),(AX,'AL','axh')]; Q[p.name]=p
+    # ---- Witchaven: see-through walls, 16 endings of 32 bytes each
+    p=P('wh holes',['ecx','ebp','esi','edx','edi','cnt'])
+    p.code=('32d2 8bc1 c1e8 {n:1} 81c1 {i1:4} 8a80 {t1:4} 3cff 12d2 8ab8 {p1:4} 8bc5 c1e8 {n:1} 81c5 {i2:4} 8a80 {t2:4} 3cff 12d2 8a98 {p2:4} 8bc6 c1e8 {n:1} c1e310 8a80 {t3:4} 3cff 12d2 81c6 {i3:4} 8ab8 {p3:4} '
+            '8bc2 c1e8 {n:1} 81c2 {i4:4} 8a80 {t4:4} 3cff 12d2 8a98 {p4:4} 81c7 {a:4} 8ac2 c1e005 05 {jt:4} ffe0')
+    p.z8=1; p.low0=['i1','i4']; p.jo=125; p.jt_at=163; p.xo=131; p.skip=1; p.tail,p.tl=wh_tail(); z=wh_tail(0x1111)[0]; p.tmk=[255*(i%32<p.tl[i//32] and (z[i>>2<<2:][:4]==p.tail[i>>2<<2:][:4] or z[i]==p.tail[i])) for i in range(512)]
+    for i,r in enumerate(('ecx','ebp','esi','edx'),1):
+        A(p,r,r,r,f'i{i}',1); S(p,f'X{i}',f'X{i}',r,'n',1,shr=1); L(p,f'T{i}',f'T{i}',0,x=f'X{i}',k=f't{i}'); L(p,f'P{i}','PK',4-i,x=f'X{i}',te=f'T{i}',k=f'p{i}')
+    A(p,'edi','edi','edi','a',1); A(p,'cnt','cnt','cnt','m1',1,t=2); W(p,'st','edi','o','PK',0,m=1); W(p,'pr','edi','o',None,0,sz=3)
+    for n in ('i1','i2','i3','i4','a','t1','t2','t3','t4','p1','p2','p3','p4','jt'): p.k(n,('c',n,4))
+    p.k('o',('to',163+32+2,4)); p.k('m1',('i',-1)); p.k('mff',('i',0xff)); p.k('mhi',('i',-256)); p.Rsrc={'n':'n'}
+    p.live=[('ecx',CX),('ebp',BP),('esi',SI),('edx',DX),('edi',DI),('cnt',CX)]; p.es2=[('cnt','mff',0,7),('ecx','mhi',1,7)]
+    p.epi=[(BP,'V','ebp'),(SI,'V','esi'),(DX,'VM','edx',1),(AX,'KM','jt',2),(CX,'XS',7),(DI,'V','edi'),(BX,'PK')]; Q[p.name]=p
     # ---- slopes: one pixel a turn
     p=P('duke slope',['esi','edi','ebp','esp','cnt'])
     p.code='c1eb {n:1} 03f1 c1ea {n2:1} 81e3 {m:4} 03f8 81c5 {a:4} 8a9413 {t:4} 8b9c24 {d:4} 83ec04 8a0413 8bde 884500 8bd7 ff0d {ca:4} 75 {j:1}'

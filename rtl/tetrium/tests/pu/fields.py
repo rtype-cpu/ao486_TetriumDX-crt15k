@@ -1,5 +1,6 @@
 # the microword: one row = one clock, four slots (add, shift, load, store)
-F=[('a_v',1),('a_s',3),('a_n',3),('a_o',3),('a_fw',1),('a_z',1),('a_x',1),('a_k',5),('a_sub',1),('a_ci',1),('a_h',1),('a_t8',1),('a_sel',1),('a_bn',3),('a_bo',3),('a_bf',1),('a_d',3),('a_cw',1),('a_t',2),('a_dk',1),
+F=[('a_h8',1),   # Witchaven: an add's carry doesn't leave the lowest byte (in front: the words of programs without it stay the same)
+   ('a_v',1),('a_s',3),('a_n',3),('a_o',3),('a_fw',1),('a_z',1),('a_x',1),('a_k',5),('a_sub',1),('a_ci',1),('a_h',1),('a_t8',1),('a_sel',1),('a_bn',3),('a_bo',3),('a_bf',1),('a_d',3),('a_cw',1),('a_t',2),('a_dk',1),
    ('s_v',1),('s_s',3),('s_n',3),('s_o',3),('s_fw',1),('s_r',3),('s_k',5),('s_km',1),('s_shr',1),('s_acc',1),('s_d',3),
    ('l_v',1),('l_s',3),('l_b',2),('l_n',3),('l_o',3),('l_fw',1),('l_te',1),('l_tn',3),('l_to',3),('l_tf',1),('l_k',5),('l_sz',1),('l_d',3),('l_ln',2),('l_dk',1),('l_gw',1),
    ('w_v',1),('w_s',3),('w_n',3),('w_o',3),('w_fw',1),('w_k',5),('w_sr',1),('w_bn',3),('w_b1',1),('w_sz',2),('w_m',1),
