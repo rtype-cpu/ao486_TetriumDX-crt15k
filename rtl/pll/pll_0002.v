@@ -42,7 +42,11 @@ module  pll_0002(
 		.pll_dsm_out_sel("1st_order"),
 		.operation_mode("direct"),
 		.number_of_clocks(6),
+`ifdef CPU_69
+		.output_clock_frequency0("34.615385 MHz"),
+`else
 		.output_clock_frequency0("37.500000 MHz"),
+`endif
 		.phase_shift0("0 ps"),
 		.duty_cycle0(50),
 		.output_clock_frequency1("60.000000 MHz"),
@@ -51,7 +55,11 @@ module  pll_0002(
 		.output_clock_frequency2("3.000000 MHz"),
 		.phase_shift2("0 ps"),
 		.duty_cycle2(50),
+`ifdef CPU_69
+		.output_clock_frequency3("69.230769 MHz"),
+`else
 		.output_clock_frequency3("75.000000 MHz"),
+`endif
 		.phase_shift3("0 ps"),
 		.duty_cycle3(50),
 		.output_clock_frequency4("90.000000 MHz"),

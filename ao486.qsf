@@ -118,6 +118,17 @@ set_global_assignment -name VERILOG_MACRO "MISTER_FB=1"
 # this branch: no drawing unit, the space goes to the CPU (rtl/system.v)
 set_global_assignment -name VERILOG_MACRO "CPU_ONLY=1"
 
+# Development core of the programmable drawing unit: its programs come from the BIOS file (rtl/tetrium/tests/pu/mkbios.py)
+set_global_assignment -name VERILOG_MACRO "PU_BIG=1"
+set_global_assignment -name VERILOG_MACRO "PU_LOAD=1"
+# ... with what gives the CPU's clock room
+set_global_assignment -name VERILOG_MACRO "NO_LATE_BASE=1"
+set_global_assignment -name VERILOG_MACRO "NO_GUS=1"
+set_global_assignment -name VERILOG_MACRO "NO_CMS=1"
+set_global_assignment -name VERILOG_MACRO "MISTER_DISABLE_YC=1"
+# ... and the CPU at 69.23 instead of 75 MHz
+set_global_assignment -name VERILOG_MACRO "CPU_69=1"
+
 # A less full chip lets the CPU reach its clock.  Versions of this branch (enable the lines of one):
 #  for a CRT on the analog output only: no HDMI picture, no SVGA modes
 #set_global_assignment -name VERILOG_MACRO "MISTER_DEBUG_NOHDMI=1"
