@@ -2280,6 +2280,9 @@ module tetrium_exec #(
         redir = !(far_p && pt && (fsame ? fhit_n : fhit_f));
       end
       E_IRET:  redir = 1'b1;
+      // (a POPF that sets TF: the instructions behind it may be a pair or a piece already; they come again,
+      // one by one, see e_prok / e_fzok)
+      E_POPF:  redir = B[8] && !tf;
       E_LDCS: begin
         br_taken = 1'b1; br_tgt = ipz(t2); brtrain = pfar;
         redir = !(pfar && pt && fhit_l);
