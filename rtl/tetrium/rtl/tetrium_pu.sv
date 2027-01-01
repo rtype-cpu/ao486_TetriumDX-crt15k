@@ -142,6 +142,9 @@ module tetrium_pu (
     if (rst) begin ldo <= 1'b0; ldc <= 1'b0; ldn <= '0; lds <= '0; end
   end
 `ifdef SIM
+  always_ff @(posedge clk) if (!rst && ldc && $test$plusargs("pudump")) begin        // what arrived
+    $writememh("pu_um.out", u_um.mem); $writememh("pu_pm.out", u_pm.mem); $writememh("pu_cm.out", u_cm.mem); $display("PU programs loaded");
+  end
   always_ff @(posedge clk) if (!rst && ld_w && ldo && (um_we || pm_we || cm_we)) $fatal(1, "pu: a dword too early");
 `endif
   tetrium_pram #(.AW(RW), .DW(UWR), .FILE(`PU_UM_FILE)) u_um (.clk, .re(en), .raddr(pc), .rdata(ur), .we(um_we), .waddr(lda[RW-1:0]), .wdata(ldw[UWR-1:0]));

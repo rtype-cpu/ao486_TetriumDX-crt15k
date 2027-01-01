@@ -328,6 +328,18 @@ wire  [7:0] dd_st_be;
 wire        dd_snp_v, dd_snp_rdy;
 wire [27:7] dd_snp_a;
 
+// (D0D8h: the programmable unit in the CPU takes its programs there, tetrium_core.sv; reads 50h: none since the PC's reset, 51h: done)
+reg         pu_cs, pu_done = 1'b0;
+always @(posedge clk_sys) begin
+`ifdef PU_LOAD
+	pu_cs <= (iobus_address == 16'hD0D8);
+	if (reset) pu_done <= 1'b0;
+	else if (iobus_write && iobus_address == 16'hD0DB && iobus_writedata[6]) pu_done <= 1'b1;
+`else
+	pu_cs <= 1'b0;
+`endif
+end
+
 `ifdef CPU_ONLY
 // CPU-only version (VERILOG_MACRO CPU_ONLY=1): no drawing unit.  Its ports read as unused, so a BIOS or
 // game that looks for it takes the normal way; the memory path goes straight to the DDR3 port.
@@ -596,6 +608,7 @@ wire [7:0] iobus_readdata8 =
 	( joy_cs                                 ) ? joystick_readdata :
 	( dd_cs                                  ) ? { 7'h2D, dd_busy_s } :
 	( dd_cs1                                 ) ? { 7'h00, dd_busy_c } :
+	( pu_cs                                  ) ? { 7'h28, pu_done } :
 	                                             8'hFF;
 
 iobus iobus
