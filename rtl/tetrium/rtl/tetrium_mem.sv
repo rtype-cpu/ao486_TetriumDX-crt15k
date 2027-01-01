@@ -608,7 +608,7 @@ module tetrium_mem #(
   assign hold_m = (hold_e && (m_valid || x_act)) || m_rp;
   // (decode's copy, kept apart from hold_m's ~1,000 clock enables: hold_e -> decode's
   //  A registers / D1 state was hold_m (fo 1,025) -> hold_a2 (585) -> decode)
-  (* keep = "true" *) wire hold_m_dk = (hold_e_d && (m_valid || x_act)) || m_rp;
+  (* keep *) wire hold_m_dk = (hold_e_d && (m_valid || x_act)) || m_rp;
   assign hold_m_d = hold_m_dk;
   assign m_adv  = m_valid && !hold_e && !m_rp;
   // (a line invalidation while the data is held, or still on its way to the tags, makes

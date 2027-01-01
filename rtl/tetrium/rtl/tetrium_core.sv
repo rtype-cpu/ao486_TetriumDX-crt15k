@@ -659,9 +659,9 @@ module tetrium_core #(
   endgenerate
 
   // (hold_w, two LUTs behind registers: these three, then w_v and the buffer's own flag)
-  (* keep = "true" *) wire hw_a = dc_whold[0];
-  (* keep = "true" *) wire hw_b = dc_whold[1];
-  (* keep = "true" *) wire hw_c = dc_whold[2] || smc_hold;
+  (* keep *) wire hw_a = dc_whold[0];
+  (* keep *) wire hw_b = dc_whold[1];
+  (* keep *) wire hw_c = dc_whold[2] || smc_hold;
   tetrium_wb #(.CACHEABLE(CACHEABLE), .WCOMB(WCOMB), .MT_N(MT_N), .MT_BASE(MT_BASE), .MT_MASK(MT_MASK), .MT_TYPE(MT_TYPE)) u_wb (
       .clk, .rst,
       .w_v, .w_lin, .w_lin4, .w_sz, .w_bm, .w_data, .w_two, .w_nowr, .hold_w, .ext_hold(hw_a || hw_b || hw_c),
