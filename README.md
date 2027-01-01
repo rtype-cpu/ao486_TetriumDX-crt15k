@@ -45,9 +45,6 @@ Run the script again to update or remove the core.
 
 Everything the last build had is still there, and your settings stay as they are.
 
-Not checked on this build yet: the sound (nobody has listened to it), the HDMI fix on a real HDMI screen, and CD
-images with the new `boot0.rom`. Please open an issue if something is wrong.
-
 If you already have an older build, download the install script again (step 1) before you run it. The older script
 updates the core but not `boot0.rom`.
 
