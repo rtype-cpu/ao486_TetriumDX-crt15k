@@ -61,7 +61,7 @@ module tetrium_pu (
 `endif
   localparam int NS = 4;                       // loops known at a time
   typedef struct packed { logic [7:0] jo; logic un; logic [4:0] tl; logic [15:0] us; logic [16:0] ub; logic [8:0] mb; logic [8:0] xo; logic z8, e2v; logic [3:0] e2, eo; logic [8:0] st; logic [2:0] nst; logic [8:0] dr, lp, lpe, epe; logic t8; } dsc_t;   // (stages - 1, the last one's last row)
-  typedef enum logic [3:0] { F_IDLE, F_ARM, F_HEAD, F_HW, F_CMP, F_RD, F_JT, F_JC, F_END, F_UD, F_UN, F_UX, F_W0 } fst_t;
+  typedef enum logic [3:0] { F_IDLE, F_ARM, F_HEAD, F_HW, F_CMP, F_RD, F_JT, F_JC, F_END, F_UD, F_UN, F_UX, F_UY, F_W0 } fst_t;
   typedef enum logic [1:0] { Q_IDLE, Q_PRO, Q_LOOP, Q_EPI } qst_t;
   typedef struct packed { logic v, lp; logic [3:0] t; logic [4:0] d; logic [1:0] ln; logic sz, dk, dr, ne, ck, dd, cz; } lq_t;
   // (names used before the place they belong to)
@@ -249,6 +249,11 @@ module tetrium_pu (
     fj = 1'b0; fjs = '0;
     for (int i = 0; i < NS; i++) if (sv[i] && sun[i] && sp[i] == fprog && sf[i] == fcn && sd[i] == fxn) begin fj = 1'b1; fjs = 2'(i); end
   end
+  logic        fuxq, fjq;                       // (registered: F_UY)
+  logic [$bits(fjs)-1:0] fjsq;
+  logic [15:0] fxnq;
+  wire         fjv = fjq && sv[fjsq];           // (a store may just have forgotten it)
+  always_ff @(posedge clk) begin fuxq <= fux; fjq <= fj; fjsq <= fjs; fxnq <= fxn; end
   assign f_req = (fs == F_HEAD || fs == F_RD || fs == F_UD || fs == F_JT) && !fw;
   wire   f_ak  = f_ack && fw;
   assign f_la  = fc + ((fs == F_UD) ? {27'd0, fdsc.tl} - 32'd1 : (fs == F_JT) ? {24'd0, fdsc.jo} : {23'd0, fn, 2'b00});
@@ -257,10 +262,10 @@ module tetrium_pu (
   always_comb begin
     fno = 1'b0;
     case (fs)
-      F_CMP:   fno = fpd ? (ftj != fdsc.un) : (fv[41] || fprog == 4'd15);
-      F_RD:    fno = f_ak && (f_flt || (!fpm && (fx_v || fprog == 4'd15)));
+      F_CMP:   fno = !fpd && (fv[41] || fprog == 4'd15);
+      F_RD:    fno = f_ak && (f_flt || ftj != fdsc.un || (!fpm && (fx_v || fprog == 4'd15)));
       F_JC:    fno = fd != ft + 32'd192;
-      F_UX:    fno = fux;
+      F_UY:    fno = fuxq;
       default: ;
     endcase
   end
@@ -289,12 +294,13 @@ module tetrium_pu (
         F_JC: fs <= F_END;
         F_UD: if (f_ak) begin fur <= mdat; fs <= f_flt ? F_IDLE : F_UN; end
         F_UN: fs <= F_UX;
-        F_UX: begin
-          fn <= '0; fa <= fpa; fc <= fcn; fx <= fxn; fx_v <= 1'b1; if (!fx_v) fo0 <= fuo[15:0];
+        F_UX: fs <= F_UY;
+        F_UY: begin
+          fn <= '0; fa <= fpa; fc <= fcn; fx <= fxnq; fx_v <= 1'b1; if (!fx_v) fo0 <= fuo[15:0];
           fs <= F_W0;
-          if (!fux && (fuo[15:0] == 16'd0 || fj)) begin
-            fs <= F_IDLE; sf[(fj) ? fjs : fslot] <= ft; sd[fj ? fjs : fslot] <= fx_v ? fo0 : fuo[15:0]; sun[fj ? fjs : fslot] <= 1'b1; sp[fj ? fjs : fslot] <= fprog; sv[fj ? fjs : fslot] <= 1'b1; se_v[fj ? fjs : fslot] <= 1'b0;
-            if (fj) sl[fjs] <= 16'(sx[fjs] - ft);
+          if (!fuxq && (fuo[15:0] == 16'd0 || fjv)) begin
+            fs <= F_IDLE; sf[(fjv) ? fjsq : fslot] <= ft; sd[fjv ? fjsq : fslot] <= fx_v ? fo0 : fuo[15:0]; sun[fjv ? fjsq : fslot] <= 1'b1; sp[fjv ? fjsq : fslot] <= fprog; sv[fjv ? fjsq : fslot] <= 1'b1; se_v[fjv ? fjsq : fslot] <= 1'b0;
+            if (fjv) sl[fjsq] <= 16'(sx[fjsq] - ft);
             else begin sx[fslot] <= fcn; su[fslot] <= fcn - {23'd0, fdsc.mb}; sl[fslot] <= 16'(fcn - ft); fslot <= fslot + 2'd1; end
           end
         end
@@ -311,7 +317,7 @@ module tetrium_pu (
     end
   end
 
-  assign       fdsc = dsc_t'(dm_q);
+  always_ff @(posedge clk) fdsc <= dsc_t'(dm_q);    // (used from F_RD on, a clock or more after fprog has settled)
                              // bytes of the last dword behind the loop's end
   always_ff @(posedge clk) if (fs == F_RD && f_ak) fm_l <= fm[34:33];
 
@@ -339,6 +345,8 @@ module tetrium_pu (
   assign       fin_r = ns && !ab;
   assign       ip_hd = ab ? he : hd;
   assign       ip_end = hx;
+  logic [31:0] hxb;                             // (the loop's first byte; unrolled: its end)
+  always_ff @(posedge clk) hx <= hxb + (dsc.un ? 32'd0 : {23'd0, dsc.xo});
   dsc_t        tdsc;
   assign       tdsc = dsc_t'(dq_q);
   wire         wrap = (pc == dsc.lpe);
@@ -353,7 +361,7 @@ module tetrium_pu (
   always_ff @(posedge clk) begin
     if (ev_rst) begin qs <= Q_IDLE; qs1 <= Q_IDLE; qs2 <= Q_IDLE; stop <= 1'b0; fin_i <= 1'b0; fin <= 1'b0; own <= 1'b0; rd_v <= 1'b0; tv <= '0; end
     else if (take) begin
-      own <= 1'b1; qs <= Q_PRO; past <= 1'b0; hc <= '0; dsc <= tdsc; pc <= tdsc.st; hd <= sh[hs]; hb <= tdsc.un ? h_ip : sf[hs]; hx <= tdsc.un ? sx[hs] : sf[hs] + {23'd0, tdsc.xo}; uc <= '0; he <= h_ip; ns <= !tdsc.un && (h_ip != sh[hs]); ab <= 1'b0; it <= 4'd15; stop <= 1'b0; nomore <= 1'b0; hh <= 1'b0; tv <= '0;
+      own <= 1'b1; qs <= Q_PRO; past <= 1'b0; hc <= '0; dsc <= tdsc; pc <= tdsc.st; hd <= sh[hs]; hb <= sun[hs] ? h_ip : sf[hs]; hxb <= sun[hs] ? sx[hs] : sf[hs]; uc <= '0; he <= h_ip; ns <= !sun[hs] && (h_ip != sh[hs]); ab <= 1'b0; it <= 4'd15; stop <= 1'b0; nomore <= 1'b0; hh <= 1'b0; tv <= '0;
     end
     else if (en && busy_i) begin
       qs1 <= ev_abort ? Q_IDLE : qs; qs2 <= ev_abort ? Q_IDLE : qs1; fin_i <= 1'b0; fin <= fin_i; if (fin) own <= 1'b0; rd_v <= 1'b0;
@@ -618,7 +626,7 @@ module tetrium_pu (
     if (en && fin) dc[sp_r][fin_h ? 2 : 1] <= dc[sp_r][fin_h ? 2 : 1] + 1;
     if (en && ev_abort) dc[sp_r][bad_h ? 3 : alias_k ? 5 : 4] <= dc[sp_r][bad_h ? 3 : alias_k ? 5 : 4] + 1;
     for (int i = 0; i < NS; i++) if (sw_bad && c2_i[i]) begin dc[sp[i]][6] <= dc[sp[i]][6] + 1; if (dc[sp[i]][6] < 5) $display("PU forget %0d off %h sz %0d", sp[i], cmq, c2_z); end
-    if (fs == F_END || (fs == F_UX && (fuo[15:0] == 0 || fj))) begin dc[fprog][7] <= dc[fprog][7] + 1; if (dc[fprog][7] < 5) $display("PU found %0d at %h end %h", fprog, ft, fcn); end
+    if (fs == F_END || (fs == F_UY && !fuxq && (fuo[15:0] == 0 || fjv))) begin dc[fprog][7] <= dc[fprog][7] + 1; if (dc[fprog][7] < 5) $display("PU found %0d at %h end %h", fprog, ft, fcn); end
     if (take) sp_r <= sp[hs];
     dn_ <= dn_ + 1; if (fgo) begin fl_ <= fl_ + 1; if (dn_ > 700000) $display("PU look %h %0d", q2_ip, q2_ij); end if (fs != F_IDLE) fc_ <= fc_ + 1;
     if (dn_ == 1500000) $display("PU looked %0d times, %0d clocks", fl_, fc_);
