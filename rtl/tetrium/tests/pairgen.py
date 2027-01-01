@@ -151,7 +151,7 @@ isr: push %eax; push %edx
     incl 0x6f100
     pushf; pop %eax; mov %eax, 0x6f104
     pop %edx; pop %eax
-    iret
+isrx: iret
 gpf: incl 0x6f108
     cmpw $0x20, 8(%esp)
     jne 1f
@@ -159,8 +159,10 @@ gpf: incl 0x6f108
     incl 0x6f10c
     add $4, %esp
     iret
-1:
-    and $0xfff, %ebp
+1:  cmpl $isrx - BASE, 4(%esp)      # the interrupt came just past the limit: its IRET faults
+    jne 1f
+    movl $8, 20(%esp)
+1:  and $0xfff, %ebp
     add $4, %esp
     iret
 idtr: .word 0x7ff
