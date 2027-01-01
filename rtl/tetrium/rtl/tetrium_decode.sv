@@ -1208,7 +1208,7 @@ module tetrium_decode #(
   always_ff @(posedge clk) if (!rst && 3'(dk_go) + 3'(fo_hd && ir_den) + 3'(fz_hit) + 3'((capok_i && ir_den) || use_pfx) > 3'd1) $fatal(1, "decode: two ways on for the position");
 
   always_ff @(posedge clk) if (!rst) begin
-    if (n_eoff != (dk_go ? dk_ie : fz_w ? (fz_hit ? fz_end : n_eoff_p) : fo_w ? ((fo_hd && ir_den) ? {2'd0, off} + fk_len(fk) : n_eoff_p) : ((capok_i && ir_den) || use_pfx) ? (cpt ? n_eoff_t : cx_n) : n_eoff_p))
+    if (n_eoff != (dk_go ? dk_ie : fz_w ? (fz_hit ? fz_end : n_eoff_p) : fo_w ? ((fo_hd && ir_den) ? {2'd0, off} + fk_len(fk) : n_eoff_p) : ((capok_i && ir_den) || use_pfx) ? n_eoff_c : n_eoff_p))
       $fatal(1, "decode: the position differs");
     if (fo_hit && ir_den && (eos_p || eas_p || p0f_p)) $fatal(1, "decode: a prefix state with a piece");
     if (fz_hit && (eos_p || eas_p || p0f_p)) $fatal(1, "decode: a prefix state with a pixel");
@@ -1401,20 +1401,13 @@ module tetrium_decode #(
   wire       sk       = cx_sk && !fz_w && !fo_w;
   wire       cpt      = cx_pt;
   // (a pixel or a piece there: nothing else is taken; that is known last and selects last)
-  // (behind the instruction: cx_n comes last of all, one level in front of the register; ir_den, nearly as
-  // late, and cpt are two: both outcomes of ir_den are formed first; a whole pixel, fz_hit, is known as late as cx_n)
-  wire       n_eoff_s1 = (capok_b || pfx_b) && !fz_w && !fo_w;    // behind the instruction, if IR takes one
-  wire       n_eoff_s0 = pfx_b && !fz_w && !fo_w;                 // ... if not
-  wire [4:0] n_eoff_e0 = n_eoff_p;
-  wire [4:0] n_eoff_e1 = fo_hit ? dk_ie : n_eoff_e0;
-  (* keep = "true" *) wire       n_eoff_x;
-  (* keep = "true" *) wire [4:0] n_eoff_w;
-  assign     n_eoff_x = !cpt && (ir_den ? n_eoff_s1 : n_eoff_s0);
-  // (behind it and not n_eoff_x: a predicted-taken end, n_eoff_t)
-  assign     n_eoff_w = ir_den ? (n_eoff_s1 ? n_eoff_t : n_eoff_e1) : (n_eoff_s0 ? n_eoff_t : n_eoff_e0);
-  (* keep = "true" *) wire n_eoff_z;
-  assign     n_eoff_z = fz_hit;
-  wire [4:0] n_eoff   = n_eoff_z ? fz_end : n_eoff_x ? cx_n : n_eoff_w;
+  // (behind the instruction: cx_n and cpt come last of all, one level in front of the register)
+  wire       n_eoff_g = (capok_b && ir_den) || pfx_b;
+  wire       n_eoff_s = fz_w || fo_w;
+  wire [4:0] n_eoff_e = pc_go ? dk_ie : fz_hit ? fz_end : n_eoff_p;
+  wire       n_eoff_x = n_eoff_g && !n_eoff_s;
+  wire [4:0] n_eoff_c = cpt ? n_eoff_t : cx_n;
+  wire [4:0] n_eoff   = n_eoff_x ? n_eoff_c : n_eoff_e;
   wire [4:0] c_skb    = n_skb;
   // prefix state after a capture (only a skipped prefix) / otherwise
   wire [4:0] pc0  = pcode(f0);
