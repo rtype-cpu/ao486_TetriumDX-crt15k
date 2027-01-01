@@ -739,6 +739,12 @@ module tetrium_agu #(
   // (A1's hold from mem's hold_m, as before (hold_a2m); the B stage's own copy, hold_a2, from exec's terms: below)
   assign hold_a = hold_a2m || (a_vld_eff && sb_stall);
   wire adv = a_vld_eff && !hold_a;
+  // A1 moves on, formed apart from its stalls in registers' reach (a_go) and straight off exec's hold terms, for
+  // the A copies and what else loads with it: hold_e -> mem's hold_m -> hold_a2m -> adv -> selects of g was the
+  // longest path before fitting, and everything the fitter did then went into it
+  logic seg_stall;
+  (* keep = "true" *) wire a_go = a_vld_eff && !sb_stall && !seg_stall;
+  (* keep = "true" *) wire adv_g = a_go && !m_rp && !(hold_e_d && (m_valid || x_act));
   always_ff @(posedge clk) begin
     dk_idle <= !b_valid && !m_valid && !e_valid;
     if (rst || flush_e) cf_v <= 1'b0;
@@ -838,8 +844,8 @@ module tetrium_agu #(
       ra_v  <= 1'b0;
       ba_we <= 1'b0;
     end else begin
-      ra_v  <= (adv && !killrep && a_misp) || a_bad;
-      ba_we <= (adv && !killrep && (a_res || ((abr == ABR_NONE) && c_pt && a_last))) || a_bad;
+      ra_v  <= (adv_g && !killrep && a_misp) || a_bad;
+      ba_we <= (adv_g && !killrep && (a_res || ((abr == ABR_NONE) && c_pt && a_last))) || a_bad;
     end
     ra_csb   <= csb_a;
     ra_ip    <= a_bad ? c_ip_start : (a_res && a_taken) ? tgt : c_ip_next;
@@ -1022,7 +1028,7 @@ module tetrium_agu #(
   // (a descriptor access through the LDT waits for an older LDTR load in M / E)
   logic b_ltl, b_lta;     // late base owed: a load's data / the result of the uop that was in E
   wire  lt_stall  = b_valid && ((b_ltl && !e_byp_ok) || (b_lta && !e_wpend));
-  wire  seg_stall = lt_stall || b_valid && (|(b_srcs & (m_dmask_in[13:8] | e_dmask_in[13:8])) ||
+  assign seg_stall = lt_stall || b_valid && (|(b_srcs & (m_dmask_in[13:8] | e_dmask_in[13:8])) ||
                                 ((b_ssel[7] || (b_sdsc && b_dti)) && ((m_valid && mp.ldtw) || e_ldtw || e_ldtw_q || e_ldtw_q2)));
   // (from exec's hold terms directly, one LUT after them as decode's copy, not through mem's hold_m:
   //  exec tblock -> hold_e -> mem hold_m -> hold_a2 -> B-stage registers was the agu end of the hold chain)
@@ -1035,7 +1041,7 @@ module tetrium_agu #(
   assign hold_a_l = hold_a_lk;
 `ifdef SIM
   always_ff @(posedge clk)
-    if (!rst && (hold_a_d != hold_a || hold_a_l != hold_a || hold_m_d != hold_m || hold_a2 != hold_a2m))
+    if (!rst && (hold_a_d != hold_a || hold_a_l != hold_a || hold_m_d != hold_m || hold_a2 != hold_a2m || adv_g != adv))
       $fatal(1, "agu: decode's hold copies differ");
 `endif
   wire  b_adv = b_valid && !hold_a2;
@@ -1177,7 +1183,7 @@ module tetrium_agu #(
   // a pair: does the first pixel write the byte the second one's texel was read from (same offset
   // in the page: then the second pixel starts over)
   always_ff @(posedge clk) begin
-    if (adv && a_fza) fz_nbx <= siv;
+    if (adv_g && a_fza) fz_nbx <= siv;
     if (b_valid && bp.ldt1) fz_al <= (bp.off[11:0] == bp.soff[11:0]);
   end
 
@@ -1670,31 +1676,67 @@ module tetrium_agu #(
   // ---------------------------------------------------------------- A-copy update
   // A-origin writes are younger than the E write / A-executed result in gb (an
   // A-origin destination waits for older E writes of the same register)
+  // (what stays, gh, and what the uop in A1 writes, gav, formed first; ge, one LUT off exec's hold terms, selects)
+  logic [31:0] gh [8], gav [8];
+  logic [7:0]  gw;
+  logic        gw1b, gw3b;                          // (byte 1 of EBX / ECX alone)
+  always_comb begin
+    for (int i = 0; i < 8; i++) gh[i] = gb[i];
+    if (b_valid && b_bv) gh[b_br] = b_bsum;       // (the uop in A1, which waits if it needs it, writes another register)
+    // (a piece of Build's loops: B's register is written in A2)
+    gav[0] = cxv;  gw[0] = dk.w.c0;
+    gav[1] = cxv;  gw[1] = cxw;
+    gav[2] = cxv;  gw[2] = (fo_ix && fo_dx) || dk.w.c2;
+    gav[3] = siv;  gw[3] = (siw && a_fz) || dk.w.s3;
+    gav[4] = spv;  gw[4] = spw && !uskip;
+    gav[5] = siv;  gw[5] = (siw && c_fo) || (dk.w.s5 && !(dk.bv && !dk.bd)) || dk.w.d5 || dk.w.c5;
+    gav[6] = siv;  gw[6] = (siw && !a_fz && !c_fo) || (dk.w.s6 && !(dk.bv && !dk.bd));
+    gav[7] = div_; gw[7] = (diw && !a_fz) || dk.w.d7;
+    if ((diw && a_fz) || (dk.w.d2 && !(dk.bv && dk.bd))) begin gav[2] = div_; gw[2] = 1'b1; end
+    if (dk.w.d6 && !(dk.bv && dk.bd))                    begin gav[6] = div_; gw[6] = 1'b1; end
+    if (dk.w.d5) gav[5] = div_;
+    if (dk.w.c5) gav[5] = cxv;
+    gw3b = gw[3] || dk.w.hb;
+    gw1b = gw[1] || dk.w.hc;
+    if (dk.w.hb) gav[3][15:8] = gb[2][15:8];
+    if (dk.w.hc) gav[1][15:8] = dk.w.hn ? dk_sum[15:8] : gb[2][15:8];
+  end
+  (* keep = "true" *) wire [9:0] gwk = {gw3b, gw1b, gw} & {10{a_go && !killrep && !m_rp}};
+  (* keep = "true" *) wire [9:0] ge  = gwk & ~{10{hold_e_d && (m_valid || x_act)}};
   logic [31:0] gn [8];
   always_comb begin
-    for (int i = 0; i < 8; i++) gn[i] = gb[i];
-    if (b_valid && b_bv) gn[b_br] = b_bsum;       // (the uop in A1, which waits if it needs it, writes another register)
+    for (int i = 0; i < 8; i++) gn[i] = ge[i] ? gav[i] : gh[i];
+    gn[1][15:8] = ge[8] ? gav[1][15:8] : gh[1][15:8];
+    gn[3][15:8] = ge[9] ? gav[3][15:8] : gh[3][15:8];
+  end
+`ifdef SIM
+  logic [31:0] gx [8];
+  always_comb begin
+    for (int i = 0; i < 8; i++) gx[i] = gb[i];
+    if (b_valid && b_bv) gx[b_br] = b_bsum;       // (the uop in A1, which waits if it needs it, writes another register)
     if (adv && !killrep) begin
-      if (spw && !uskip) gn[4] = spv;
+      if (spw && !uskip) gx[4] = spv;
       // (a piece of Build's loops: B's register is written in A2)
-      if ((siw && !a_fz && !c_fo) || (dk.w.s6 && !(dk.bv && !dk.bd))) gn[6] = siv;
-      if ((siw && c_fo) || (dk.w.s5 && !(dk.bv && !dk.bd)))           gn[5] = siv;
-      if ((siw && a_fz) || dk.w.s3)                                   gn[3] = siv;
-      if ((fo_ix && fo_dx) || dk.w.c2)                                gn[2] = cxv;
-      if ((diw && a_fz) || (dk.w.d2 && !(dk.bv && dk.bd)))            gn[2] = div_;
-      if ((diw && !a_fz) || dk.w.d7)                                  gn[7] = div_;
-      if (dk.w.d6 && !(dk.bv && dk.bd))                               gn[6] = div_;
-      if (dk.w.c0)                                                    gn[0] = cxv;
-      if (dk.w.d5)                                                    gn[5] = div_;
-      if (dk.w.c5)                                                    gn[5] = cxv;
-      if (cxw) gn[1] = cxv;
-      if (dk.w.hb) gn[3][15:8] = gb[2][15:8];
-      if (dk.w.hc) gn[1][15:8] = dk.w.hn ? dk_sum[15:8] : gb[2][15:8];
+      if ((siw && !a_fz && !c_fo) || (dk.w.s6 && !(dk.bv && !dk.bd))) gx[6] = siv;
+      if ((siw && c_fo) || (dk.w.s5 && !(dk.bv && !dk.bd)))           gx[5] = siv;
+      if ((siw && a_fz) || dk.w.s3)                                   gx[3] = siv;
+      if ((fo_ix && fo_dx) || dk.w.c2)                                gx[2] = cxv;
+      if ((diw && a_fz) || (dk.w.d2 && !(dk.bv && dk.bd)))            gx[2] = div_;
+      if ((diw && !a_fz) || dk.w.d7)                                  gx[7] = div_;
+      if (dk.w.d6 && !(dk.bv && dk.bd))                               gx[6] = div_;
+      if (dk.w.c0)                                                    gx[0] = cxv;
+      if (dk.w.d5)                                                    gx[5] = div_;
+      if (dk.w.c5)                                                    gx[5] = cxv;
+      if (cxw) gx[1] = cxv;
+      if (dk.w.hb) gx[3][15:8] = gb[2][15:8];
+      if (dk.w.hc) gx[1][15:8] = dk.w.hn ? dk_sum[15:8] : gb[2][15:8];
     end
   end
+  always_ff @(posedge clk) if (!rst) for (int i = 0; i < 8; i++) if (gx[i] !== gn[i]) $fatal(1, "agu: A's copy of register %0d", i);
+`endif
   always_ff @(posedge clk) begin
     if (rst || flush_e) aexp_v <= 1'b0;
-    else                aexp_v <= adv && !killrep && aex_ok;
+    else                aexp_v <= adv_g && !killrep && aex_ok;
     aexp_r   <= areg;
     aexp_l   <= 8'd1 << areg;
     aexp_h   <= c_os32 ? 8'd1 << areg : 8'd0;
