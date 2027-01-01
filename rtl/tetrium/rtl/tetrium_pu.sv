@@ -383,8 +383,8 @@ module tetrium_pu (
       endcase
       // turns that should not have started
       if (ev_stop || ev_kill) begin
-        if (qs == Q_LOOP && wrap) tv <= {tv[4:0], 1'b0} & ~6'((7'd1 << 3'(it + 4'd1 - ev_l)) - 7'd1) & tvm;
-        else tv <= tv & ~6'((7'd1 << 3'(it - ev_l)) - 7'd1);
+        if (qs == Q_LOOP && wrap) tv <= {tv[4:0], 1'b0} & ~(6'((7'd1 << 3'(it + 4'd1 - ev_l)) - 7'd1)) & tvm;
+        else tv <= tv & ~(6'((7'd1 << 3'(it - ev_l)) - 7'd1));
       end
       if (ev_stop) begin stop <= 1'b1; last <= ev_t; hh <= 1'b0; rd_v <= 1'b1; end
       if (ev_abort) begin qs <= Q_IDLE; fin_i <= 1'b1; fin_h <= 1'b1; fin_f <= 1'b0; ab <= 1'b1; skip <= 1'b1; end

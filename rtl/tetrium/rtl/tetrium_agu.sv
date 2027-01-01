@@ -1144,7 +1144,7 @@ module tetrium_agu #(
   wire   pu_fly = (b_valid && bp.pu) || (m_valid && mp.pu) || e_puv || e_puq;
   always_ff @(posedge clk) if (rst || flush_e) e_puv <= 1'b0; else if (!hold_e_d) e_puv <= m_valid && !m_rp && mp.pu;
   // results: at most four wait
-  logic [32:0] rf [4];
+  (* ramstyle = "logic" *) logic [32:0] rf [4];                // registers: an M10K here is 2 ns slower
   logic [1:0]  rf_w, rf_r;
   logic [2:0]  rf_n;
   wire         pu_pop = pu_en && pu_is[3];
