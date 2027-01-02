@@ -35,6 +35,7 @@ module tetrium_biu #(
     input  logic        if_ok,        // no store in W (fills wait for all stores to reach memory)
     input  logic [31:4] if_line,
     output logic        if_we,
+    output logic        if_act,       // the I$ fill's job runs: its rows may come (register)
     output logic        if_done,      // with the last row write
     // D-cache fill
     input  logic        df_req,
@@ -262,6 +263,10 @@ module tetrium_biu #(
   end
   wire f_isi = (BB == 16) ? gi : (jt == J_IF);
   assign if_we   = f_we && f_isi;
+  always_ff @(posedge clk) if_act <= !rst && ((fstart && nj == J_IF) || (if_act && !if_done));
+`ifdef SIM
+  always_ff @(posedge clk) if (!rst && if_we && !if_act) $fatal(1, "biu: an I$ fill row outside if_act");
+`endif
   assign df_we   = f_we && !f_isi;
   assign if_done = f_last && f_isi;
   assign df_done = f_last && !f_isi;

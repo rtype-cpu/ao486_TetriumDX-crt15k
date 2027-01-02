@@ -297,7 +297,7 @@ module tetrium_core #(
   logic [31:0] sb_dat;
   assign sb_empty = sb_qempty && !wr_busy;
   // biu
-  logic if_req, if_we, if_done, df_we, df_done, du_done;
+  logic if_act, if_req, if_we, if_done, df_we, df_done, du_done;
   logic [31:4] if_line;
   logic [3:0] f_row;
   logic [1:0] f_hm;
@@ -498,7 +498,7 @@ module tetrium_core #(
       .rlin_e(be_lin[2:0]), .rlin_a(ba_lin[2:0]), .redir_br(f_br), .redir_tk(f_tk),
       .q_full, .q_push, .q_data, .q_pd, .q_np, .np_we, .np_a, .np_d, .q_s, .q_e, .q_pt, .q_ptgt, .q_lin, .q_ip, .q_bid,
       .btb_bid(t_bid), .btb_we(t_we), .btb_lin(t_lin), .btb_taken(t_taken), .btb_inval(t_inval), .btb_tgt(t_tgt), .btb_kind(t_kind), .btb_ind(be_we && be_ind), .btb_tcw(be_we && be_tcw),
-      .fill_req(if_req), .fill_line(if_line), .fill_we(if_we), .fill_row(f_row), .fill_hm(f_hm),
+      .fill_req(if_req), .fill_line(if_line), .fill_act(if_act), .fill_we(if_we), .fill_row(f_row), .fill_hm(f_hm),
       .fill_data(f_data), .fill_done(if_done),
       .snp_v(isn_v), .snp_line(isn_l),
       .wsn_v(w_v && !hold_w), .w_occ(w_v), .wsn_l0(w_lin[31:3]), .wsn_nb(w_nb), .w_two, .w_lin4(w_lin4[31:3]),
@@ -661,7 +661,7 @@ module tetrium_core #(
   tetrium_biu #(.BUS_DW(BUS_DW)) u_biu (
       .clk, .rst,
       .sb_v, .sb_adr, .sb_be, .sb_dat, .sb_pop, .wr_busy,
-      .if_req, .if_ok(!w_v), .if_line, .if_we, .if_done,
+      .if_req, .if_ok(!w_v), .if_line, .if_act, .if_we, .if_done,
       .df_req(dfill_req), .df_line(dfill_line), .df_cw(dfill_cw), .df_we, .df_done, .f_row, .f_hm, .f_data,
       .du_req, .du_lin(x_lin), .du_lin4(x_lin4), .du_sz(x_sz), .du_done,
       .pw_req, .pw_we, .pw_lock, .pw_adr, .pw_wdat, .pw_done, .lk_hold, .wb_lock,

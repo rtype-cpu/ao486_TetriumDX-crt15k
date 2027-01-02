@@ -66,6 +66,7 @@ module tetrium_fetch #(
     // line fill (to BIU)
     output logic        fill_req,
     output logic [31:4] fill_line,
+    input  logic        fill_act,      // the fill's bus job runs (register)
     input  logic        fill_we,       // row write: fill_hm words of row fill_row
     input  logic [3:0]  fill_row,
     input  logic [1:0]  fill_hm,
@@ -309,15 +310,17 @@ module tetrium_fetch #(
   logic [IWB-1:2] u_a0, u_a1;
   logic           pd_upd;                 // the write stage holds an update
   wire            u_fb  = (st == S_FILL) && fill_we;                    // (a fill beat goes first)
-  wire            u_go  = u_v && !u_fb;
+  // (updates wait while the fill's job runs: the choice of the data is then a register's, not the bus
+  // acknowledge's. A job that runs ends whether W is held or not; one not started waits for W)
+  wire            u_go  = u_v && !fill_act;
   wire            u_end = u_go && (u_s2 || !u_two);
-  wire [63:0]     pd_in = u_fb ? fill_data : {u_d, u_d};
+  wire [63:0]     pd_in = fill_act ? fill_data : {u_d, u_d};
   wire [IWB-1:2]  u_as  = u_s2 ? u_a1 : u_a0;
   wire [3:0]      u_bs  = u_s2 ? u_b1 : u_b0;
   wire            f_rep = (st == S_FILL) || (st == S_FILLTAG) || (st == S_RETRY);   // fill_line replaces way vway
   always_ff @(posedge clk) begin
     pd_wv  <= rst ? '0 : u_fb ? (INW'(1) << fill_way) :
-              u_v ? ((u_s2 ? u_w1 : u_w0) & ~((f_rep && u_as[IWB-1:LB] == fill_line[IWB-1:LB]) ? (INW'(1) << vway) : '0)) : '0;
+              u_go ? ((u_s2 ? u_w1 : u_w0) & ~((f_rep && u_as[IWB-1:LB] == fill_line[IWB-1:LB]) ? (INW'(1) << vway) : '0)) : '0;
     pd_we  <= u_fb ? {{4{fill_hm[1]}}, {4{fill_hm[0]}}} : u_as[2] ? {u_bs, 4'h0} : {4'h0, u_bs};
     pd_wa  <= u_fb ? {fill_line[IWB-1:LB], fill_row[LB-4:0]} : u_as[IWB-1:3];
     pd_dl  <= pd_in[31:0];
