@@ -42,26 +42,10 @@ module gus    // ULTRASND IO = 240, IRQ = 7, DMA = 7
 // GF1 clock 448 x 44.100 kHz = 19.756800 MHz divided by 2 = 9.878400 MHz
 localparam [24:0] GF1_CLOCK_RATE = 25'd9_878_400;
 reg  clk_gf1;
-reg  [27:0] sum_gf1;
-wire [27:0] sum_gf1_inc = sum_gf1 + {GF1_CLOCK_RATE, 1'b0};
-always @(posedge clk) begin
-	if (reset) begin
-		sum_gf1 <= 28'd0;
-		clk_gf1 <= 1'b0;
-	end else if (clock_rate <= {GF1_CLOCK_RATE, 1'b0}) begin
-		// When clock_rate <= (GF1_CLOCK_RATE * 2) the output frequency will be clock_rate / 2
-		// e.g. 15 MHz -> 7.5 MHz
-		sum_gf1 <= 28'd0;
-		clk_gf1 <= ~clk_gf1;
-	end else begin
-		if (sum_gf1_inc >= clock_rate) begin
-			sum_gf1 <= sum_gf1_inc - clock_rate;
-			clk_gf1 <= ~clk_gf1;
-		end else begin
-			sum_gf1 <= sum_gf1_inc;
-		end
-	end
-end
+// (a clk_sys at or below 2 * GF1_CLOCK_RATE would give clk_sys / 2: none of the core's rates is that low)
+wire ce_gf1;
+rate_ce rate_gf1(.clk(clk), .restart(1'b0), .inc({2'd0, GF1_CLOCK_RATE, 1'b0}), .rate(clock_rate), .ce(ce_gf1));
+always @(posedge clk) clk_gf1 <= ~reset & (clk_gf1 ^ ce_gf1);
 
 wire [19:0] dram_addr;
 wire [15:0] DRAM_o;

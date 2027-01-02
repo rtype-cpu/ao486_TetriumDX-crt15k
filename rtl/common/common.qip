@@ -8,3 +8,4 @@ set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) simple_
 set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) simple_rom.v ]
 set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) simple_single_rom.v ]
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) synchronizer.sv ]
+set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) rate_ce.v ]

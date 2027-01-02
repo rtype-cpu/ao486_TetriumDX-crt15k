@@ -54,29 +54,9 @@ module rtc(
 reg [27:0] clk_rate;
 always @(posedge clk) clk_rate <= clock_rate;
 
-reg ce_800hz;
-always @(posedge clk) begin
-	reg [27:0] sum = 0;
-
-	ce_800hz = 0;
-	sum = sum + 28'd800;
-	if(sum >= clk_rate) begin
-		sum = sum - clk_rate;
-		ce_800hz = 1;
-	end
-end
-
-reg ce_8192hz;
-always @(posedge clk) begin
-	reg [27:0] sum = 0;
-
-	ce_8192hz = 0;
-	sum = sum + 28'd8192;
-	if(sum >= clk_rate) begin
-		sum = sum - clk_rate;
-		ce_8192hz = 1;
-	end
-end
+wire ce_800hz, ce_8192hz;
+rate_ce rate_800 (.clk(clk), .restart(1'b0), .inc(28'd800),  .rate(clk_rate), .ce(ce_800hz));
+rate_ce rate_8192(.clk(clk), .restart(1'b0), .inc(28'd8192), .rate(clk_rate), .ce(ce_8192hz));
 
 //------------------------------------------------------------------------------
 

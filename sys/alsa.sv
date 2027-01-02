@@ -42,6 +42,7 @@ module alsa
 );
 
 reg [60:0] buf_info;
+reg        buf_new = 0;         // changes with every new buf_info
 reg  [6:0] spicnt = 0;
 always @(posedge spi_sck, posedge spi_ss) begin
 	reg [95:0] spi_data;
@@ -49,7 +50,10 @@ always @(posedge spi_sck, posedge spi_ss) begin
 	if(spi_ss) spicnt <= 0;
 	else begin
 		spi_data[{spicnt[6:3],~spicnt[2:0]}] <= spi_mosi;
-		if(&spicnt) buf_info <= {spi_data[82:67],spi_data[50:35],spi_data[31:3]};
+		if(&spicnt) begin
+			buf_info <= {spi_data[82:67],spi_data[50:35],spi_data[31:3]};
+			buf_new  <= ~buf_new;
+		end
 		spicnt <= spicnt + 1'd1;
 	end
 end
@@ -65,11 +69,10 @@ reg [18:3] buf_len;
 reg [18:3] buf_wptr = 0;
 
 always @(posedge clk) begin
-	reg [60:0] data1,data2;
+	reg [3:0] sync = 0;
 
-	data1 <= buf_info;
-	data2 <= data1;
-	if(data2 == data1) {buf_wptr,buf_len,buf_addr} <= data2;
+	sync <= {sync[2:0], buf_new};
+	if(sync[3] ^ sync[2]) {buf_wptr,buf_len,buf_addr} <= buf_info;    // (still until the next 128 bits are in)
 end
 
 reg  [2:0] hurryup = 0;
@@ -142,16 +145,13 @@ always @(posedge clk) begin
 	end
 end
 
-reg ce_sample;
+wire [25:0] NEG_RATE = 0 - CLK_RATE;
+reg         ce_sample;
 always @(posedge clk) begin
-	reg [31:0] acc = 0;
+	reg [25:0] acc = 0;          // less CLK_RATE, so its sign tells
 
-	ce_sample <= 0;
-	acc <= acc + 48000 + {hurryup,6'd0};
-	if(acc >= CLK_RATE) begin
-		acc <= acc - CLK_RATE;
-		ce_sample <= 1;
-	end
+	ce_sample <= ~acc[25];
+	acc <= acc + (acc[25] ? 26'd48000 + {hurryup,6'd0} : NEG_RATE);
 end
 
 endmodule

@@ -875,20 +875,20 @@ module video_calc
 always @(posedge clk_sys) begin
 	case(par_num)
 		1: dout <= {video_rotated, |vid_int, vid_nres};
-		2: dout <= vid_hcnt[15:0];
-		3: dout <= vid_hcnt[31:16];
-		4: dout <= vid_vcnt[15:0];
-		5: dout <= vid_vcnt[31:16];
-		6: dout <= vid_htime[15:0];
-		7: dout <= vid_htime[31:16];
+		2: dout <= vid_hcnt;
+		3: dout <= 0;
+		4: dout <= vid_vcnt;
+		5: dout <= 0;
+		6: dout <= vid_htime;
+		7: dout <= 0;
 		8: dout <= vid_vtime[15:0];
-		9: dout <= vid_vtime[31:16];
-	  10: dout <= vid_pix[15:0];
-	  11: dout <= vid_pix[31:16];
+		9: dout <= vid_vtime[23:16];
+	  10: dout <= vid_pix;
+	  11: dout <= 0;
 	  12: dout <= vid_vtime_hdmi[15:0];
-	  13: dout <= vid_vtime_hdmi[31:16];
-	  14: dout <= vid_ccnt[15:0];
-	  15: dout <= vid_ccnt[31:16];
+	  13: dout <= vid_vtime_hdmi[23:16];
+	  14: dout <= vid_ccnt;
+	  15: dout <= 0;
 	  16: dout <= vid_pixrep;
 	  17: dout <= vid_de_h;
 	  18: dout <= vid_de_v;
@@ -896,9 +896,11 @@ always @(posedge clk_sys) begin
 	endcase
 end
 
-reg [31:0] vid_hcnt = 0;
-reg [31:0] vid_vcnt = 0;
-reg [31:0] vid_ccnt = 0;
+// Counters as wide as a picture needs (the host reads 32 bits): pixels, lines and clocks of a line 16 bits
+// (at 100 MHz a line of 655 us), a frame's time 24 bits (168 ms)
+reg [15:0] vid_hcnt = 0;
+reg [11:0] vid_vcnt = 0;
+reg [15:0] vid_ccnt = 0;
 reg  [7:0] vid_nres = 0;
 reg  [1:0] vid_int  = 0;
 reg  [7:0] vid_pixrep;
@@ -906,9 +908,9 @@ reg [15:0] vid_de_h;
 reg  [7:0] vid_de_v;
 
 always @(posedge clk_vid) begin
-	integer hcnt;
-	integer vcnt;
-	integer ccnt;
+	reg [15:0] hcnt;
+	reg [11:0] vcnt;
+	reg [15:0] ccnt;
 	reg [7:0] pcnt;
 	reg [7:0] de_v;
 	reg [15:0] de_h;
@@ -916,7 +918,7 @@ always @(posedge clk_vid) begin
 	reg [3:0] resto = 0;
 	reg calch = 0;
 
-	if(calch & de) ccnt <= ccnt + 1;
+	if(calch & de) ccnt <= ccnt + 1'd1;
 	pcnt <= pcnt + 1'd1;
 
 	old_hs_vclk <= hs;
@@ -933,8 +935,8 @@ always @(posedge clk_vid) begin
 		old_de1 <= old_de;
 		pcnt <= 1;
 
-		if(~vs & ~old_de & de) vcnt <= vcnt + 1;
-		if(calch & de) hcnt <= hcnt + 1;
+		if(~vs & ~old_de & de) vcnt <= vcnt + 1'd1;
+		if(calch & de) hcnt <= hcnt + 1'd1;
 		if(old_de & ~de) calch <= 0;
 		if(~old_de1 & old_de) vid_pixrep <= pcnt;
 		if(old_hs & ~hs) de_v <= de_v + 1'd1;
@@ -964,12 +966,13 @@ always @(posedge clk_vid) begin
 	end
 end
 
-reg [31:0] vid_htime = 0;
-reg [31:0] vid_vtime = 0;
-reg [31:0] vid_pix = 0;
+reg [15:0] vid_htime = 0;
+reg [23:0] vid_vtime = 0;
+reg [15:0] vid_pix = 0;
 
 always @(posedge clk_100) begin
-	integer vtime, htime, hcnt;
+	reg [23:0] vtime;
+	reg [15:0] htime, hcnt;
 	reg old_vs, old_hs, old_vs2, old_hs2, old_de, old_de2;
 	reg calch = 0;
 
@@ -999,13 +1002,13 @@ always @(posedge clk_100) begin
 	old_de   <= de;
 	old_de2  <= old_de;
 
-	if(calch & old_de) hcnt <= hcnt + 1;
+	if(calch & old_de) hcnt <= hcnt + 1'd1;
 	if(old_de2 & ~old_de) calch <= 0;
 end
 
-reg [31:0] vid_vtime_hdmi;
+reg [23:0] vid_vtime_hdmi;
 always @(posedge clk_100) begin
-	integer vtime;
+	reg [23:0] vtime;
 	reg old_vs, old_vs2;
 
 	old_vs <= vs_hdmi;

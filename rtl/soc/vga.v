@@ -559,19 +559,9 @@ wire vga_rst_n = vga_rst_n_reg;
 reg [27:0] clk_rate;
 always @(posedge clk_vga) clk_rate <= clock_rate_vga;
 
-reg ce_video;
+wire ce_video;
 reg [27:0] pixclk;
-always @(posedge clk_vga) begin
-	reg [27:0] sum = 28'd0;
-	
-	if(~vga_rst_n) sum = 28'd0;
-	ce_video = 1'd0;
-	sum = sum + pixclk;
-	if(sum >= clk_rate) begin
-		sum = sum - clk_rate;
-		ce_video = 1'd1;
-	end
-end
+rate_ce rate_video(.clk(clk_vga), .restart(~vga_rst_n), .inc(pixclk), .rate(clk_rate), .ce(ce_video));
 
 wire [4:0] clock_select = {crtc_reg31[7:6],crtc_reg34[1],general_clock_select};
 reg [27:0] pixclk_orig;
