@@ -62,6 +62,7 @@ def loader(tag,img):             # the programs go to the unit through its ports
     with open(f'run/{tag}.mem','r+b') as o: o.seek(A); o.write(im); o.seek(C); o.write(c)
 def cmpk(n,a):                      # what has to be the same: not what the code behind the loop overwrites
     if n=='duke holes': return a[1:4]+a[5:9]
+    if n[:3]=='brr': return a[1:4]+a[5:7]+a[8:9]      # (all loaded anew behind the loop; EBX, ESI: not kept)
     a=a[:9]+[hex(int(a[9],16)&~1)] if n in('wh floor','wh holes') else a[:10]      # (carry: a bit of a pixel)
     return a[:4]+a[5:] if n in('wh holes','duke sprite') else a                              # (EBX: shifted in the last ending)
 def run(obj,tag,E,A,H=test.HEAD,irq=0,env={}):

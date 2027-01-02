@@ -274,4 +274,29 @@ def all_():
     p.chk=[('z','tr'),('u','uA'),('v','vA')]; p.vk=[('l','lv','P0'),('cnt','cv','cnt')]
     p.Rsrc={'n0':None,'r10':'n10','r20':'-n12'}; p.live=[('U',BX),('V',BP),('W',CX),('d',DI)]; p.mem=[('l','lA'),('cnt','cA'),(1,'uA'),(2,'vA')]
     p.epi=[(BX,'V','U'),(BP,'V','V'),(CX,'V','W'),(DI,'V','d'),(SI,'V','e'),(DX,'K','step'),(AX,'XT','M','T1',None)]; Q[p.name]=p
+    # ---- Big Red Racing: textures in perspective (three words of a table of logarithms, two differences, two bytes of a second
+    # table, the pixel; 0 is clear), textures without.  What the registers hold behind the loops doesn't matter: the game loads them.
+    p=P('brr persp',['p','c','a','d','cnt','U','Q'],mw=1); p.kt=1; p.r5=1; p.tc0=3
+    p.code=('8bdd 032d {dp:4} c1eb10 51 8b35 {tb:4} 50 8b1c5e c1e910 c1eb10 c1e810 81eb00800000 8b0c4e 8b0446 c1e910 c1e810 81c600000100 2bcb 2bc3 33db '
+            '81e1ffff0000 25ffff0000 8a3c0e 8a1c06 58 59 8a1c1a 80fb00 7402 881f 030d {dc:4} 0305 {da:4} 47 ff0d {cA:4} 75 {j:1}'); t_,o_=code(p.code)
+    for n in ('p','c','a'): A(p,n,n,n,'d'+n,1); S(p,'X'+n,'X'+n,n,'r15',1,k='mE',shr=1); L(p,'w'+n,'K:w'+n,0,x='X'+n,k='tb2',sz=1)
+    A(p,'d','d','d','m1',1,sub=1); A(p,'cnt','cnt','cnt','m1',1,t=2)
+    A(p,'u0','U','0','wp',sub=1,kdep='wp'); A(p,'u1','U','U','c8',pn='u0')
+    for n,l in (('c',1),('a',0)): A(p,'q'+n,'Q','U','w'+n,pn='u1',kdep='w'+n); S(p,'Y'+n,'Y'+n,'Q','n0',0,k='mF',pn='q'+n)
+    L(p,'bh','K:h',0,x='Yc',k='tb3',lane=1); L(p,'bl','T',0,x='Ya',k='tb3')
+    A(p,'g','Q','0','h',kdep='bh'); L(p,'P','P',0,v='Q',pn='g',te='T',k='dx'); W(p,'st','d','zero','P',1,sz=0,m=1); W(p,'pr','d','zero',None,1,sz=3)
+    p.k('h',('so',t_.index(b'\x80\xfb\x00')+2)); q=lambda h: t_.index(bytes.fromhex(h))
+    for k,v in (('dp','dp'),('dc','dc'),('da','da'),('tb2','tb')): p.k(k,('mm',v))
+    p.k('tb3',('to',q('81c600000100')+2)); p.k('c8',('to',q('81eb00800000')+2)); p.k('mF',('to',q('81e1ffff0000')+2)); p.k('mE',('to',q('81e1ffff0000')+2)); p.k('dx',('g',DX))
+    for n in 'pca': p.k('w'+n)
+    p.k('cA',('c','cA',4)); p.k('cv',('m','cA')); p.k('m1'); p.k('zero'); p.k('two')
+    p.kadd=[('tb3','tb2'),('tb2','two'),('mE','mF')]; p.vk=[('cnt','cv','cnt')]; p.mem=[('cnt','cA')]; p.Rsrc={'n0':None,'r15':('-i',17)}
+    p.live=[('p',BP),('c',CX),('a',AX),('d',DI)]; p.epi=[(BP,'V','p'),(CX,'V','c'),(AX,'V','a'),(DI,'V','d')]; Q[p.name]=p
+    p=P('brr flat',['a','c','d','cnt']); p.tc0=3; p.code='8bd9 81e3000000ff 03ca 0bd8 c1eb10 03c5 8a1c1e 80fb00 7402 881f 47 ff0d {cA:4} 75 {j:1}'
+    A(p,'a','a','a','bp',1); A(p,'c','c','c','dx',1); A(p,'d','d','d','m1',1,sub=1); A(p,'cnt','cnt','cnt','m1',1,t=2)
+    S(p,'Xc','X','c','r16',1,k='ff00',shr=1); S(p,'X','X','a','r16',1,shr=1,acc='Xc'); L(p,'P','P',0,x='X',px='X',k='si')
+    W(p,'st','d','zero','P',1,sz=0,m=1); W(p,'pr','d','zero',None,1,sz=3)
+    p.k('bp',('g',BP)); p.k('dx',('g',DX)); p.k('si',('g',SI)); p.k('cA',('c','cA',4)); p.k('cv',('m','cA')); p.k('m1'); p.k('zero'); p.k('ff00')
+    p.Rsrc={'r16':('i',16)}; p.vk=[('cnt','cv','cnt')]; p.mem=[('cnt','cA')]
+    p.live=[('a',AX),('c',CX),('d',DI)]; p.epi=[(AX,'V','a'),(CX,'V','c'),(DI,'V','d')]; Q[p.name]=p
     return Q

@@ -12,7 +12,7 @@ def edges(p):
     def prod(sl,v,pn=None): return pn or w[(sl,v)][-1]
     for o in p.ops:
         s=o['slot']; n=o['n']
-        if s in 'AS' and o['src'][0]:
+        if s in 'AS' and o['src'][0] not in (None,'0'):
             v,d=o['src']; E.append((prod('A',v,o.get('pn')),n,d,1,'V'))
         if o.get('acc'): E.append((o['acc'],n,0,1,'acc'))
         if o.get('t8'): E.append((prod('B',o['t8'][0]),n,o['t8'][1],DL,'t8'))
@@ -20,7 +20,8 @@ def edges(p):
             if o.get('x'): E.append((prod('S',o['x'],o.get('px')),n,0,1,'X'))
             if o.get('v'): E.append((prod('A',o['v'][0],o.get('pn')),n,o['v'][1],1,'V'))
             if o.get('te'): E.append((prod('B',o['te'],o.get('pt')),n,0,DL,'te'))
-            if o.get('kdep'): E.append((o['kdep'],n,0,DL+2,'kd'))
+            if o.get('kdep') and s=='L': E.append((o['kdep'],n,0,DL+2,'kd'))
+        if o.get('kdep') and s=='A': E.append((o['kdep'],n,0,DL+2,'kd'))
         if s=='W':
             v,d=o['v']; E.append((prod('A',v),n,d,1,'V'))
             if o.get('b'):
@@ -44,6 +45,7 @@ def check(p,T,II,E):
             for q in sh:
                 for j in range(-6,7):
                     if ta<T[q]+j*II<tb: return False
+        if k=='kd' and getattr(p,'kt',0) and tb>=ta+DL+1+II: return False    # a constant loaded in the loop: used before the next turn's comes
         if k in('V','X','te','B','t8'):           # its place is not written again before
             end=tb; bank=O[a]['slot']; nm=O[a]['dst']
             for o in p.ops:
@@ -115,14 +117,14 @@ def assemble(p):
         if o['slot']=='A' and not o['src'][0]:    # from the divider: into a variable or a constant
             i=ki[o['dst'][2:]] if o['dst'][:2]=='K:' else 0; u(a_v=1,a_s=s,a_ds=o['ds'],**(dict(a_dk=1,a_k=i>>3<<3,a_d=i&7) if o['dst'][:2]=='K:' else dict(a_d=nm(V,o['dst']))))
         elif o['slot']=='A':
-            v,d=o['src']; u(a_v=1,a_dv=o.get('dv',0),a_s=s,a_n=nm(V,v),a_o=s+d,a_fw=int(fwd(n,'V')==1),a_k=kk(o['k']),a_sub=o.get('sub',0),a_ci=o.get('ci',0),a_sel=o.get('sel',0),a_h=o.get('h',0),a_h8=o.get('h8',0),a_d=nm(V,o['dst']),a_cw=o.get('cw',0),a_t=o.get('t',0))
+            v,d=o['src']; u(a_v=1,a_dv=o.get('dv',0),a_s=s,**(dict(a_z=1) if v=='0' else dict(a_n=nm(V,v),a_o=s+d,a_fw=int(fwd(n,'V')==1))),a_k=kk(o['k']),a_sub=o.get('sub',0),a_ci=o.get('ci',0),a_sel=o.get('sel',0),a_h=o.get('h',0),a_h8=o.get('h8',0),a_d=nm(V,o['dst']),a_cw=o.get('cw',0),a_t=o.get('t',0))
             if o.get('t8'): b,bd=o['t8']; u(a_t8=1,a_bn=nm(B,b),a_bo=s+bd,a_bf=int(fwd(n,'t8')==DL))
         elif o['slot']=='S':
             v,d=o['src']; u(s_v=1,s_s=s,s_n=nm(V,v),s_o=s+d,s_fw=int(fwd(n,'V')==1),s_r=PR.get(o['r'],ri.get(o['r'],0)),s_k=kk(o['k']),s_km=int(o['k'] is not None),s_shr=o.get('shr',0),s_acc=int(bool(o.get('acc'))),s_d=nm(X,o['dst'])); 
             if o['r'] not in PR: use('R'+o['r'],t)
         elif o['slot']=='L':
             u(l_v=1,l_s=s,l_k=kk(o['k']),l_sz=o.get('sz',0),l_ln=o['ln'],l_h=o.get('h',0))
-            if o['dst'][:2]=='K:': i=ki[o['dst'][2:]]; u(l_dk=1,l_d=i&7,l_ln=i>>3)
+            if o['dst'][:2]=='K:': i=ki[o['dst'][2:]]; u(l_dk=1,l_d=i&7,l_ln=o.get('lane',i>>3)); assert i<8 or 'lane' not in o
             else: u(l_d=nm(B,o['dst']))
             if o.get('x'): u(l_b=1,l_n=nm(X,o['x']),l_o=s,l_fw=int(fwd(n,'X')==1))
             if o.get('v'): u(l_b=2,l_n=nm(V,o['v'][0]),l_o=s+o['v'][1],l_fw=int(fwd(n,'V')==1))
@@ -144,6 +146,7 @@ def assemble(p):
             ld.append((f,n,dict(im(off[src[1]][0]),l_dk=1,l_sz=1,l_ln=i>>3,l_d=i&7,l_te=1,l_tf=1))); ld.append((f,n,dict(im(off[src[2]][0]),l_dk=1,l_ln=0,l_d=i&7))); assert i<8
         elif src[0]=='rot': ld.append((f-5,n,dict(im(off[src[1]][0]),l_dk=1,l_sz=1,l_ln=i>>3,l_d=i&7))); rots.append((n,src[2]))
         elif src[0]=='s': assert i<8; ld.append((f,n,dict(im(off[src[1]][0]),l_dk=1,l_ln=3,l_d=i&7)))
+        elif src[0]=='so': assert i<8; ld.append((f,n,dict(im(src[1]),l_dk=1,l_ln=3,l_d=i&7)))      # a compared byte of the code
         elif src[0]=='cc':
             j=i
             for q,lane in ((src[1],0),(src[2],1)): ld.append((f,n,dict(im(off[q][0]),l_dk=1,l_ln=lane,l_d=j&7)))
@@ -154,7 +157,7 @@ def assemble(p):
     for r,src in p.Rsrc.items():
         if r in PR or not src: continue
         if isinstance(src,tuple):                 # a fixed count: a byte of the code which has that value (and is compared)
-            hl={o for q,(o,w) in off.items() for o in range(o,o+w)}; src='='; off['=']=(next(i for i,x in enumerate(tb) if x==p.Rsrc[r][1] and i not in hl),1)
+            hl={o for q,(o,w) in off.items() for o in range(o,o+w)}; src='-=' if src[0]=='-i' else '='; off['=']=(next(i for i,x in enumerate(tb) if x&(31 if getattr(p,'r5',0) else 255)==p.Rsrc[r][1] and i not in hl),1)
         ld.append((first['R'+r],'R'+r,dict(l_v=1,l_b=3,l_to=off[src.strip('-')][0]>>8,l_tn=off[src.strip('-')][0]>>5&7,l_k=off[src.strip('-')][0]&31,l_dk=1,l_gw=1,l_d=ri[r],l_ln=int(src[0]=='-'))))
     late=[]
     for v,g in p.live: 
@@ -206,6 +209,10 @@ def assemble(p):
             i=max(when[n]+DL+2,1)
             while 'a_v' in at(i) or 'a_v' in at(i-1) or kl(i): i+=1
             at(i-1).update(dict(a_v=1,a_z=1,a_x=1,a_k=g,a_d=7)); at(i).update(dict(a_v=1,a_n=7,a_fw=1,a_dk=1,a_bf=1,a_k=ki[n],a_d=ki[n]&7)); Np=max(Np,i+2-first[n])
+    for a_,b_ in getattr(p,'kadd',[]):             # one constant added to another, in this order
+        i=max([when[q]+DL+2 for q in (a_,b_) if q in when]+[getattr(p,'_ka',0)])
+        while 'a_v' in at(i) or 'a_v' in at(i+1) or kl(i+1): i+=1
+        at(i).update(dict(a_v=1,a_z=1,a_k=kk(b_),a_d=7)); at(i+1).update(dict(a_v=1,a_n=7,a_fw=1,a_dk=1,a_k=ki[a_],a_d=ki[a_]&7)); p._ka=i+3; Np=max(Np,i+3-first[a_])
     for n,r in rots:                               # a constant rotated by one of the code's counts
         i=max(when[n],when['R'+r])+DL+2
         while 'a_v' in at(i) or 's_v' in at(i+1) or 'a_v' in at(i+2) or kl(i+2): i+=1

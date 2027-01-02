@@ -81,6 +81,14 @@ def case(name,N,R):
     elif name=='fast col': c=dict(dk=80*(N-1)); g[SI]=TEX; g[DI]=DST; g[AX]=PAL
     elif name=='quake depth': c=dict(n=16,m=0xffff0000,d=4,a=8); g[DI]=DST; g[CX]=N
     elif name=='quake light': c=dict(tb=PAL); g[SI]=TEX; g[DI]=DST-TEX; g[CX]=N; g[DX]&=0x3fff; g[BP]=rb(9)
+    elif name=='brr persp':
+        c=dict(dp=0x6f010,dc=0x6f014,da=0x6f018,tb=0x6f01c,cA=0x6f000,ca=0x6f000,j=0); g[DX]=TEX; g[DI]=DST+rb(6)
+        for a in(0x6f010,0x6f014,0x6f018): struct.pack_into('<I',m,a,rb(20)-(1<<19)&M)
+        struct.pack_into('<I',m,0x6f01c,0xa0000)
+    elif name=='brr flat': c=dict(cA=0x6f000,ca=0x6f000,j=0); g[SI]=TEX; g[DI]=DST+rb(6); g[AX]=rb(23); g[BP]=rb(13)
+    if name[:3]=='brr':
+        for a in range(TEX,TEX+0x10000):
+            if m[a]>190: m[a]=0
     if 'ca' in c: struct.pack_into('<I',m,c['ca'],N)
     if name=='duke slope':     # (edx>>20 + table: inside)
         pass

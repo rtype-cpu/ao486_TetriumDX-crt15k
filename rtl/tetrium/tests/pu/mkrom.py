@@ -8,7 +8,7 @@ from fields import pack,W
 M=0xffffffff
 ALL='duke wall,duke holes,duke floor,duke slope,doom wall,doom floor,quake depth,df wall,df plain,df floor,descent v2'
 BIG=int(os.environ.get('BIG','0')); PW,RW=(5,10) if BIG else (4,9); NP,NR=1<<PW,1<<RW; DB=NR-(4<<PW)
-if BIG: ALL+=',wh wall,wh floor,wh sprite,wh holes,duke col,duke sprite,tw col,rott floor,df sprite'      # (the last two: Witchaven's extras too)
+if BIG: ALL+=',wh wall,wh floor,wh sprite,wh holes,duke col,duke sprite,tw col,rott floor,df sprite,brr persp,brr flat'      # (the last two: Witchaven's extras too)
 def rom(names):
     Q=progs.all_(); um=[0]*NR; pm=[(M<<42)|M]*NR; cm=[0]*(NP<<8); row=0; pat=NP; info={}
     for i,n in enumerate(names):
@@ -17,7 +17,7 @@ def rom(names):
         np,n2=st+len(a['pro']),len(a['lp']); mx=max(a['T'].values()); dr=np+mx%n2
         f=lambda k,d=0:getattr(p,k,d)
         un=f('un',None); ux=(1<<115)|(un[0]<<110)|(un[1]<<94)|(un[2]<<77)|(un[3]<<68) if un else 0
-        if not un: ux=(f('eo2')<<94)|(f('xo2')<<77)|(f('nh')<<68)
+        if not un: ux=(f('tc0')<<110)|(f('eo2')<<94)|(f('xo2')<<77)|(f('nh')<<68)
         ds=0                                      # the descriptor, its fields from the top (dsc_t)
         for v,w_ in ((192^f('jt_at') if f('jt_at') else 0,8),(f('jo'),8),(ux>>68,48),(f('xo',len(a['tmpl'])),9),(f('z8'),1),(int(f('e2',None) is not None),1),(f('e2',0) or 0,4),(f('eo'),4),
                      (st,RW),(mx//n2,3),(dr,RW),(np,RW),(np+n2-1,RW),(st+len(rows)-1,RW),(int(p.t8),1)): assert v<1<<w_,(n,v,w_); ds=ds<<w_|v

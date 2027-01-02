@@ -506,6 +506,8 @@ module tetrium_pu (
   logic [8:0]  bt_rq;
   logic [7:0]  tc;                             // the clear pixel's value: FF, or 0 (Dark Forces)
   always_ff @(posedge clk) tc <= {8{!(dsc.un ? dsc.z8 : dsc.tl[0])}};
+  logic tp;                                    // the pixel itself is clear or not (else the byte which found it)
+  always_ff @(posedge clk) tp <= !dsc.un && dsc.tl[1];
   logic [7:0]  ba_q;
   logic [35:0] w_b;
   logic        v_we, x_we;
@@ -525,7 +527,7 @@ module tetrium_pu (
   tetrium_pum #(.DW(32)) u_kw  (.clk, .we(k_we), .waddr(kwa), .wdata(kwd), .raddr(x.w_k), .rdata(kw_q));
   tetrium_pum #(.DW(9))  u_bt  (.clk, .we(b_we && bbe[0]), .waddr(bwa), .wdata({mdat[7:0] != tc, bwd[7:0]}), .raddr(xl_t), .rdata(bt_rq));
   tetrium_pum #(.DW(8))  u_ba  (.clk, .we(b_we && bbe[0]), .waddr(bwa), .wdata(bwd[7:0]), .raddr(xa_b), .rdata(ba_q));
-  tetrium_pum #(.DW(9))  u_bw0 (.clk, .we(b_we && bbe[0]), .waddr(bwa), .wdata({bas || lq3.ne, bwd[7:0]}),   .raddr(xw_b), .rdata(w_b[8:0]));
+  tetrium_pum #(.DW(9))  u_bw0 (.clk, .we(b_we && bbe[0]), .waddr(bwa), .wdata({bas || (tp ? mdat[7:0] != tc : lq3.ne), bwd[7:0]}),   .raddr(xw_b), .rdata(w_b[8:0]));
   tetrium_pum #(.DW(9))  u_bw1 (.clk, .we(b_we && bbe[1]), .waddr(bwa), .wdata({bas || lq3.ne, bwd[15:8]}),  .raddr(xw_b), .rdata(w_b[17:9]));
   tetrium_pum #(.DW(9))  u_bw2 (.clk, .we(b_we && bbe[2]), .waddr(bwa), .wdata({bas || lq3.ne, bwd[23:16]}), .raddr(xw_b), .rdata(w_b[26:18]));
   tetrium_pum #(.DW(9))  u_bw3 (.clk, .we(b_we && bbe[3]), .waddr(bwa), .wdata({bas || lq3.ne, bwd[31:24]}), .raddr(xw_b), .rdata(w_b[35:27]));
