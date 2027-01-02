@@ -24,4 +24,6 @@ misc() { old sys/alsa.sv alsa | noinit > $B/alsa_old.sv; noinit < sys/alsa.sv > 
   go misc --timescale 1ns/1ps $B/alsa_old.sv $B/alsa_new.sv $B/calc.sv sim/shrink/tb_misc.sv; }
 rtc() { old rtl/soc/rtc.v rtc | noinit | sed -E 's,(ce_8[0-9]+hz) = ([01]);,\1 <= \2;,' > $B/rtc_old.v; { echo "\`define ROUNDS ${ROUNDS:-1500}"; cat sim/shrink/tb_rtc.sv; } > $B/tb_rtc.sv
   go rtc $B/tb_rtc.sv $B/rtc_old.v rtl/soc/rtc.v rtl/common/rate_ce.v rtl/common/simple_ram.v; }
-for p in ${@:-dma saa rate audio joy misc rtc}; do $p; done
+mix() { local c='/^module (mix_dc_block|acompr)/,/^endmodule/p'; { old ao486.sv "mix_dc_block|acompr" | tr -d '\r' | sed -nE "${c//|acompr/_old|acompr_old}"; tr -d '\r' < ao486.sv | sed -nE "$c"; old sys/video_freak.sv "video_freak|video_scale_int"; cat sys/video_freak.sv; } | sed "s,hinteger = mul,hinteger <= mul," > $B/mix.sv
+  go mix --timescale 1ns/1ps sim/shrink/tb_mix.sv $B/mix.sv sys/math.sv; }
+for p in ${@:-dma saa rate audio joy misc rtc mix}; do $p; done
