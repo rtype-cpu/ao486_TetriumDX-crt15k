@@ -105,6 +105,7 @@ module tetrium_pu (
   lq_t lq3;
   logic flt_k;
   logic alias_k, dv_k;
+  logic dv_mul;                                // (Descent 2: a factor from a table instead of the divisor)
   logic [3:0] dv_t;
   logic [31:0] d_st, d_sp, d_qo;
   logic [3:0] k_t;
@@ -513,6 +514,7 @@ module tetrium_pu (
   always_ff @(posedge clk) tc <= {8{!(dsc.un ? dsc.z8 : dsc.tl[0])}};
   logic tp;                                    // the pixel itself is clear or not (else the byte which found it)
   always_ff @(posedge clk) tp <= !dsc.un && dsc.tl[1];
+  always_ff @(posedge clk) dv_mul <= !dsc.un && dsc.tl[3];
   logic [7:0]  ba_q;
   logic [35:0] w_b;
   logic        v_we, x_we;
@@ -601,7 +603,7 @@ module tetrium_pu (
   logic d_bad;
   wire  d_wr = awr && xlp && ok(xa_t);
   tetrium_pudiv u_div (.clk, .rst(ev_rst || take), .en, .go_w(d_wr && x.a_dv == 2'd1), .go_u(d_wr && x.a_dv == 2'd2), .go_v(d_wr && x.a_dv == 2'd3),
-      .d(a_y), .t(xa_t), .old_u(en && lq3.v && lq3.q == 2'd1), .old_v(en && lq3.v && lq3.q == 2'd2), .old(mdat[31:12]), .ht(xs_t[1:0]), .hv(x.s_q[1]),
+      .mul(dv_mul), .d(a_y), .t(xa_t), .old_u(en && lq3.v && lq3.q == 2'd1), .old_v(en && lq3.v && lq3.q == 2'd2), .old(mdat[31:0]), .ht(xs_t[1:0]), .hv(x.s_q[1]),
       .st(d_st), .sp(d_sp), .qo(d_qo), .bad(d_bad), .bad_t(dv_t));
   assign dv_k = d_bad && ok(dv_t);
 `else
@@ -737,7 +739,7 @@ module tetrium_pu (
   always_ff @(posedge clk) begin
     if (en) begin
       gd_v  <= xav && !xlp && qs2 == Q_PRO && x.a_t == 2'd2;
-      bad_h <= (lq3.v && lq3.ck && (((mdat ^ fv[31:0]) & fm[31:0]) != 32'd0)) || (lq3.v && lq3.cz && mdat[7:0] != 8'd0) || (lq3.v && lq3.zz && mdat != 32'd0) || (lq3.v && lq3.q != 2'd0 && mdat[11:0] != 12'd0) || (gd_v && ar != sr) || (xav && !xlp && x.a_es && !gr_eok);
+      bad_h <= (lq3.v && lq3.ck && (((mdat ^ fv[31:0]) & fm[31:0]) != 32'd0)) || (lq3.v && lq3.cz && mdat[7:0] != 8'd0) || (lq3.v && lq3.zz && mdat != 32'd0) || (lq3.v && lq3.q != 2'd0 && mdat[11:0] != 12'd0 && !dv_mul) || (gd_v && ar != sr) || (xav && !xlp && x.a_es && !gr_eok);
     end
     if (ev_rst || (en && ev_abort)) begin gd_v <= 1'b0; bad_h <= 1'b0; end
   end
@@ -789,11 +791,12 @@ endmodule
 // turn's start, and its step a pixel, the difference / 16 as packed halves.  Each turn's quotients are kept for four turns.
 module tetrium_pudiv (
     input  logic        clk, rst, en,
+    input  logic        mul,                   // times w / 65536 instead of divided by w: the factor comes last
     input  logic        go_w, go_u, go_v,      // d is the divisor, the first, the second dividend
     input  logic [31:0] d,
     input  logic [3:0]  t,
     input  logic        old_u, old_v,          // the quotients in front of turn 0, from memory
-    input  logic [19:0] old,
+    input  logic [31:0] old,
     input  logic [1:0]  ht,                    // a turn's quotient, as the game keeps it
     input  logic        hv,
     output logic [31:0] st, sp, qo,
@@ -803,8 +806,17 @@ module tetrium_pudiv (
   logic [31:0] w, n_u, n_v, dv, rm, q, fq;
   logic        pu, pv, run, sw, neg, sel, er, fv, fneg, fsel, fer;
   logic [3:0]  ct, tu, tr, ft;
-  logic [19:0] uc, vc, up, vp;
-  logic [39:0] h;
+  logic [31:0] uc, vc, up, vp;
+  logic [63:0] h;
+  // (a product: the factor is there, one clock for each of its registers, the second one behind the first)
+  logic signed [31:0] ma, mb;
+  logic signed [63:0] mp, mr;
+  logic        m0, m1, m2, m3, m4;
+  always_ff @(posedge clk) begin
+    ma <= m0 ? n_u : n_v; mb <= w; mp <= ma * mb; mr <= mp;
+    m0 <= go_w && mul && !rst; m1 <= m0 && !rst; m2 <= m1 && !rst; m3 <= m2 && !rst; m4 <= m3 && !rst;
+  end
+  logic [3:0]  tw;                           // (the turn whose factor it is)
   wire         ld  = (pu || pv) && (!run || ct == 4'd15);
   wire  [31:0] n   = pu ? n_u : n_v;
   wire  [31:0] na  = n[31] ? -n : n;
@@ -824,7 +836,7 @@ module tetrium_pudiv (
   wire [31:0] val  = fneg ? -fq : fq;
   wire        ferr = fer || (fq[31] && !(fneg && fq[30:0] == 31'd0));
   always_ff @(posedge clk) begin
-    if (go_w) w <= d;
+    if (go_w) begin w <= d; if (mul) tw <= t; end
     if (go_u) begin n_u <= d; tu <= t; end
     if (go_v) n_v <= d;
     if (ld) begin
@@ -833,20 +845,25 @@ module tetrium_pudiv (
     end else if (run) begin rm <= r2; q <= {q[29:0], qb}; ct <= ct + 4'd1; end
     if (run && ct == 4'd0) er <= (dv[31:4] == '0) && (rm[3:0] >= dv[3:0]);
     fq <= {q[29:0], qb}; fneg <= neg; fsel <= sel; fer <= er; ft <= tr;
-    if (fv && !fsel) begin up <= uc; uc <= val[19:0]; end
-    if (fv && fsel)  begin vp <= vc; vc <= val[19:0]; end
-    if (old_u) uc <= old;
-    if (old_v) vc <= old;
+    if (fv && !fsel) begin up <= uc; uc <= {12'd0, val[19:0]}; end
+    if (fv && fsel)  begin vp <= vc; vc <= {12'd0, val[19:0]}; end
+    if (m3) begin up <= uc; uc <= mr[47:16]; end
+    if (m4) begin vp <= vc; vc <= mr[47:16]; end
+    if (old_u) uc <= mul ? old : {12'd0, old[31:12]};
+    if (old_v) vc <= mul ? old : {12'd0, old[31:12]};
     if (fv && ferr && !bad) bad_t <= ft;
-    pu <= go_u || (pu && !ld); pv <= go_v || (pv && !(ld && !pu));
+    pu <= (go_u && !mul) || (pu && !ld); pv <= (go_v && !mul) || (pv && !(ld && !pu));
     run <= ld || (run && ct != 4'd15); fv <= run && ct == 4'd15;
     bad <= (fv && ferr) || (bad && !en);
     if (rst) begin pu <= 1'b0; pv <= 1'b0; run <= 1'b0; fv <= 1'b0; bad <= 1'b0; end
   end
-  tetrium_mlab #(.AW(2), .DW(40)) u_h (.clk, .we((fv && fsel) || old_v), .waddr(old_v ? 2'd3 : ft[1:0]), .wdata({old_v ? old : val[19:0], uc}), .raddr(ht), .rdata(h));
-  wire [13:0] su = uc[13:0] - up[13:0], sv = vc[13:0] - vp[13:0];
-  assign st = {vp[9:0], 6'd0, up[9:0], 6'd0};
-  assign sp = {sv, 2'd0, su, 2'd0};
-  assign qo = {hv ? h[39:20] : h[19:0], 12'd0};
+  // (a turn's two results, as the game keeps them: 20 bits, or whole products)
+  wire  [31:0] oq = mul ? old : {12'd0, old[31:12]};
+  tetrium_mlab #(.AW(2), .DW(64)) u_h (.clk, .we((fv && fsel) || m4 || old_v), .waddr(old_v ? 2'd3 : m4 ? tw[1:0] : ft[1:0]), .wdata({old_v ? oq : m4 ? mr[47:16] : {12'd0, val[19:0]}, uc}), .raddr(ht), .rdata(h));
+  wire  [13:0] su = uc[13:0] - up[13:0], sv = vc[13:0] - vp[13:0];
+  wire  [25:0] du = uc[25:0] - up[25:0], dw = vc[25:0] - vp[25:0];
+  assign st = mul ? {up[21:6], vp[21:6]} : {vp[9:0], 6'd0, up[9:0], 6'd0};
+  assign sp = mul ? {du[25:10], dw[25:10]} : {sv, 2'd0, su, 2'd0};
+  assign qo = mul ? (hv ? h[63:32] : h[31:0]) : {hv ? h[51:32] : h[19:0], 12'd0};
 endmodule
 `endif

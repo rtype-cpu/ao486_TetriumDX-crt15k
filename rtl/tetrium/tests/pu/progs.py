@@ -274,6 +274,35 @@ def all_():
     p.chk=[('z','tr'),('u','uA'),('v','vA')]; p.vk=[('l','lv','P0'),('cnt','cv','cnt')]
     p.Rsrc={'n0':None,'r10':'n10','r20':'-n12'}; p.live=[('U',BX),('V',BP),('W',CX),('d',DI)]; p.mem=[('l','lA'),('cnt','cA'),(1,'uA'),(2,'vA')]
     p.epi=[(BX,'V','U'),(BP,'V','V'),(CX,'V','W'),(DI,'V','d'),(SI,'V','e'),(DX,'K','step'),(AX,'XT','M','T1',None)]; Q[p.name]=p
+    # ---- Descent 2: the same walls, the perspective out of a table of 65536 / w and two multiplications (tetrium_pudiv's other way),
+    # texture behind DS.  A turn is 16 pixels.
+    p=P('descent2 wall',['e','l','U','V','W','d','cnt','q']); p.skip=1; p.xo=0; p.tc0=8; p.kt=1; a=44
+    p.code=('031d {dU:4} 032d {dV:4} 030d {dW:4} 53 51 55 57 c1e912 81e1ff0f0000 8b0c8d {it:4} 8bc3 f7e9 0facd010 8bd8 8bc5 f7e9 0facd010 8be8 8b0d {uA:4} 8b3d {vA:4} 8bc7 c1e806 8bf1 c1e60a 668bf0 8bc5 2bc7 c1f80a '
+            '8bd3 2bd1 c1e206 668bd0 891d {uB:4} 892d {vB:4} 5f 8b1d {lA:4} 8b2d {dl:4} 8b0d {tx:4} '
+            +' '.join('8bc6 66c1e80a c1c006 25ffff0000 03f2 8a0401 8ae7 03dd 8a80 {tab%d:4} 88%s'%(i,'47%02x'%i if i else '07') for i in range(16))+' 83c710 891d {lB:4} 5d 59 5b ff0d {cA:4} 0f85 {j:4}')
+    t_,o_=code(p.code); p.xo2=len(t_); q=lambda h: t_.index(bytes.fromhex(h))+len(h)//2-1
+    t=dict(W=0,X=1,I=3,inv=9,U=3,V=5,d=7,cnt=11,step=38,e0=a,pr=14,pr2=15,M=a+38); p.qn=9
+    for n,dv,k in (('W',0,'dW'),('U',2,'dU'),('V',3,'dV')): A(p,n,n,n,k,1,dv=dv)
+    S(p,'X','Xi','W','r16',0,k='m3ffc'); L(p,'I','K:inv',0,x='Xi',k='it',sz=1); A(p,'inv','q','0','inv',dv=1,kdep='I')
+    A(p,'step','K:step',None,ds=2); A(p,'e0','e',None,ds=1); A(p,'d','d','d','k16',1); A(p,'cnt','cnt','cnt','m1',1,t=2)
+    for i in range(16):
+        pl=f'l{i or 16}'; d=0 if i else 1; ln='q' if i==15 else 'l'; lt=f'T{i//15}'
+        A(p,f'e{i+1}','e','e','step',0,pn=f'e{i}'); A(p,f'l{i+1}','q' if i==14 else 'l',ln,'dl',d,pn=pl)
+        S(p,f'Xa{i}','X','e','r26',0,k='m3f',pn=f'e{i}'); S(p,f'X{i}','X','e','r4',0,k='mfc0',acc=f'Xa{i}',pn=f'e{i}')
+        L(p,f'T_{i}',lt,0,x='X',k='tx',px=f'X{i}'); L(p,f'P{i}','PK',i&3,v=ln,dist=d,pn=pl,te=lt,pt=f'T_{i}',k='tab',h=1)
+        t.update({f'e{i+1}':a+2+2*i,f'l{i+1}':min(a+9+2*i,a+38),f'Xa{i}':a+1+2*i,f'X{i}':a+2+2*i,f'T_{i}':a+3+2*i,f'P{i}':a+8+2*i})
+    for g,o in enumerate(('zero','four','eight','o12')): W(p,f'st{g}','d',o,'PK',1,pb=[f'P{4*g+j}' for j in range(4)]); t[f'st{g}']=a+20+8*g
+    W(p,'pr','d','zero',None,1,sz=3); W(p,'pr2','d','o12',None,1,sz=3,m=1); S(p,'M','M','q','n0',0,k='ff00')
+    p.xe=[('step',f'e{i+1}',0,2,'ord') for i in range(16)]+[('e16','step',1,0,'ord'),('U','inv',0,1,'ord'),('V','inv',0,1,'ord'),('inv','step',0,6,'ord'),('inv','e0',0,6,'ord'),('e0','inv',1,0,'ord'),('step','inv',1,0,'ord')]
+    p.fix=(40,t); p.k('o12',('so',q('88470c'))); p.k('k16',('so',q('83c710'))); p.k('step',None); p.k('inv')
+    for k in('dW','dU','dV','dl','tx'): p.k(k,('mm',k))
+    p.k('m3ffc',('to',q('81e1ff'))); p.kadd=[('m3ffc','m3ffc')]*2
+    for k in('uA','vA','lA','cA'): p.k(k,('c',k,4))
+    p.k('lv',('m','lA')); p.k('cv',('m','cA')); p.k('it',('c','it',4)); p.k('tab',('c','tab0',4)); [p.k(k) for k in('m3f','mfc0','ff00','four','eight','m1','zero')]
+    p.share={'lv':'step','cv':'inv'}             # (only needed before the loop)
+    p.chk=[('u','uA'),('v','vA')]; p.vk=[('l','lv','P0'),('cnt','cv','cnt')]
+    p.Rsrc={'n0':None,'r16':None}; p.live=[('U',BX),('V',BP),('W',CX),('d',DI)]; p.mem=[('l','lA'),('cnt','cA'),(1,'uA'),(2,'vA')]
+    p.epi=[(BX,'V','U'),(BP,'V','V'),(CX,'V','W'),(DI,'V','d'),(SI,'V','e'),(DX,'K','step'),(AX,'XT','M','T1',None)]; Q[p.name]=p
     # ---- Big Red Racing: textures in perspective (three words of a table of logarithms, two differences, two bytes of a second
     # table, the pixel; 0 is clear), textures without.  What the registers hold behind the loops doesn't matter: the game loads them.
     p=P('brr persp',['p','c','a','d','cnt','U','Q'],mw=1); p.kt=1; p.r5=1; p.tc0=3

@@ -105,7 +105,7 @@ def assemble(p):
     II,T,E=sched(p); O={o['n']:o for o in p.ops}; lp=[{} for _ in range(II)]
     V=list(p.V); X=[]; B=[]; tb,off=progs.code(p.code)
     def kk(n): return 31 if n is None else PK[n] if n in PK else ki[n]
-    ki={n:i for i,n in enumerate([k for k in p.K if k not in PK])}; ri={r:i for i,r in enumerate([r for r in p.Rsrc if r not in PR])}
+    sh_=getattr(p,'share',{}); ki={n:i for i,n in enumerate([k for k in p.K if k not in PK and k not in sh_])}; assert len(ki)<=16,(p.name,len(ki)); ki.update({k:ki[v] for k,v in sh_.items()}); ri={r:i for i,r in enumerate([r for r in p.Rsrc if r not in PR])}
     pr={(b,k,o):a for a,b,d,l,k in E for o in [0]}
     first={}                                      # first clock a constant is needed
     def use(n,t):
