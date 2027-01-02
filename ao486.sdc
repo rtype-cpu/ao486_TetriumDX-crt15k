@@ -35,3 +35,6 @@ set_false_path -from [get_registers $tet_late] -to [get_registers $tet_sthv]
 set tet_lateadr {*tetrium_exec:u_exec|ld_lin* *tetrium_exec:u_exec|ld_ppn*}
 set tet_sx {*tetrium_exec:u_exec|sx_h* *tetrium_exec:u_exec|sx_w*}
 set_false_path -from [get_registers $tet_lateadr] -to [get_registers $tet_sx]
+
+# HDMI scaler: its pixel shift register only stops during reset, and every line fills it anew
+set_false_path -from {ascal|o_reset_na} -to {ascal|o_shift[*]}

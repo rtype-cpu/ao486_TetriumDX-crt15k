@@ -61,7 +61,11 @@ localparam CONF_STR =
 	"S4,VHDISOCUECHD,IDE 1-0;",
 	"S5,VHDISOCUECHD,IDE 1-1;",
 	"-;",
+`ifdef CPU_69
+	"D2O[126:125],CPU Clock,69MHz,35MHz,17MHz,8.7MHz;",
+`else
 	"D2O[126:125],CPU Clock,75MHz,37MHz,19MHz,9.4MHz;",
+`endif
 	"-;",
 	"P1,Audio & Video;",
 	"P1-;",
@@ -314,7 +318,11 @@ clk_switch uart1_clk_sw
 	.clk_out(clk_uart1)
 );
 
+`ifdef CPU_69   // CPU at 69.23 MHz = PLL 900 MHz / 13 (rtl/pll/pll_0002.v)
+always @(posedge clk_sys) cur_rate <= 34615385;   // clk_sys, Hz
+`else
 always @(posedge clk_sys) cur_rate <= 37500000;   // clk_sys, Hz
+`endif
 
 // CPU clock = clk_cpu / 2^cpu_div (clk_req: ao486's speed index, see above)
 always @(posedge clk_sys) cpu_div <= 2'd0 - clk_req[1:0];

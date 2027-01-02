@@ -42,7 +42,11 @@ module  pll_0002(
 		.pll_dsm_out_sel("1st_order"),
 		.operation_mode("direct"),
 		.number_of_clocks(6),
+`ifdef CPU_69
+		.output_clock_frequency0("34.615385 MHz"),
+`else
 		.output_clock_frequency0("37.500000 MHz"),
+`endif
 		.phase_shift0("0 ps"),
 		.duty_cycle0(50),
 		.output_clock_frequency1("60.000000 MHz"),
@@ -51,7 +55,11 @@ module  pll_0002(
 		.output_clock_frequency2("3.000000 MHz"),
 		.phase_shift2("0 ps"),
 		.duty_cycle2(50),
+`ifdef CPU_69
+		.output_clock_frequency3("69.230769 MHz"),
+`else
 		.output_clock_frequency3("75.000000 MHz"),
+`endif
 		.phase_shift3("0 ps"),
 		.duty_cycle3(50),
 		.output_clock_frequency4("90.000000 MHz"),
@@ -106,8 +114,13 @@ module  pll_0002(
 		.n_cnt_bypass_en("true"),
 		.m_cnt_odd_div_duty_en("false"),
 		.n_cnt_odd_div_duty_en("false"),
+`ifdef CPU_69
+		.c_cnt_hi_div0(13),
+		.c_cnt_lo_div0(13),
+`else
 		.c_cnt_hi_div0(12),
 		.c_cnt_lo_div0(12),
+`endif
 		.c_cnt_prst0(1),
 		.c_cnt_ph_mux_prst0(0),
 		.c_cnt_in_src0("ph_mux_clk"),
@@ -127,13 +140,21 @@ module  pll_0002(
 		.c_cnt_in_src2("ph_mux_clk"),
 		.c_cnt_bypass_en2("false"),
 		.c_cnt_odd_div_duty_en2("false"),
+`ifdef CPU_69
+		.c_cnt_hi_div3(7),
+`else
 		.c_cnt_hi_div3(6),
+`endif
 		.c_cnt_lo_div3(6),
 		.c_cnt_prst3(1),
 		.c_cnt_ph_mux_prst3(0),
 		.c_cnt_in_src3("ph_mux_clk"),
 		.c_cnt_bypass_en3("false"),
+`ifdef CPU_69
+		.c_cnt_odd_div_duty_en3("true"),
+`else
 		.c_cnt_odd_div_duty_en3("false"),
+`endif
 		.c_cnt_hi_div4(5),
 		.c_cnt_lo_div4(5),
 		.c_cnt_prst4(1),
