@@ -351,4 +351,21 @@ def all_():
         [('L',dict(v='T5',k='k26',K='dU'))],[('L',dict(v='T5',k='k32',K='dV'))],[('L',dict(v='T5',k='k3e',K='dL'))],
         [s_('T3','n0','ff00'),sr(V='T4'),s_('T4','r24'),s_('T2','r16',acc=1,shr=1),sr(V='L')],[('A',dict(g=BP,K='bp'))]]
     p.epi=[]; Q[p.name]=p
+    # ---- Syndicate Wars: textures with light in straight steps, entered and left the same way.  Position and light are one number of 72
+    # bits, added with the carry through ECX (light in CH), EDX (DL: column) and BH (row).  The turns left are at [ESP+DC], the rows'
+    # part of the step at [ESP+FC].  (Behind the loop the game loads all registers, and writes that count before its next use.  Gains only 4%: it mostly waits for its pictures, so it is not in the default list.)
+    p=P('sw tex',['C','D','B','i'],mw=1); p.nh=1; p.r5=1; p.tc0=4
+    cp=lambda k: '8ada 8ae5 03cd 8a03 13d6 8a80 {tab:4} 12bc24 {fc:4} 88'+('07' if not k else '47%02x'%k)+' '
+    p.code=''.join(cp(k) for k in range(3))+'{see:286} '+cp(14)+cp(15)+'83c710 83ac24 {dc:4} 10 0f8f {j:4}'; t_,o_=code(p.code); p.skip=1; p.xo=0; p.xo2=len(t_); p.lim=(0x19+14*0x1a)//4+1
+    A(p,'c','C','C','dC',1,cw=1); A(p,'d','D','D','dD',1,ci=1,cw=1,after=['c']); A(p,'b','B','B','dB',1,ci=1,after=['d']); A(p,'i','i','i','e2',1,t=2)
+    S(p,'Xa','X','D','n0',1,k='mff'); S(p,'X','X','B','r24',1,k='ff00',acc='Xa'); S(p,'Xl','Xl','C','n0',1,k='ff00')
+    L(p,'T','T',0,x='X',px='X',k='pg'); L(p,'P','P',0,x='Xl',te='T',k='tab'); W(p,'st','i','E','P',1,sz=0); W(p,'pr','i','E',None,1,sz=3)
+    p.k('k15',('so',t_.index(bytes.fromhex('88470f'))+2)); p.k('fc',('c','fc',4)); p.k('dc',('c','dc',4)); p.k('tab',('c','tab',4))
+    for k in ('dC','dD','dB','E','n','pg'): p.k(k,('pre',))
+    for k in ('mff','ff00','e2'): p.k(k)
+    p.Rsrc={'r16':None,'r8':('i',8),'r24':('-i',8)}
+    p.pre=[[('A',dict(g=BP,K='dC'))],[('A',dict(g=SI,K='dD'))],R(CX,'C'),R(DX,'D'),R(SP,'T4'),[('L',dict(v='T4',k='fc',K='dB'))],[('L',dict(v='T4',k='dc',K='n'))],
+        R(BX,'T0'),[s_('T0','r8'),sr(V='B')],[s_('T0','r16',shr=1),sr(V='T1'),s_('T1','r16'),sr(K='pg')],
+        [('A',dict(k='n',V='i',f=dict(a_sub=1)))],[s_('i','n0','k15'),sr(V='T6'),('A',dict(v='T6',k='n',V='T7')),('A',dict(v='T7',g=DI,K='E'))]]
+    p.epi=[]; Q[p.name]=p
     return Q
