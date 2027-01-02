@@ -549,17 +549,6 @@ always @(posedge CLK_VIDEO) begin
 	ary_i <= (!ar) ? 8'd3 : 8'd0;
 end
 
-wire [12:0] fb_arx, arx, fb_ary, ary;
-
-video_scale_int fb_scale
-(
-	.*,
-	.hsize(fb_width),
-	.vsize(fb_height),
-	.arx_o(fb_arx),
-	.ary_o(fb_ary)
-);
-
 video_freak video_freak
 (
 	.*,
@@ -569,12 +558,10 @@ video_freak video_freak
 	.ARY(ary_i),
 	.CROP_SIZE(0),
 	.CROP_OFF(0),
-	.VIDEO_ARX(arx),
-	.VIDEO_ARY(ary)
+	.SET_SIZE(fb_en),                    // SVGA: the size comes from the mode, not from the picture
+	.SET_WIDTH(fb_width),
+	.SET_HEIGHT(fb_height)
 );
-
-assign VIDEO_ARX = fb_en ? fb_arx : arx;
-assign VIDEO_ARY = fb_en ? fb_ary : ary;
 
 ////////////////////////////////////////////////////////////////////////
 
@@ -987,13 +974,11 @@ end
 
 // Remove the DC offset and clip to 16 bits
 wire [15:0] mix_dry_l, mix_dry_r;
-mix_dc_block dcb_l(CLK_AUDIO, dc_ce, mix_tmp_l, mix_dry_l);
-mix_dc_block dcb_r(CLK_AUDIO, dc_ce, mix_tmp_r, mix_dry_r);
+mix_dc_block dcb(CLK_AUDIO, dc_ce, mix_tmp_l, mix_tmp_r, mix_dry_l, mix_dry_r);
 
 // Audio compression
 wire [15:0] mix_cmp_l, mix_cmp_r;
-acompr acompr_l(CLK_AUDIO, status[21], mix_dry_l, mix_cmp_l);
-acompr acompr_r(CLK_AUDIO, status[21], mix_dry_r, mix_cmp_r);
+acompr acompr(CLK_AUDIO, status[21], mix_dry_l, mix_dry_r, mix_cmp_l, mix_cmp_r);
 
 // Select between compressed/dry pre-volume master mix
 wire [15:0] mix_pre_l = status[21:20] ? mix_cmp_l : mix_dry_l;
@@ -1032,20 +1017,29 @@ endmodule
 // A Sound Blaster DSP holds its last sample: Monkey Island leaves it at full scale. Inaudible by itself, but it takes
 // the headroom on one side and lifts everything above the knee of Audio Boost, which then attenuates.
 // First-order high-pass; with a 48 kHz ce the corner is at 48000 / (2 pi 2^11) = 3.7 Hz.
+// Left and right take turns, clock by clock.
 module mix_dc_block
 (
 	input             clk,
 	input             ce,
-	input      [18:0] inp,
-	output reg [15:0] out
+	input      [18:0] inp_l, inp_r,
+	output reg [15:0] out_l, out_r
 );
 
-reg  [29:0] acc = 0;                                             // the offset, 19.11 bits
+reg         side = 0;                                            // 1: right
+reg         ce2  = 0;
+reg  [29:0] acc = 0, acc_other = 0;                              // the offset, 19.11 bits: this side's, the other's
+wire [18:0] inp = side ? inp_r : inp_l;
 wire [19:0] ac  = {inp[18], inp} - {acc[29], acc[29:11]};        // the mix without it
+wire [15:0] cut = (&ac[19:15] | ~|ac[19:15]) ? ac[15:0] : {ac[19], {15{~ac[19]}}};
 
 always @(posedge clk) begin
-	if(ce) acc <= acc + {{10{ac[19]}}, ac};
-	out <= (&ac[19:15] | ~|ac[19:15]) ? ac[15:0] : {ac[19], {15{~ac[19]}}};
+	side      <= ~side;
+	ce2       <= ce;
+	acc_other <= acc + ((ce | ce2) ? {{10{ac[19]}}, ac} : 30'd0);
+	acc       <= acc_other;
+	if(side) out_r <= cut;
+	else     out_l <= cut;
 end
 
 endmodule
@@ -1054,8 +1048,8 @@ module acompr
 (
 	input             clk,
 	input             mode,
-	input      [15:0] inp,
-	output reg [15:0] out
+	input      [15:0] inp_l, inp_r,
+	output reg [15:0] out_l, out_r
 );
 
 localparam [3:0] comp_f1 = 4;
@@ -1068,9 +1062,14 @@ localparam [3:0] comp_a2 = 4;
 localparam       comp_x2 = ((32767 * (comp_f2 - 1)) / ((comp_f2 * comp_a2) - 1)) + 1;
 localparam       comp_b2 = comp_x2 * comp_a2;
 
+reg         side = 0;                                            // left and right take turns; 1: right
+wire [15:0] inp  = side ? inp_r : inp_l;
+
 always @(posedge clk) begin
 	reg [15:0] v, v1, v2, v3;
 	(* ramstyle = "logic" *) reg vs, vs1, vs3;
+
+	side <= ~side;
 
 	v   <= inp[15] ? -inp : inp;
 	vs  <= inp[15];
@@ -1083,7 +1082,8 @@ always @(posedge clk) begin
 	v3  <= (mode ? v2[15] : v1[15]) ? 16'h7FFF : mode ? v2 : v1;
 	vs3 <= vs1;
 
-	out <= vs3 ? -v3 : v3;
+	if(side) out_l <= vs3 ? -v3 : v3;                            // (taken in three clocks ago, in the other side's turn)
+	else     out_r <= vs3 ? -v3 : v3;
 end
 
 endmodule

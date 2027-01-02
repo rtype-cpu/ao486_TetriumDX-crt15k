@@ -28,12 +28,12 @@ CORE="$T/gen/tetrium_pkg.sv $T/tetrium_prims.sv $T/tetrium_fetch.sv $T/tetrium_d
       $T/tetrium_biu.sv $T/tetrium_fpu.sv $T/tetrium_core.sv $T/tetrium_mmu.sv $T/tetrium_pu.sv $T/tetrium_top.sv"
 # sim copies of SoC sources (see simfix.py)
 python3 $S/simfix.py $A/system.v $O/system_sim.v > /dev/null
-python3 $S/simfix.py $A/soc/vga.v $O/vga_sim.v ce_video > /dev/null
-python3 $S/simfix.py $A/soc/rtc.v $O/rtc_sim.v ce_800hz ce_8192hz > /dev/null
-python3 $S/simfix.py $A/soc/joystick.v $O/joystick_sim.v clk_grav tick_1100ns > /dev/null
+python3 $S/simfix.py $A/soc/vga.v $O/vga_sim.v > /dev/null
+python3 $S/simfix.py $A/soc/rtc.v $O/rtc_sim.v > /dev/null
+python3 $S/simfix.py $A/soc/joystick.v $O/joystick_sim.v > /dev/null
 SOC="$O/system_sim.v $A/soc/iobus.v $A/soc/floppy.v $A/soc/ide.v $O/joystick_sim.v $A/soc/dma.v
      $A/soc/pic.v $A/soc/pit.v $A/soc/pit_counter.v $A/soc/ps2.v $O/rtc_sim.v $O/vga_sim.v
-     $A/common/simple_fifo.v $A/common/simple_ram.v"
+     $A/common/simple_fifo.v $A/common/rate_ce.v"
 # MiSTer's PS/2 device (sys/hps_io.sv) on its own
 awk '/^module ps2_device/,/^endmodule/' sys/hps_io.sv > $O/ps2_device.sv
 SIMF="$S/simlib.sv $S/stubs.v $O/ps2_device.sv $S/soc_sim.sv"

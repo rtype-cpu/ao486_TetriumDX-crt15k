@@ -15,6 +15,7 @@ build/sim/Vsoc_sim [-hd dos.vhd] [-rom dir] [-mhz N] [-nowin] [-cycles N] [-shot
 | Option | |
 |---|---|
 | `-hd image` | IDE 0-0 from a .vhd image |
+| `-fd image` | 1.44 MB floppy in A:, booted first |
 | `-rom dir` | `boot0.rom` / `boot1.rom` (default `releases`) |
 | `-mhz N` | clk_sys for the SoC's clock_rate (default 33.33) |
 | `-cdiv N`, `-cdivsw C` | CPU clock clk_cpu / 2^N; step the divider every C cycles |

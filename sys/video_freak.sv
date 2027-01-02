@@ -29,7 +29,11 @@ module video_freak
 	input      [11:0] ARY,
 	input      [11:0] CROP_SIZE,
 	input       [4:0] CROP_OFF, // -16...+15
-	input       [2:0] SCALE     //0 - normal, 1 - V-integer, 2 - HV-Integer-, 3 - HV-Integer+, 4 - HV-Integer
+	input       [2:0] SCALE,    //0 - normal, 1 - V-integer, 2 - HV-Integer-, 3 - HV-Integer+, 4 - HV-Integer
+
+	input             SET_SIZE, // size given, not measured
+	input      [11:0] SET_WIDTH,
+	input      [11:0] SET_HEIGHT
 );
 
 reg         mul_start;
@@ -121,14 +125,20 @@ end
 
 assign VGA_DE = vde & VGA_DE_IN;
 
+reg [11:0] scale_h, scale_v;
+always @(posedge CLK_VIDEO) begin
+	scale_h <= SET_SIZE ? SET_WIDTH  : hsize;
+	scale_v <= SET_SIZE ? SET_HEIGHT : vsize;
+end
+
 video_scale_int scale
 (
 	.CLK_VIDEO(CLK_VIDEO),
 	.HDMI_WIDTH(HDMI_WIDTH),
 	.HDMI_HEIGHT(HDMI_HEIGHT),
 	.SCALE(SCALE),
-	.hsize(hsize),
-	.vsize(vsize),
+	.hsize(scale_h),
+	.vsize(scale_v),
 	.arx_i(arxo),
 	.ary_i(aryo),
 	.arx_o(VIDEO_ARX),

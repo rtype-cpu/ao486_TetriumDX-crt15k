@@ -94,17 +94,8 @@ always @(posedge clk) readdata <= mixer_rd ? mixer_val :
 reg [27:0] clk_rate;
 always @(posedge clk) clk_rate <= clock_rate;
 
-reg ce_1us;
-always @(posedge clk) begin
-	reg [27:0] sum = 0;
-
-	ce_1us = 0;
-	sum = sum + 28'd1000000;
-	if(sum >= clk_rate) begin
-		sum = sum - clk_rate;
-		ce_1us = 1;
-	end
-end
+wire ce_1us;
+rate_ce rate_1us(.clk(clk), .restart(1'b0), .inc(28'd1000000), .rate(clk_rate), .ce(ce_1us));
 
 //------------------------------------------------------------------------------ dsp
 
@@ -196,52 +187,26 @@ wire cms_wr = ~address[3] & sb_cs & cms_on;
 reg [7:0] cms_det;
 always @(posedge clk) if(write && cms_wr && &address[2:1]) cms_det <= writedata;
 
-reg ce_saa;
-always @(posedge clk) begin
-	reg [27:0] sum = 0;
+wire ce_saa;
+rate_ce rate_saa(.clk(clk), .restart(1'b0), .inc(28'd7159090), .rate(clk_rate), .ce(ce_saa));
 
-	ce_saa = 0;
-	sum = sum + 28'd7159090;
-	if(sum >= clk_rate) begin
-		sum = sum - clk_rate;
-		ce_saa = 1;
-	end
-end
-
-wire [7:0] saa1_l,saa1_r;
-wire [7:0] saa2_l,saa2_r;
+wire [8:0] cms_l, cms_r;
 `ifdef NO_CMS
-assign {saa1_l, saa1_r, saa2_l, saa2_r} = 32'd0;
+assign {cms_l, cms_r} = 18'd0;
 `else
-saa1099 ssa1
+saa1099_x2 saa
 (
 	.clk_sys(clk),
 	.ce(ce_saa),
 	.rst_n(rst_n & cms_en),
-	.cs_n(~(cms_wr && (address[2:1] == 0))),
+	.wr(write & cms_wr & ~address[2]),
+	.chip(address[1]),
 	.a0(address[0]),
-	.wr_n(~write),
 	.din(writedata),
-	.out_l(saa1_l),
-	.out_r(saa1_r)
-);
-
-saa1099 ssa2
-(
-	.clk_sys(clk),
-	.ce(ce_saa),
-	.rst_n(rst_n & cms_en),
-	.cs_n(~(cms_wr && (address[2:1] == 1))),
-	.a0(address[0]),
-	.wr_n(~write),
-	.din(writedata),
-	.out_l(saa2_l),
-	.out_r(saa2_r)
+	.out_l(cms_l),
+	.out_r(cms_r)
 );
 `endif
-
-wire [8:0] cms_l = {1'b0, saa1_l} + {1'b0, saa2_l};
-wire [8:0] cms_r = {1'b0, saa1_r} + {1'b0, saa2_r};
 
 //------------------------------------------------------------------------------ output mixer
 

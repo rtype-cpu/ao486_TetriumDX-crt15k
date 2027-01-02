@@ -82,12 +82,7 @@ set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity rtc AREA
 set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity sound AREA
 set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity sound_dsp AREA
 set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity sb_volume AREA
-set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity saa1099 AREA
-set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity saa1099_amp AREA
-set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity saa1099_mul_env AREA
-set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity saa1099_noise AREA
-set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity saa1099_tone AREA
-set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity saa1099_triplet AREA
+set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity saa1099_x2 AREA
 set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity channels AREA
 set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity control_operators AREA
 set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity envelope_generator AREA

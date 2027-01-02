@@ -451,22 +451,10 @@ wire pause_finished  = pause_decrement && !len_left;
 
 //------------------------------------------------------------------------------ sample clk
 
-reg ce_smp;
-always @(posedge clk) begin
-	reg [27:0] sum = 0;
-	if(!rst_n) begin
-		sum = 0;
-	end else begin
-		ce_smp = 0;
-		sum = sum + clk_smp;
-		if(sum >= clock_rate) begin
-			sum = sum - clock_rate;
-			ce_smp = 1;
-		end
-	end
-end
+wire ce_smp;
+rate_ce rate_smp(.clk(clk), .restart(!rst_n), .inc({8'd0, clk_smp}), .rate(clock_rate), .ce(ce_smp));
 
-reg [27:0] clk_smp;
+reg [19:0] clk_smp;
 always @(posedge clk) begin
 	if(!rst_n || sw_reset || cmd_set_time_constant) clk_smp <= 1000000; // 1 MHz
 	else if(cmd_set_sample_rate)                    clk_smp <= write_buffer[15:0];

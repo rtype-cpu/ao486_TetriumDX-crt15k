@@ -41,40 +41,13 @@ wire ana_2_activity = analog_activity(ana_2[15:8]) || analog_activity(ana_2[7:0]
 
 // 20 kHz clock for Gravis Interface Protocol (GrIP)
 reg  clk_grav;
-reg  [27:0] sum_grav;
-wire [27:0] sum_grav_inc = sum_grav + 16'd40000; // 20 kHz
-always @(posedge clk) begin
-  if (!rst_n) begin
-    sum_grav <= 28'd0;
-    clk_grav <= 1'b0;
-  end else begin
-    if (sum_grav_inc >= clock_rate) begin
-      sum_grav <= sum_grav_inc - clock_rate;
-      clk_grav <= ~clk_grav;
-    end else begin
-      sum_grav <= sum_grav_inc;
-    end
-  end
-end
+wire ce_grav;
+rate_ce rate_grav(.clk(clk), .restart(1'b0), .inc(28'd40000), .rate(clock_rate), .ce(ce_grav)); // 20 kHz
+always @(posedge clk) clk_grav <= rst_n & (clk_grav ^ ce_grav);
 
 // 1.1 us tick used for the IBM joystick time formula, restarted by a write
-reg  tick_1100ns;
-reg  [27:0] sum_timed;
-wire [27:0] sum_timed_inc = sum_timed + 20'd909091; // tick every 1.1 us
-always @(posedge clk) begin
-  if (!rst_n || write) begin
-    sum_timed   <= 28'd0;
-    tick_1100ns <= 1'b0;
-  end else begin
-    if (sum_timed_inc >= clock_rate) begin
-      sum_timed   <= sum_timed_inc - clock_rate;
-      tick_1100ns <= 1'b1;
-    end else begin
-      sum_timed   <= sum_timed_inc;
-      tick_1100ns <= 1'b0;
-    end
-  end
-end
+wire tick_1100ns;
+rate_ce rate_timed(.clk(clk), .restart(!rst_n || write), .inc(28'd909091), .rate(clock_rate), .ce(tick_1100ns)); // tick every 1.1 us
 
 function [9:0] joy_1100ns_tick_count (input [7:0] j_pos);
   // Timed mode simulates the time needed, described by the IBM joystick time formula,
@@ -119,7 +92,12 @@ function [9:0] joy_count_6_255 (input [7:0] j_pos);
   joy_count_6_255 = 10'd6 + {2'd0, j_pos};
 endfunction
 
-reg [9:0] j1x, j1y, j2x, j2y; // axis measurement countdown value
+// The four axes' countdown values take turns at one adder and one conversion: in a round of four clocks, after a
+// write (start of a measurement) or a count, they move one place a clock and come back changed.
+reg [9:0] axis[4];            // axis[0] is the one whose turn it is
+reg [3:0] axis_on;            // {j2y, j2x, j1y, j1x}: still counting
+reg [2:0] axis_n;             // 4: no round
+reg       axis_load;
 reg       jb1, jb2, jb3, jb4; // button (active low)
 
 // Allow jb3/jb4 when joystick 1 is enabled and joystick 2 is disabled for:
@@ -138,10 +116,10 @@ wire [3:0] joy_state_buttons = {
 
 // Disabled axes are forced low (high during measurements)
 wire [3:0] joy_state_axes = {
-  |j2y & ~dis[1],
-  |j2x & ~dis[1],
-  |j1y & ~dis[0],
-  |j1x & ~dis[0]
+  axis_on[3] & ~dis[1],
+  axis_on[2] & ~dis[1],
+  axis_on[1] & ~dis[0],
+  axis_on[0] & ~dis[0]
 };
 
 // Read data
@@ -180,8 +158,6 @@ wire JOY2_L1    = dig_2[11];
 wire JOY2_R2    = dig_2[12];
 wire JOY2_L2    = dig_2[13];
 
-reg read_last;
-
 // Used to auto switch between 0=analog and 1=dpad when input activity is detected
 reg use_dpad1, use_dpad2;
 
@@ -190,18 +166,9 @@ reg       gravis_clk;
 reg [1:0] gravis_out;
 reg [4:0] gravis_pos;
 
-// Thrustmaster FCS
-reg [7:0] y_fcs_hat;
-
-// Current MiSTer joystick position value in the range [0,255]
-reg [7:0] j1x_pos, j1y_pos, j2x_pos, j2y_pos;
 
 always @(posedge clk) begin : joy_block
   if (!rst_n) begin
-    j1x <= 10'd0; // no measurement active
-    j1y <= 10'd0; // no measurement active
-    j2x <= 10'd0; // no measurement active
-    j2y <= 10'd0; // no measurement active
     {jb1, jb2, jb3, jb4} <= 4'b1111; // buttons not pressed (active low)
 
     use_dpad1 <= 1'b1; // d-pad
@@ -326,110 +293,95 @@ always @(posedge clk) begin : joy_block
       if(ana_2_activity)  use_dpad2 <= 1'b0;
       else if(dig_2[3:0]) use_dpad2 <= 1'b1;
     end
+  end
+end
 
-    if (write) begin
-      // Thrustmaster FCS
-      //
-      // The Thrustmaster FCS encodes the Hat Switch buttons using fixed resistor values on the Y2 axis.
-      // According to https://www.epanorama.net/documents/joystick/pc_special.html#tmfcs these resistor values are:
-      // Up: 0.2 kOhm, Left: 20 kOhm, Down: 40 kOhm, Right: 60 kOhm, Center: 82 kOhm.
-      // However, in the dosbox-x source code the Left and Right have been swapped and testing confirms this
-      // With a maximum resistor value of 100 kOhm being equal to a maximum value of 255 in the [0,255] range,
-      // the following value mapping is obtained: Up: 1, Right: 51, Down: 102, Left: 153, Center: 209.
-      //
-      y_fcs_hat = JOY1_UP    ? 8'd1   :
-                  JOY1_RIGHT ? 8'd51  :
-                  JOY1_DOWN  ? 8'd102 :
-                  JOY1_LEFT  ? 8'd153 :
-                               8'd209; // Center
+//------------------------------------------------------------------------------ axes
 
-      // Get the current MiSTer joystick position values in the range [0,255] at the start of a measurement.
+// The position of the axis whose turn it is, in the range [0,255]: as it is in these four clocks.
+//
+// The Thrustmaster FCS encodes the Hat Switch buttons using fixed resistor values on the Y2 axis.
+// According to https://www.epanorama.net/documents/joystick/pc_special.html#tmfcs these resistor values are:
+// Up: 0.2 kOhm, Left: 20 kOhm, Down: 40 kOhm, Right: 60 kOhm, Center: 82 kOhm.
+// However, in the dosbox-x source code the Left and Right have been swapped and testing confirms this
+// With a maximum resistor value of 100 kOhm being equal to a maximum value of 255 in the [0,255] range,
+// the following value mapping is obtained: Up: 1, Right: 51, Down: 102, Left: 153, Center: 209.
+//
 
-      j1x_pos = ~use_dpad1  ? { ~ana_1[7],  ana_1[6:0] }  : // convert signed [-128,127] => unsigned [0,255]
-                 JOY1_LEFT  ? 8'd0   : // d-pad 1 left
-                 JOY1_RIGHT ? 8'd255 : // d-pad 1 right
-                              8'd128;  // d-pad 1 center
+wire       ax_2     = axis_n[1];
+wire       ax_y     = axis_n[0];
+wire [7:0] ax_ana   = ax_2 ? (ax_y ? ana_2[15:8] : ana_2[7:0]) : (ax_y ? ana_1[15:8] : ana_1[7:0]);
+wire [3:0] ax_dig   = ax_2 ? dig_2[3:0] : dig_1[3:0]; // {up, down, left, right}
+wire       ax_lo    = ax_y ? ax_dig[3] : ax_dig[1];
+wire       ax_hi    = ax_y ? ax_dig[2] : ax_dig[0];
+wire [7:0] y_fcs_hat = JOY1_UP    ? 8'd1   :
+                       JOY1_RIGHT ? 8'd51  :
+                       JOY1_DOWN  ? 8'd102 :
+                       JOY1_LEFT  ? 8'd153 :
+                                    8'd209; // Center
 
-      j1y_pos = ~use_dpad1  ? { ~ana_1[15], ana_1[14:8] } : // convert signed [-128,127] => unsigned [0,255]
-                 JOY1_UP    ? 8'd0   : // d-pad 1 up
-                 JOY1_DOWN  ? 8'd255 : // d-pad 1 down
-                              8'd128;  // d-pad 1 center
+wire [7:0] ax_pos = (ax_2 && ax_y && mode == JOY_MODE_THRUSTMASTER_FCS) ? y_fcs_hat :
+                    ~(ax_2 ? use_dpad2 : use_dpad1) ? { ~ax_ana[7], ax_ana[6:0] } : // convert signed [-128,127] => unsigned [0,255]
+                    ax_lo ? 8'd0   : // d-pad left or up
+                    ax_hi ? 8'd255 : // d-pad right or down
+                            8'd128;  // d-pad center
 
-      j2x_pos = ~use_dpad2  ? { ~ana_2[7],  ana_2[6:0] }  : // convert signed [-128,127] => unsigned [0,255]
-                 JOY2_LEFT  ? 8'd0   : // d-pad 2 left
-                 JOY2_RIGHT ? 8'd255 : // d-pad 2 right
-                              8'd128;  // d-pad 2 center
+// Games often use either a timed method or count method to determine the joystick position.
+// 
+// Timed
+// -----
+// Simulates the charging of a capacitor, as used to measure
+// the resistance value (position) of the potentiometer inside the joystick
+// Note: Uses the IBM joystick time formula: joy bit goes low after time in range [24.2, 1124.2] us
+// 
+// Count
+// -----
+// The joystick position is determined by the number of reads required
+// before the signal goes low (the number of reads are counted in software)
+// Note: Smaller value ranges allow the joystick position to be determined
+//       more quickly, but with maybe reduced resolution (good for platformers)
+//       (for Jazz Jackrabbit the max count value seems to be 1000)
+// Note: For flight simulators with analog joystick support the Count 256 mode
+//       offers the full analog resolution currently provided
+// Note: Count mode might resolve joystick drift issues
+// Note: Count 8+141 mode is compatible with the DOS game Paratrooper,
+//       but can also be used for other games (e.g. platformers)
+reg [9:0] ax_start;
+always @* begin
+  case(timed)
+    2'd0: ax_start = joy_1100ns_tick_count(ax_pos); // Timed: the IBM joystick time formula
+    2'd1: ax_start = joy_count_8_140(ax_pos);       // Count 8+141: DOS game Paratrooper compatible
+    2'd2: ax_start = joy_count_0_255(ax_pos);       // Count 0+256
+    2'd3: ax_start = joy_count_6_255(ax_pos);       // Count 6+256
+  endcase
+end
 
-      j2y_pos = (mode == JOY_MODE_THRUSTMASTER_FCS) ? y_fcs_hat :
-                ~use_dpad2  ? { ~ana_2[15], ana_2[14:8] } : // convert signed [-128,127] => unsigned [0,255]
-                 JOY2_UP    ? 8'd0   : // d-pad 2 up
-                 JOY2_DOWN  ? 8'd255 : // d-pad 2 down
-                              8'd128;  // d-pad 2 center
+wire [9:0] ax_next = axis_load ? ax_start : axis[0] - {9'd0, |axis[0]};
+reg        read_last;
 
-      // Games often use either a timed method or count method to determine the joystick position.
-      // 
-      // Timed
-      // -----
-      // Simulates the charging of a capacitor, as used to measure
-      // the resistance value (position) of the potentiometer inside the joystick
-      // Note: Uses the IBM joystick time formula: joy bit goes low after time in range [24.2, 1124.2] us
-      // 
-      // Count
-      // -----
-      // The joystick position is determined by the number of reads required
-      // before the signal goes low (the number of reads are counted in software)
-      // Note: Smaller value ranges allow the joystick position to be determined
-      //       more quickly, but with maybe reduced resolution (good for platformers)
-      //       (for Jazz Jackrabbit the max count value seems to be 1000)
-      // Note: For flight simulators with analog joystick support the Count 256 mode
-      //       offers the full analog resolution currently provided
-      // Note: Count mode might resolve joystick drift issues
-      // Note: Count 8+141 mode is compatible with the DOS game Paratrooper,
-      //       but can also be used for other games (e.g. platformers)
-      case(timed)
-        2'd0: begin // Timed
-          // Use the IBM joystick time formula: joy bit goes low after time in range [24.2, 1124.2] us
-          j1x <= joy_1100ns_tick_count(j1x_pos);
-          j1y <= joy_1100ns_tick_count(j1y_pos);
-          j2x <= joy_1100ns_tick_count(j2x_pos);
-          j2y <= joy_1100ns_tick_count(j2y_pos);
-        end
-        2'd1: begin // Count 8+141
-          // DOS game Paratrooper compatible mapping:
-          // Map [0,255] -> 8 + [0,140]
-          j1x <= joy_count_8_140(j1x_pos);
-          j1y <= joy_count_8_140(j1y_pos);
-          j2x <= joy_count_8_140(j2x_pos);
-          j2y <= joy_count_8_140(j2y_pos);
-        end
-        2'd2: begin // Count 0+256
-          // TODO: Change this to something more useful for certain games?
-          // Map: [0,255] -> 0 + [0,255]
-          j1x <= joy_count_0_255(j1x_pos);
-          j1y <= joy_count_0_255(j1y_pos);
-          j2x <= joy_count_0_255(j2x_pos);
-          j2y <= joy_count_0_255(j2y_pos);
-        end
-        2'd3: begin // Count 6+256
-          // Map: [0,255] -> 6 + [0,255]
-          j1x <= joy_count_6_255(j1x_pos);
-          j1y <= joy_count_6_255(j1y_pos);
-          j2x <= joy_count_6_255(j2x_pos);
-          j2y <= joy_count_6_255(j2y_pos);
-        end
-        default: ;
-      endcase
-    end
+always @(posedge clk) begin
+  read_last <= read;
 
-    read_last <= read;
-    if (timed==2'd0 ? tick_1100ns : read_last && ~read) begin
-      // decrement count
-      if (j1x) j1x <= j1x - 1'b1;
-      if (j1y) j1y <= j1y - 1'b1;
-      if (j2x) j2x <= j2x - 1'b1;
-      if (j2y) j2y <= j2y - 1'b1;
-    end
+  if (write) begin
+    axis_n    <= 3'd0;
+    axis_load <= 1'b1;
+  end else if (axis_n[2]) begin
+    axis_n    <= {~(timed == 2'd0 ? tick_1100ns : read_last && ~read), 2'd0};
+    axis_load <= 1'b0;
+  end else begin
+    axis_n    <= axis_n + 3'd1;
+  end
 
+  if (~axis_n[2]) begin
+    {axis[0], axis[1], axis[2], axis[3]} <= {axis[1], axis[2], axis[3], ax_next};
+    axis_on[axis_n[1:0]] <= |ax_next;
+  end
+
+  if (!rst_n) begin
+    {axis[0], axis[1], axis[2], axis[3]} <= 40'd0; // no measurement active
+    axis_on   <= 4'd0;
+    axis_n    <= 3'd4;
+    axis_load <= 1'b0;
   end
 end
 

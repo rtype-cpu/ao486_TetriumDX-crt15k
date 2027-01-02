@@ -59,21 +59,9 @@ always @(posedge clk) begin
 end
 
 reg  system_clock;
-reg  [31:0] sum;
-wire [31:0] sum_inc = sum + INCREMENT;
-always @(posedge clk) begin
-    if (!rst_n) begin
-        sum <= 32'd0;
-        system_clock <= 1'b0;
-    end else begin
-        if (sum_inc >= clk_rate) begin
-            sum <= sum_inc - clk_rate;
-            system_clock <= ~system_clock;
-        end else begin
-            sum <= sum_inc;
-        end
-    end
-end
+wire system_ce;
+rate_ce #(32) rate_pit(.clk(clk), .restart(!rst_n), .inc(INCREMENT), .rate(clk_rate), .ce(system_ce));
+always @(posedge clk) system_clock <= rst_n & (system_clock ^ system_ce);
 
 //------------------------------------------------------------------------------ read io
 
