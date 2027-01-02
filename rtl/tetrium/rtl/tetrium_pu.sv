@@ -174,6 +174,8 @@ module tetrium_pu (
   // (eo: the turns' boundary, where the unit takes over, behind the code's first byte; e2: a second way in, in front of which
   //  only the first turn's store lies, ns; xo: where the loop is left to; z8: the count is a byte)
   // (jo: where the code holds the address of its table of endings, which lies 192 (^ jb) bytes behind its start; 0: no such table)
+  // (tl, rolled loops: 0, 1 how a clear pixel is told, 2 entered by a computed jump at any address up to 4 * (mb / 2), not at its head, and no
+  //  registers to write behind it: needn't wait for the last store's fault first)
   // (un: unrolled code, entered by a computed jump at the copy which draws the first pixel, and left behind the last one.  tl: a
   //  copy's length up to its store's ModRM byte; the stores' offsets go down by us, or up by ub where that would be below zero, the
   //  last copy's is zero; mb: bytes in front of the end from which on the unit isn't worth it)
@@ -197,6 +199,7 @@ module tetrium_pu (
   logic [31:0] su [NS], sx [NS];             // unrolled code: entries in front of su only; its end
   logic [15:0] sd [NS];                       // ... its first copy's offset
   logic [NS-1:0] sun;
+  logic [NS-1:0] sci;                         // a loop entered by a computed jump only, at any of its copies (up to su; sx the same)
 
   logic [NS-1:0] sv, shit, swr, hit_q, hit;
   logic [PW+7:0] co [NS];
@@ -206,7 +209,7 @@ module tetrium_pu (
 
   // a store into a loop: into a constant that the program reads again at every start, or the loop is forgotten
   always_comb
-    for (int i = 0; i < NS; i++) shit[i] = sv[i] && (sun[i] ? h_ij && (h_ip >= sf[i]) && (h_ip < su[i]) : (h_ip == sh[i] || (se_v[i] && h_ip == se[i])));
+    for (int i = 0; i < NS; i++) shit[i] = sv[i] && (((sun[i] || sci[i]) && h_ij && (h_ip >= sf[i]) && (h_ip < su[i])) || (!sun[i] && !sci[i] && (h_ip == sh[i] || (se_v[i] && h_ip == se[i]))));
   always_ff @(posedge clk) begin
     for (int i = 0; i < NS; i++) begin
       logic [31:0] d;
@@ -244,13 +247,13 @@ module tetrium_pu (
   wire         look = h_okl && (h_hint || (h_ij && anyu)) && !skip && !irq_q;
   assign       hit = hit_q & sv;
   always_ff @(posedge clk) begin
-    anyu <= |(sv & sun);
+    anyu <= |(sv & (sun | sci));
     if (rst || flush || !h_v || h_adv || fs != F_IDLE) ckd <= 1'b0;
     else if (look && !ckd) begin ckd <= 1'b1; hit_q <= shit; end
   end
   always_comb
     for (int i = 0; i < NS; i++) begin
-      hl[2*i]  = sh[i][11:0]; hlv[2*i]  = sv[i] && !sun[i];
+      hl[2*i]  = sh[i][11:0]; hlv[2*i]  = sv[i] && !sun[i] && !sci[i];
       hl[2*i+1] = se[i][11:0]; hlv[2*i+1] = sv[i] && !sun[i] && se_v[i];
     end
 
@@ -273,7 +276,7 @@ module tetrium_pu (
   logic        fkn;
   always_comb begin
     fkn = 1'b0;
-    for (int i = 0; i < NS; i++) if (sv[i] && (q1_ip == sf[i] || (sun[i] && q1_ip >= sf[i] && q1_ip < sx[i]))) fkn = 1'b1;
+    for (int i = 0; i < NS; i++) if (sv[i] && (q1_ip == sf[i] || ((sun[i] || sci[i]) && q1_ip >= sf[i] && q1_ip < sx[i]))) fkn = 1'b1;
   end
   always_ff @(posedge clk) begin
     q1_v  <= h_v && h_okl && h_adv && !rst; q1_ip <= h_ip; q1_ij <= h_ij;
@@ -329,7 +332,7 @@ module tetrium_pu (
     fno = 1'b0;
     case (fs)
       F_CMP:   fno = !fpd && (fv[41] || (&fprog));
-      F_RD:    fno = f_ak && (f_flt || ftj != fdsc.un || (!fpm && (fx_v || (&fprog))));
+      F_RD:    fno = f_ak && (f_flt || (ftj ? !fdsc.un && !fdsc.tl[2] : fdsc.un) || (!fpm && (fx_v || (&fprog))));
       F_JC:    fno = fd != ft + {24'd0, fdsc.jb ^ 8'd192};
       F_UY:    fno = fuxq;
       default: ;
@@ -365,7 +368,7 @@ module tetrium_pu (
           fn <= '0; fa <= fpa; fc <= fcn; fx <= fxnq; fx_v <= 1'b1; if (!fx_v) fo0 <= fuo[15:0];
           fs <= F_W0;
           if (!fuxq && (fuo[15:0] == 16'd0 || fjv)) begin
-            fs <= F_IDLE; sf[(fjv) ? fjsq : fslot] <= ft; sd[fjv ? fjsq : fslot] <= fx_v ? fo0 : fuo[15:0]; sun[fjv ? fjsq : fslot] <= 1'b1; sp[fjv ? fjsq : fslot] <= fprog; sv[fjv ? fjsq : fslot] <= 1'b1; se_v[fjv ? fjsq : fslot] <= 1'b0;
+            fs <= F_IDLE; sf[(fjv) ? fjsq : fslot] <= ft; sd[fjv ? fjsq : fslot] <= fx_v ? fo0 : fuo[15:0]; sun[fjv ? fjsq : fslot] <= 1'b1; sci[fjv ? fjsq : fslot] <= 1'b0; sp[fjv ? fjsq : fslot] <= fprog; sv[fjv ? fjsq : fslot] <= 1'b1; se_v[fjv ? fjsq : fslot] <= 1'b0;
             if (fjv) sl[fjsq] <= 16'(sx[fjsq] - ft);
             else begin sx[fslot] <= fcn; su[fslot] <= fcn - {23'd0, fdsc.mb}; sl[fslot] <= 16'(fcn - ft); fslot <= fslot + 1'b1; end
           end
@@ -373,7 +376,9 @@ module tetrium_pu (
         F_W0: fs <= F_RD;                       // (the pattern memory's clock)
         default: begin
           fs <= F_IDLE;
-          sf[fslot] <= ft; sh[fslot] <= ft + {28'd0, fdsc.eo} + {16'd0, fdsc.us}; se[fslot] <= ft + {28'd0, fdsc.e2}; se_v[fslot] <= fdsc.e2v; sun[fslot] <= 1'b0; sl[fslot] <= {4'd0, {fn, 2'b00} - {10'd0, fm_l}}; sp[fslot] <= fprog; sv[fslot] <= 1'b1; fslot <= fslot + 1'b1;
+          sf[fslot] <= ft; sh[fslot] <= ft + {28'd0, fdsc.eo} + {16'd0, fdsc.us}; se[fslot] <= ft + {28'd0, fdsc.e2}; se_v[fslot] <= fdsc.e2v; sun[fslot] <= 1'b0; sci[fslot] <= fdsc.tl[2];
+          if (fdsc.tl[2]) begin su[fslot] <= ft + {22'd0, fdsc.mb[8:1], 2'd0}; sx[fslot] <= ft + {22'd0, fdsc.mb[8:1], 2'd0}; end
+          sl[fslot] <= {4'd0, {fn, 2'b00} - {10'd0, fm_l}}; sp[fslot] <= fprog; sv[fslot] <= 1'b1; fslot <= fslot + 1'b1;
         end
       endcase
       if (fno) fs <= F_IDLE;
@@ -428,7 +433,7 @@ module tetrium_pu (
   always_ff @(posedge clk) begin
     if (ev_rst) begin qs <= Q_IDLE; qs1 <= Q_IDLE; qs2 <= Q_IDLE; stop <= 1'b0; fin_i <= 1'b0; fin <= 1'b0; own <= 1'b0; rd_v <= 1'b0; tv <= '0; end
     else if (take) begin
-      own <= 1'b1; qs <= Q_PRO; past <= 1'b0; hc <= '0; dsc <= tdsc; pc <= tdsc.st; hd <= sh[hs]; hb <= sun[hs] ? h_ip : sf[hs]; hxb <= sun[hs] ? sx[hs] : sf[hs]; uc <= '0; he <= h_ip; ns <= !sun[hs] && (h_ip != sh[hs]); ab <= 1'b0; it <= 4'd15; stop <= 1'b0; nomore <= 1'b0; hh <= 1'b0; tv <= '0;
+      own <= 1'b1; qs <= Q_PRO; past <= 1'b0; hc <= '0; dsc <= tdsc; pc <= tdsc.st; hd <= sh[hs]; hb <= sun[hs] ? h_ip : sf[hs]; hxb <= sun[hs] ? sx[hs] : sf[hs]; uc <= '0; he <= h_ip; ns <= !sun[hs] && !sci[hs] && (h_ip != sh[hs]); ab <= 1'b0; it <= 4'd15; stop <= 1'b0; nomore <= 1'b0; hh <= 1'b0; tv <= '0;
     end
     else if (en && busy_i) begin
       qs1 <= ev_abort ? Q_IDLE : qs; qs2 <= ev_abort ? Q_IDLE : qs1; fin_i <= 1'b0; fin <= fin_i; if (fin) own <= 1'b0; rd_v <= 1'b0;
@@ -448,7 +453,7 @@ module tetrium_pu (
           if (!nh && stop && !ev_kill && sure && pc == dsc.dr && tv == 6'(6'd1 << dsc.nst)) begin qs <= Q_EPI; pc <= dsc.lpe + 1'b1; it <= last; tv <= '0; end
           if (stop && !ev_kill && tv == '0 && !hcd) hc <= hc + 3'd1;
           if (stop && tv == '0) uc <= uc + 3'd1;            // (unrolled code is never left half way: its last store comes first)
-          if (stop && !ev_kill && sure && tv == '0 && (!nh || uc == 3'd6)) begin qs <= Q_EPI; pc <= dsc.lpe + 1'b1; it <= last; end
+          if (stop && !ev_kill && sure && tv == '0 && (!nh || uc == 3'd6 || (dsc.tl[2] && !dsc.un))) begin qs <= Q_EPI; pc <= dsc.lpe + 1'b1; it <= last; end
         end
         default: begin
           if (pc != dsc.epe) pc <= pc + 1'b1;
@@ -464,7 +469,7 @@ module tetrium_pu (
       if (ev_stop) begin stop <= 1'b1; last <= ev_t; hh <= 1'b0; rd_v <= 1'b1; end
       if (ev_abort) begin qs <= Q_IDLE; fin_i <= 1'b1; fin_h <= 1'b1; fin_f <= 1'b0; ab <= 1'b1; skip <= 1'b1; end
       if (qs != Q_EPI) ec <= '0;
-      if (ev_kill && qs == Q_EPI) begin qs <= Q_EPI; pc <= dsc.lpe + 1'b1; it <= ev_t - 4'd1; fin_i <= 1'b0; ec <= '0; end
+      if (ev_kill && qs == Q_EPI && !ev_abort) begin qs <= Q_EPI; pc <= dsc.lpe + 1'b1; it <= ev_t - 4'd1; fin_i <= 1'b0; ec <= '0; end
       if (ev_kill) begin stop <= 1'b1; last <= ev_t - 4'd1; hh <= 1'b1; skip <= 1'b1; rd_v <= 1'b0; end
     end
     else rd_v <= 1'b0;

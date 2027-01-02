@@ -62,7 +62,7 @@ def check(p,T,II,E):
     for o in p.ops:                               # the pages to come are known before the next turn loads
         if o['slot']=='W' and o['sz']==3 and T[o['n']]>=II: return False
     tv=max(T.values())//II
-    if not getattr(p,'un',None):                  # back to a turn's start: a fault is known 4 steps after its uop, later turns write no more then
+    if not getattr(p,'un',None) and not getattr(p,'nh',0):   # back to a turn's start: a fault is known 4 steps after its uop, later turns write no more then
         if min(T[o['n']] for o in p.ops if o['slot']=='A')+(tm-1)*II<=max(T[o['n']] for o in p.ops if o['slot'] in 'LW')+DL: return False
     return tv<=5
 def sched(p,tries=3000,seed=1):
@@ -158,7 +158,7 @@ def assemble(p):
         if r in PR or not src: continue
         if isinstance(src,tuple):                 # a fixed count: a byte of the code which has that value (and is compared)
             hl={o for q,(o,w) in off.items() for o in range(o,o+w)}; src='-=' if src[0]=='-i' else '='; off['=']=(next(i for i,x in enumerate(tb) if x&(31 if getattr(p,'r5',0) else 255)==p.Rsrc[r][1] and i not in hl),1)
-        ld.append((first['R'+r],'R'+r,dict(l_v=1,l_b=3,l_to=off[src.strip('-')][0]>>8,l_tn=off[src.strip('-')][0]>>5&7,l_k=off[src.strip('-')][0]&31,l_dk=1,l_gw=1,l_d=ri[r],l_ln=int(src[0]=='-'))))
+        ld.append((first.setdefault('R'+r,6),'R'+r,dict(l_v=1,l_b=3,l_to=off[src.strip('-')][0]>>8,l_tn=off[src.strip('-')][0]>>5&7,l_k=off[src.strip('-')][0]&31,l_dk=1,l_gw=1,l_d=ri[r],l_ln=int(src[0]=='-'))))
     late=[]
     for v,g in p.live: 
         if isinstance(g,tuple): late.append((v,g))     # a register less a constant that came from a register
@@ -221,6 +221,45 @@ def assemble(p):
         i=0
         while 'a_v' in at(i) or d.get('a_dk') and kl(i): i+=1
         at(i).update(d); Np=max(Np,i+2)
+    # pieces of work before the loop: groups of steps in consecutive rows.  A step: (slot, fields, what it gives, what it needs);
+    # names: V variable, T0..T7 a spare place for one, K constant, G register, SR what was rotated in the row before
+    pw={}                                          # when each of them is there: (row, latency)
+    def vn_(v): return (4+int(v[1:])%4,int(v[1:])//4) if v[0]=='T' and v[1:].isdigit() else (nm(V,v),0)
+    for grp in getattr(p,'pre',[]):
+        i=0
+        while True:
+            ok_=True
+            for j,(sl,o) in enumerate(grp):
+                r=at(i+j); q=i+j
+                if sl.lower()+'_v' in r: ok_=False; break
+                if sl=='A' and 'K' in o and kl(q): ok_=False; break
+                if sl=='L' and q+DL<len(rows) and rows[q+DL].get('a_dk'): ok_=False; break
+                for v in ('v','k'):
+                    n=o.get(v)
+                    if n is None or n in PK or (v=='v' and j and grp[j-1][1].get('V')==n): continue
+                    if v=='k' and n in when: t_=when[n]+DL+2
+                    elif n in pw: t_=pw[n]
+                    else: raise SystemExit('before its value: '+n)
+                    if q<t_: ok_=False
+                if sl=='S' and o['r'] not in PR and q<when['R'+o['r']]+DL+2: ok_=False
+            if ok_: break
+            i+=1
+        for j,(sl,o) in enumerate(grp):
+            q=i+j; f=dict(o.get('f',{})); v=o.get('v'); k=o.get('k')
+            if sl=='A':
+                f.update(a_v=1)
+                if 'g' in o: f.update(a_x=1,a_k=o['g'])
+                elif k: f.update(a_k=kk(k))
+                if o.get('sr'): f.update(a_ds=3)
+                elif v: x,y=vn_(v); f.update(a_n=x,a_o=y,a_fw=int(pw[v]==q or grp[j-1][1].get('V')==v and j>0))
+                else: f.update(a_z=1)
+                if 'V' in o: x,y=vn_(o['V']); f.update(a_d=x,a_s=y); pw[o['V']]=q+1
+                else: z=ki[o['K']]; f.update(a_dk=1,a_k=f.get('a_k',0)&7|z>>3<<3 if 'g' in o else z>>3<<3,a_d=z&7); pw[o['K']]=q+2; Np=max(Np,q+2-first.get(o['K'],99)); assert 'g' in o or not k or o.get('sr')
+            elif sl=='S':
+                x,y=vn_(v); f.update(s_v=1,s_n=x,s_o=y,s_fw=int(pw[v]==q or grp[j-1][1].get('V')==v and j>0),s_r=PR.get(o['r'],ri.get(o['r'],0)),s_km=int(k is not None),s_k=kk(k),s_d=7)
+            else: x,y=vn_(v); z=ki[o['K']]; f.update(l_v=1,l_b=2,l_n=x,l_o=y,l_fw=int(pw[v]==q),l_k=kk(k),l_sz=1,l_dk=1,l_ln=z>>3,l_d=z&7); when[o['K']]=q; Np=max(Np,q+DL+2-first.get(o['K'],99))
+            at(q).update(f)
+            if o.get('V') in V: Np=max(Np,q+2)
     for n,src in p.Ksrc.items():                   # 0 - a - b out of two fixed constants (variable 0 has no value yet)
         if src[0]!='--' or n in PK: continue
         i=0

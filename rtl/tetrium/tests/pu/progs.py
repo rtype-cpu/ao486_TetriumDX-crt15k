@@ -299,4 +299,27 @@ def all_():
     p.k('bp',('g',BP)); p.k('dx',('g',DX)); p.k('si',('g',SI)); p.k('cA',('c','cA',4)); p.k('cv',('m','cA')); p.k('m1'); p.k('zero'); p.k('ff00')
     p.Rsrc={'r16':('i',16)}; p.vk=[('cnt','cv','cnt')]; p.mem=[('cnt','cA')]
     p.live=[('a',AX),('c',CX),('d',DI)]; p.epi=[(AX,'V','a'),(CX,'V','c'),(DI,'V','d')]; Q[p.name]=p
+    # ---- Magic Carpet 2: its ground, a picture with light in straight steps, 16 pixels unrolled and entered by a computed jump at any
+    # of them; a turn is one pixel, all of a row's in one go.  Position and light are 24 bits each, split over two registers.
+    # (What the registers hold behind the loop doesn't matter: the game loads them.  The upper halves of EAX and EBX are zero.)
+    p=P('mc2 ground',['U','V','L','i'],mw=1); p.nh=1; p.r5=1; p.tc0=4
+    cp=lambda k: '66035424{d0:1} 8a042b 125c24{d1:1} 0354244c 8a80 {sh:4} 127c24{d2:1} 034c2450 88'.replace('{d0:1}','24').replace('{d1:1}','26').replace('{d2:1}','32')+('07' if not k else '47%02x'%k)+' 1264243e '
+    p.code=''.join(cp(k) for k in range(3))+'{see:407} '+cp(14)+cp(15)+'83c710 6683e910 0f8f {j:4}'; t_,o_=code(p.code); p.skip=1; p.xo=0; p.xo2=len(t_); p.lim=(0x24+14*0x25)//4+1
+    for n in 'UVL': A(p,n.lower(),n,n,'d'+n,1)
+    A(p,'i','i','i','e2',1,t=2)
+    S(p,'Xa','X','U','r16',1,k='mff'); S(p,'X','X','V','r8',1,k='ff00',acc='Xa'); S(p,'Xl','Xl','L','r8',1,k='ff00')
+    L(p,'T','T',0,x='X',px='X',k='bp'); L(p,'P','P',0,x='Xl',te='T',k='sh'); W(p,'st','i','E','P',1,sz=0); W(p,'pr','i','E',None,1,sz=3)
+    q=lambda h: t_.index(bytes.fromhex(h))+len(h)//2-1
+    for k,h in (('k26','125c2426'),('k32','127c2432'),('k3e','1264243e'),('k15','88470f')): p.k(k,('so',q(h)))
+    p.k('dU',('pre',)); p.k('dV',('pre',)); p.k('dL',('pre',)); p.k('E',('pre',)); p.k('n',('pre',)); p.k('ffff',('pre',)); p.k('bp',('pre',)); p.k('sh',('c','sh',4))
+    for k in ('mff','ff00','e2','m1','two'): p.k(k)
+    p.Rsrc={'r16':None,'r8':('i',8),'r24':('-i',8)}
+    R=lambda g,t: [('A',dict(g=g,V=t))]; s_=lambda v,r,k=None,acc=0,shr=0: ('S',dict(v=v,r=r,k=k,f=dict(s_acc=acc,s_shr=shr))); sr=lambda **k: ('A',dict(sr=1,**k))
+    p.pre=[[('A',dict(k='m1',V='T6')),s_('T6','r16',shr=1),sr(K='ffff')],R(CX,'T2'),[('A',dict(g=SP,V='T4')),('A',dict(v='T4',k='two',V='T5',f=dict(a_sub=1)))],
+        [s_('T2','n0','ffff'),sr(K='n')],[('A',dict(k='n',V='i',f=dict(a_sub=1)))],[s_('i','n0','k15'),sr(V='T6'),('A',dict(v='T6',k='n',V='T7')),('A',dict(v='T7',g=DI,K='E'))],
+        R(BX,'T0'),R(DX,'T1'),[s_('T0','r16'),s_('T1','n0','ffff',acc=1),sr(V='U')],
+        [s_('T0','n0','ff00'),sr(V='T4'),s_('T4','r24'),s_('T1','r16',acc=1,shr=1),sr(V='V')],R(AX,'T3'),
+        [('L',dict(v='T5',k='k26',K='dU'))],[('L',dict(v='T5',k='k32',K='dV'))],[('L',dict(v='T5',k='k3e',K='dL'))],
+        [s_('T3','n0','ff00'),sr(V='T4'),s_('T4','r24'),s_('T2','r16',acc=1,shr=1),sr(V='L')],[('A',dict(g=BP,K='bp'))]]
+    p.epi=[]; Q[p.name]=p
     return Q
