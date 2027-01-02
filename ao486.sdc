@@ -38,3 +38,12 @@ set_false_path -from [get_registers $tet_lateadr] -to [get_registers $tet_sx]
 
 # HDMI scaler: its pixel shift register only stops during reset, and every line fills it anew
 set_false_path -from {ascal|o_reset_na} -to {ascal|o_shift[*]}
+
+# The fitter alone: the HDMI clock counts as a little tighter than it is, so that it gets its share of the good places
+# on a nearly full chip (the timing report uses the true clock). 0 switches it off.
+set over_hdmi 0.300
+if {$::quartus(nameofexecutable) == "quartus_fit" && $over_hdmi > 0} {
+  set hdmi_clk [get_clocks {pll_hdmi|pll_hdmi_inst|altera_pll_i|*[0].*|divclk}]
+  set_clock_uncertainty -add -setup -from $hdmi_clk -to $hdmi_clk $over_hdmi
+  set_clock_uncertainty -add -hold  -from $hdmi_clk -to $hdmi_clk 0.000
+}

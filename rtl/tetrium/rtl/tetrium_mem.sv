@@ -515,14 +515,18 @@ module tetrium_mem #(
   logic [35:0] fw1;
   always_comb fw1 = fwdw(1);
   // an offset match in another page (the forwarded data is wrong): the load waits
-  function automatic logic fpbad(input int k, input logic [31:12] pg_k);
-    return (w_v    && fq_w[k][0] && |w_be0 && pg_k != w_a0[31:12]) ||
-           (w_v    && fq_w[k][1] && |w_be1 && pg_k != w_a1[31:12]) ||
-           (l_st_v && fq_l[k][0] && |l_be0 && pg_k != l_a0[31:12]) ||
-           (l_st_v && fq_l[k][1] && |l_be1 && pg_k != l_a1[31:12]);
-  endfunction
-  logic fbad;
-  always_comb fbad = fpbad(0, p_a0[31:12]) || (m_two && fpbad(1, p_a4[31:12]));
+  // (one page for both words: a load over a page's end is one over a line's end, m_xline, and waits anyway; every
+  //  use of fbad asks for !m_xline)
+  logic [3:0] fqp;                     // store word offset match in either load word: {last W 1, 0, W 1, 0}
+  logic       fbad;
+  always_comb begin
+    for (int s = 0; s < 2; s++) begin
+      fqp[s]     = w_v    && (fq_w[0][s] || (m_two && fq_w[1][s])) && (s ? |w_be1 : |w_be0);
+      fqp[2 + s] = l_st_v && (fq_l[0][s] || (m_two && fq_l[1][s])) && (s ? |l_be1 : |l_be0);
+    end
+    fbad = (fqp[0] && p_a0[31:12] != w_a0[31:12]) || (fqp[1] && p_a0[31:12] != w_a1[31:12]) ||
+           (fqp[2] && p_a0[31:12] != l_a0[31:12]) || (fqp[3] && p_a0[31:12] != l_a1[31:12]);
+  end
   // lanes -> load bytes (byte k of the load is lane m_lin[1:0] + k of the word pair)
   wire [7:0]  fh8 = {fw1[35:32], fw0[35:32]};
   wire [63:0] fd8 = {fw1[31:0], fw0[31:0]};
@@ -548,7 +552,7 @@ module tetrium_mem #(
   wire [3:0]  fr_h = 4'({fr1[35:32], fr0[35:32]} >> m_lin[1:0]);
   wire [31:0] fr_d = 32'({fr1[31:0], fr0[31:0]} >> {m_lin[1:0], 3'b000});
   always_ff @(posedge clk)
-    if (!rst && m_valid && mrd && !fbad && !rx && !dsaved)
+    if (!rst && m_valid && mrd && !m_xline && !fbad && !rx && !dsaved)
       for (int k = 0; k < 4; k++)
         if (fr_m[k] && (fr_h[k] != fhit[k] || (fr_h[k] && fr_d[k*8 +: 8] != fdat[k*8 +: 8])))
           $fatal(1, "mem: offset forwarding differs from the full compare (lin %08x byte %0d)", m_lin, k);

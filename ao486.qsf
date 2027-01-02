@@ -116,9 +116,7 @@ set_global_assignment -name VERILOG_MACRO "CPU_ONLY=1"
 # ... instructions in pairs, and loaded values used as addresses a clock sooner (timing)
 set_global_assignment -name VERILOG_MACRO "NO_PAIR=1"
 set_global_assignment -name VERILOG_MACRO "NO_LATE_BASE=1"
-# The CPU at 69.23 MHz (without this line: 75). All of the core's features and the drawing unit fill 95 % of the
-# chip; at 75 MHz none of 16 seeds met both the CPU's and the HDMI clock
-set_global_assignment -name VERILOG_MACRO "CPU_69=1"
+# (VERILOG_MACRO "CPU_69=1": the CPU at 69.23 instead of 75 MHz)
 
 # A less full chip lets the CPU reach its clock.  Versions of this branch (enable the lines of one):
 #  for a CRT on the analog output only: no HDMI picture, no SVGA modes
