@@ -22,4 +22,6 @@ joy() { old rtl/soc/joystick.v joystick > $B/joy_old.v; go joy sim/shrink/tb_joy
 misc() { old sys/alsa.sv alsa | noinit > $B/alsa_old.sv; noinit < sys/alsa.sv > $B/alsa_new.sv; local c='/^module video_calc/,/^endmodule/p'
   { old sys/hps_io.sv video_calc | sed -n "$c"; sed -n "$c" sys/hps_io.sv; } | noinit > $B/calc.sv
   go misc --timescale 1ns/1ps $B/alsa_old.sv $B/alsa_new.sv $B/calc.sv sim/shrink/tb_misc.sv; }
-for p in ${@:-dma saa rate audio joy misc}; do $p; done
+rtc() { old rtl/soc/rtc.v rtc | noinit | sed -E 's,(ce_8[0-9]+hz) = ([01]);,\1 <= \2;,' > $B/rtc_old.v; { echo "\`define ROUNDS ${ROUNDS:-1500}"; cat sim/shrink/tb_rtc.sv; } > $B/tb_rtc.sv
+  go rtc $B/tb_rtc.sv $B/rtc_old.v rtl/soc/rtc.v rtl/common/rate_ce.v rtl/common/simple_ram.v; }
+for p in ${@:-dma saa rate audio joy misc rtc}; do $p; done
