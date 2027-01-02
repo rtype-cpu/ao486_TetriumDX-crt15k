@@ -57,11 +57,6 @@ set_global_assignment -name SEED 11
 # (The chip is about 95 % full; the space goes to the fitter for the CPU.)
 set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity acompr AREA
 set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity alsa AREA
-set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity aud_mix_top AREA
-set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity audio_out AREA
-set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity DC_blocker AREA
-set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity IIR_filter AREA
-set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity iir_filter_tap AREA
 set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity i2s AREA
 set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity spdif AREA
 set_global_assignment -name OPTIMIZATION_TECHNIQUE -entity cdda AREA

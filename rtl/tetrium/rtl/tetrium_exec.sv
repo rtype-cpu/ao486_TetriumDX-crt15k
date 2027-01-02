@@ -357,6 +357,16 @@ module tetrium_exec #(
     output logic [15:0] f_fds
 );
 `include "tetrium_dk.svh"
+  // (the operations of Build's and Quake's fixed pieces: none with the drawing unit in their place)
+`ifdef NOLOOPS
+`ifdef NOLOOPS_Q
+  localparam logic DKL = 1'b1;
+`else
+  localparam logic DKL = 1'b0;
+`endif
+`else
+  localparam logic DKL = 1'b1;
+`endif
   genvar i;
 `include "tetrium_pair.svh"
   rider_t mr, er;                      // the rider in M / in E
@@ -775,7 +785,7 @@ module tetrium_exec #(
       E_CBW: begin n_p0_en = 1'b1; n_p0_r = 3'd0; n_p0_be = (m_sz == 2'd2) ? 3'b100 : 3'b010; end
       // CWD: DX <- sign(AX);  CDQ: EDX <- sign(EAX)
       E_CWD: begin n_p0_en = 1'b1; n_p0_r = 3'd2; n_p0_be = m_wbe; end
-      E_ROR16, E_ADDSBB: begin n_p1_be = 3'b111; n_p1_sp = 1'b1; end
+      E_ROR16, E_ADDSBB: if (DKL) begin n_p1_be = 3'b111; n_p1_sp = 1'b1; end
       E_IN:  if (m_d1 == D_ACC) begin n_p0_r = 3'd0; n_p0_be = m_w ? m_wbe : 3'b001; end
       E_JFAR, E_IRET, E_LDCS: begin n_sw_en = 1'b1; n_sw_r = 3'd1; end
       // XADD r, r with one register: the sum is written last
@@ -833,8 +843,8 @@ module tetrium_exec #(
       E_BTADR: begin n_rk = 2'd3; n_xk = 8'h20; end
       E_BSF:   begin n_rk = 2'd3; n_xk = 8'h40; end
       E_BSWAP: begin n_rk = 2'd3; n_xk = 9'h80; end
-      E_DK:    begin n_rk = 2'd3; n_xk = 9'h100; end
-      E_ADDSBB: begin n_rk = 2'd3; n_xk = 10'h200; end
+      E_DK:    if (DKL) begin n_rk = 2'd3; n_xk = 9'h100; end
+      E_ADDSBB: if (DKL) begin n_rk = 2'd3; n_xk = 10'h200; end
       default: ;
     endcase
   end
@@ -1909,7 +1919,7 @@ module tetrium_exec #(
           {32{c_xk[9] && ar[2]}} |                                                              // ADDSBB
           ({32{c_xk[8]}} & (op[5] ? {24'h0, A[6:0], B[7:0] != 8'hFF} : op[4] ? {24'h0, A[3:0], 4'h0} : {A[15:0], 16'h0})) |   // DK
           ({32{c_xk[7]}} & {A[7:0], A[15:8], A[23:16], A[31:24]});                              // BSWAP
-    x1 = (eop == E_ADDSBB) ? ar[34:3] : (eop == E_ROR16) ? {A[15:0], A[31:16]} : (eop == E_MUL) ? ((sz == 2'd2) ? mp[63:32] : {16'h0, mp[31:16]}) : drem[31:0];
+    x1 = (DKL && eop == E_ADDSBB) ? ar[34:3] : (DKL && eop == E_ROR16) ? {A[15:0], A[31:16]} : (eop == E_MUL) ? ((sz == 2'd2) ? mp[63:32] : {16'h0, mp[31:16]}) : drem[31:0];
   end
   // system register reads (SMSW SLDT STR SGDT SIDT, MOV r,CRn / DRn / TRn, CPUID): two E
   // cycles, the value registered in the first (keeps these sources off the result mux)
@@ -1999,7 +2009,7 @@ module tetrium_exec #(
       // (XCHG: only the store of a piece of Build's loops that also moves ESI into ECX)
       E_FZ, E_XCHG: begin {n_of, n_sf, n_zf, n_af, n_pf, n_cf} = fzf; f_we = !dk.v ? {9{eop == E_FZ}} & 9'b1_0001_1111 : {dk.fwe[0], 3'b000, {2{dk.fwe[1]}}, dk.fwe[2], dk.fwe[1], dk.fwe[0]}; end
       // ADC DL,DL with the carry of CMP x,FF; SHL r,16; SHL DL,4 (its flags are never the piece's last)
-      E_DK:
+      E_DK: if (DKL)
         if (dk.fe) begin
           n_cf = op[5] ? A[7] : A[16]; n_of = op[5] ? (A[7] ^ A[6]) : (A[16] ^ A[15]); n_af = A[3];
           f_we = {8'b1_0000_000, 1'b1}; f_we[2] = op[5]; sres = 1'b1;
@@ -2007,8 +2017,8 @@ module tetrium_exec #(
           {n_of, n_sf, n_zf, n_af, n_pf, n_cf} = fzf;
           f_we = {dk.fwe[0], 3'b000, {2{dk.fwe[1]}}, dk.fwe[2], dk.fwe[1], dk.fwe[0]};
         end
-      E_ADDSBB: begin n_cf = ar[2]; n_af = ar[2]; n_sf = ar[2]; n_zf = !ar[2]; n_pf = 1'b1; n_of = 1'b0; f_we = 9'b1_0001_1111; end
-      E_ROR16: begin {n_of, n_sf, n_zf, n_af, n_pf, n_cf} = fzf; n_cf = A[15]; n_of = A[15] ^ A[14]; f_we = 9'b1_0001_1111; end
+      E_ADDSBB: if (DKL) begin n_cf = ar[2]; n_af = ar[2]; n_sf = ar[2]; n_zf = !ar[2]; n_pf = 1'b1; n_of = 1'b0; f_we = 9'b1_0001_1111; end
+      E_ROR16: if (DKL) begin {n_of, n_sf, n_zf, n_af, n_pf, n_cf} = fzf; n_cf = A[15]; n_of = A[15] ^ A[14]; f_we = 9'b1_0001_1111; end
       E_BSF: begin n_zf = bs_zero; f_we = 9'b0_0000_1000; end
       E_INC, E_DEC: begin {n_af, n_of} = ar[1:0]; f_we = 9'b1_0000_0100; sres = 1'b1; end
       E_SHIFT, E_SHXD: begin
