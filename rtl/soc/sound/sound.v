@@ -208,40 +208,23 @@ always @(posedge clk) begin
 	end
 end
 
-wire [7:0] saa1_l,saa1_r;
-wire [7:0] saa2_l,saa2_r;
+wire [8:0] cms_l, cms_r;
 `ifdef NO_CMS
-assign {saa1_l, saa1_r, saa2_l, saa2_r} = 32'd0;
+assign {cms_l, cms_r} = 18'd0;
 `else
-saa1099 ssa1
+saa1099_x2 saa
 (
 	.clk_sys(clk),
 	.ce(ce_saa),
 	.rst_n(rst_n & cms_en),
-	.cs_n(~(cms_wr && (address[2:1] == 0))),
+	.wr(write & cms_wr & ~address[2]),
+	.chip(address[1]),
 	.a0(address[0]),
-	.wr_n(~write),
 	.din(writedata),
-	.out_l(saa1_l),
-	.out_r(saa1_r)
-);
-
-saa1099 ssa2
-(
-	.clk_sys(clk),
-	.ce(ce_saa),
-	.rst_n(rst_n & cms_en),
-	.cs_n(~(cms_wr && (address[2:1] == 1))),
-	.a0(address[0]),
-	.wr_n(~write),
-	.din(writedata),
-	.out_l(saa2_l),
-	.out_r(saa2_r)
+	.out_l(cms_l),
+	.out_r(cms_r)
 );
 `endif
-
-wire [8:0] cms_l = {1'b0, saa1_l} + {1'b0, saa2_l};
-wire [8:0] cms_r = {1'b0, saa1_r} + {1'b0, saa2_r};
 
 //------------------------------------------------------------------------------ output mixer
 
