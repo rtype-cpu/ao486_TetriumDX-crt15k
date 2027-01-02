@@ -176,6 +176,16 @@ def all_():
     p.k('s',('c','s',4)); p.k('two',('i',2)); p.k('m1',('i',-1)); p.k('m3f',('i',0x3f)); p.k('mfc0',('i',0xfc0)); p.k('si',('g',SI)); p.k('axh',('g0',AX)); p.k('bxh',('g0',BX))
     p.Rsrc={'r26':('i',26),'r4':('i',4)}; p.live=[('e2',BP),('edi',DI)]; p.cnt='cnt'; p.floor=1; p.blive=[('PK',DX)]
     p.epi=[(BP,'V','e2'),(DI,'V','edi'),(CX,'X','X1'),(AX,'T','T1','axh'),(BX,'T','T2','bxh'),(DX,'XT','X2','PK',None)]; Q[p.name]=p
+    # ---- Rise of the Triad: floors, two pixels a turn (Doom's for a texture of 128 x 128, every dot stored by itself)
+    p=P('rott floor',['e1','e2','edi','cnt'],t8=1,mw=2)
+    p.code='0fa4e917 0fa4e907 81c5 {s:4} 8807 81e1ff3f0000 0fa4ea17 0fa4ea07 81c5 {s:4} 885f {o:1} 81e2ff3f0000 8a040e 83c702 8a1c16 ff0d {ca:4} 8a00 8a1b 75 {j:1}'
+    A(p,'e1','e1','e2','s',1); A(p,'e2','e2','e1','s'); A(p,'edi','edi','edi','two',1); A(p,'cnt','cnt','cnt','m1',1,t=2)
+    for i,e,d in ((1,'e2',1),(2,'e1',0)): S(p,f'Xa{i}',f'Xa{i}',e,'r25',d,shr=1); S(p,f'X{i}',f'X{i}',e,'r2',d,k='m3f80',acc=f'Xa{i}')
+    for i,h in ((1,'axh'),(2,'bxh')): L(p,f'T{i}',f'T{i}',0,x=f'X{i}',k='si'); L(p,f'P{i}',f'P{i}',0,te=f'T{i}',k=h)
+    W(p,'s1','edi',None,'P1',1,1,kz=1,sz=0); W(p,'s2','edi','o','P2',1,1,sz=0); p.probe_s=1
+    p.k('s',('c','s',4)); p.k('o',('s','o')); p.k('two',('i',2)); p.k('m1',('i',-1)); p.k('m3f80',('--','m3e80','mhi')); p.k('si',('g',SI)); p.k('axh',('g0',AX)); p.k('bxh',('g0',BX))
+    p.Rsrc={'r25':None,'r2':('i',2)}; p.live=[('e2',BP),('edi',DI)]; p.cnt='cnt'; p.blive=[('P1',AX),('P2',BX)]
+    p.epi=[(BP,'V','e2'),(DI,'V','edi'),(AX,'T','P1','axh'),(BX,'T','P2','bxh'),(CX,'X','X1'),(DX,'X','X2')]; Q[p.name]=p
     # ---- FastDoom / Heretic / Hexen columns: one pixel a turn (unrolled code: a count)
     p=P('fast col',['e','d'],t8=1,mw=2); p.code='{dk:4}'
     A(p,'e','e','e','cx',1); A(p,'d','d','d','sd',1,t=3); S(p,'X','X','e','r25',0,shr=1)

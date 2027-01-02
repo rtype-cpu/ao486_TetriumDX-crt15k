@@ -40,6 +40,9 @@ def ref(name,g,c,m,N):
         elif name=='doom floor':
             f=lambda v:(v>>4&0xfc0)|v>>26
             cx=f(bp); dx=hi(dx,b(bx)); bp=(bp+c['s'])&M; w(di,dx,2); dx=f(bp); di=(di+2)&M; bp=(bp+c['s'])&M; ax=lo(ax,b(si+cx)); bx=lo(bx,b(si+dx)); n=d(c['ca'])-1; w(c['ca'],n,4); dx=lo(dx,b(ax)); end=n==0
+        elif name=='rott floor':
+            f=lambda v:(v>>2&0x3f80)|v>>25
+            cx=f(bp); bp=(bp+c['s'])&M; m[di]=ax&255; dx=f(bp); bp=(bp+c['s'])&M; m[di+c['o']]=bx&255; ax=lo(ax,b(si+cx)); di=(di+2)&M; bx=lo(bx,b(si+dx)); n=d(c['ca'])-1; w(c['ca'],n,4); ax=lo(ax,b(ax)); bx=lo(bx,b(bx)); end=n==0
         elif name=='fast col':
             dx=(dx+cx)&M; w(di+c['dk'],b((ax&~255)|b(si+(dx>>25))),1); c=dict(c,dk=c['dk']-80); end=c['dk']<0
         elif name=='quake depth':
@@ -74,6 +77,7 @@ def case(name,N,R):
     elif name=='duke slope': c=dict(n=26,n2=20,m=0x3f,a=1,t=TEX,d=0,ca=0x6f000); g[SP]=0x70000+4*N; g[BP]=DST; g[BX]=g[SI]; g[DX]=g[DI]; g[AX]=rb(32); [m.__setitem__(slice(0x70000+4*i,0x70004+4*i),struct.pack('<I',PAL+256*rb(4)-0)) for i in range(N+1)]
     elif name=='doom wall': c=dict(s=rb(32),c=25,o=80,d=160,ca=0x6f000); g[SI]=TEX+rb(12); g[DI]=DST; g[AX]=PAL+rb(8); g[BX]=(g[AX]&~255)|rb(8)
     elif name=='doom floor': c=dict(s=rb(32),ca=0x6f000); g[SI]=TEX; g[DI]=DST; g[AX]=PAL+rb(8); g[BX]=(g[AX]&~255)|rb(8)
+    elif name=='rott floor': c=dict(s=rb(32),o=1,ca=0x6f000); g[SI]=TEX; g[DI]=DST; g[AX]=PAL+rb(8); g[BX]=(g[AX]&~255)|rb(8)
     elif name=='fast col': c=dict(dk=80*(N-1)); g[SI]=TEX; g[DI]=DST; g[AX]=PAL
     elif name=='quake depth': c=dict(n=16,m=0xffff0000,d=4,a=8); g[DI]=DST; g[CX]=N
     elif name=='quake light': c=dict(tb=PAL); g[SI]=TEX; g[DI]=DST-TEX; g[CX]=N; g[DX]&=0x3fff; g[BP]=rb(9)

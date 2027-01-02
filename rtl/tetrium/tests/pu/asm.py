@@ -153,6 +153,8 @@ def assemble(p):
         elif src[0] in('g','g0','g6'): ad.append(dict(a_v=1,a_z=1,a_x=1,a_dk=1,a_k=src[1]|(i>>3)<<3,a_d=i&7,a_bf=int(src[0]=='g0'),a_sel=int(src[0]=='g6')))
     for r,src in p.Rsrc.items():
         if r in PR or not src: continue
+        if isinstance(src,tuple):                 # a fixed count: a byte of the code which has that value (and is compared)
+            hl={o for q,(o,w) in off.items() for o in range(o,o+w)}; src='='; off['=']=(next(i for i,x in enumerate(tb) if x==p.Rsrc[r][1] and i not in hl),1)
         ld.append((first['R'+r],'R'+r,dict(l_v=1,l_b=3,l_to=off[src.strip('-')][0]>>8,l_tn=off[src.strip('-')][0]>>5&7,l_k=off[src.strip('-')][0]&31,l_dk=1,l_gw=1,l_d=ri[r],l_ln=int(src[0]=='-'))))
     late=[]
     for v,g in p.live: 
@@ -212,6 +214,12 @@ def assemble(p):
         i=0
         while 'a_v' in at(i) or d.get('a_dk') and kl(i): i+=1
         at(i).update(d); Np=max(Np,i+2)
+    for n,src in p.Ksrc.items():                   # 0 - a - b out of two fixed constants (variable 0 has no value yet)
+        if src[0]!='--' or n in PK: continue
+        i=0
+        while any('a_v' in at(i+j) for j in (0,1,3)) or 's_v' in at(i+2) or kl(i+3): i+=1
+        at(i).update(dict(a_v=1,a_z=1,a_sub=1,a_k=kk(src[1]),a_d=0)); at(i+1).update(dict(a_v=1,a_n=0,a_fw=1,a_sub=1,a_k=kk(src[2]),a_d=0))
+        at(i+2).update(dict(s_v=1,s_n=0,s_fw=1,s_r=3,s_k=0,s_d=7)); at(i+3).update(dict(a_v=1,a_ds=3,a_dk=1,a_k=ki[n],a_d=ki[n]&7)); Np=max(Np,i+5-first[n])
     for v,(r0,k0) in late:
         kr=max(i for i,x in enumerate(rows) if x.get('a_dk') and x.get('a_d')==ki[k0]); i=kr+1
         while 'a_v' in at(i) or 'a_v' in at(i+1): i+=1
