@@ -8,7 +8,7 @@ from fields import pack,W
 M=0xffffffff
 ALL='duke wall,duke holes,duke floor,duke slope,doom wall,doom floor,quake depth,df wall,df plain,df floor,descent v2'
 BIG=int(os.environ.get('BIG','0')); PW,RW=(5,10) if BIG else (4,9); NP,NR=1<<PW,1<<RW; DB=NR-(4<<PW)
-if BIG: ALL+=',wh wall,wh floor,wh sprite,wh holes,duke col,duke sprite'      # (the last two: Witchaven's extras too)
+if BIG: ALL+=',wh wall,wh floor,wh sprite,wh holes,duke col,duke sprite,tw col'      # (the last two: Witchaven's extras too)
 def rom(names):
     Q=progs.all_(); um=[0]*NR; pm=[(M<<42)|M]*NR; cm=[0]*(NP<<8); row=0; pat=NP; info={}
     for i,n in enumerate(names):

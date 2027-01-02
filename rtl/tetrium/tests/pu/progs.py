@@ -137,6 +137,12 @@ def all_():
     L(p,'T','T',0,x='X',k='si'); L(p,'P','P',0,x='X',te='T',k='bp'); W(p,'st','edi',None,'P',1,kz=1,sz=0,m=1); W(p,'pr','edi',None,None,1,sz=3,kz=1)
     p.k('ax',('g',AX)); p.k('bp',('g',BP)); p.k('si',('g',SI)); p.k('a',('c','a',4)); p.k('e2',('i',1)); p.Rsrc={'n':'n'}; p.live=[('edx',DX),('edi',DI),('ecx',CX)]
     p.epi=[(DX,'V','edx'),(DI,'V','edi'),(CX,'V','ecx'),(BX,'XT','X','P',None)]; Q[p.name]=p      # (BL after a clear pixel: the palette's byte, not FF; not read)
+    # ---- TekWar: a wall's single column (the floors, sprites and wider walls are Witchaven's)
+    p=P('tw col',['edx','edi','ecx'],t8=1,mw=2); p.code='8bda c1eb {n:1} 81c7 {a:4} 8a1c1e 81c2 {i:4} 49 8a83 {p:4} 8807 75 {j:1}'
+    A(p,'edx','edx','edx','i',1,cw=1); A(p,'edi','edi','edi','a',1); A(p,'ecx','ecx','ecx','m1',1,t=2,cf=1,after=['edx']); S(p,'X','X','edx','n',1,shr=1)
+    L(p,'T','T',0,x='X',k='si'); L(p,'P','P',0,x='X',te='T',k='p'); W(p,'st','edi',None,'P',0,kz=1,sz=0); W(p,'pr','edi',None,None,0,sz=3,kz=1)
+    p.k('axh',('g0',AX)); p.k('i',('c','i',4)); p.k('p',('c','p',4)); p.k('si',('g',SI)); p.k('a',('c','a',4)); p.k('m1',('i',-1)); p.Rsrc={'n':'n'}; p.live=[('edx',DX),('edi',DI),('ecx',CX)]
+    p.epi=[(DX,'V','edx'),(DI,'V','edi'),(CX,'V','ecx'),(BX,'XT','X','T',None),(AX,'T','P','axh')]; Q[p.name]=p
     # ---- slopes: one pixel a turn
     p=P('duke slope',['esi','edi','ebp','esp','cnt'])
     p.code='c1eb {n:1} 03f1 c1ea {n2:1} 81e3 {m:4} 03f8 81c5 {a:4} 8a9413 {t:4} 8b9c24 {d:4} 83ec04 8a0413 8bde 884500 8bd7 ff0d {ca:4} 75 {j:1}'
