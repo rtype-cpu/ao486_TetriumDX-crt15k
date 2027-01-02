@@ -202,6 +202,13 @@ def all_():
         p.Rsrc={'r16':('i',16)}; p.live=[('e',DX),('d','dk')]; p.es=('e','r16','m')
         p.guards=[(BX,'e',[('r16','m',0)]),('zero',SI,[('r16',None,1)])]
         p.epi=[(DX,'V','e'),(AX,'T','P' if sh else 'T','axh'),(BX,'XS',6)]; Q[p.name]=p
+    # its sprites (z8 in unrolled code: 0 is the clear pixel.  AL after a clear pixel isn't what the code leaves: POPA follows)
+    p=P('df sprite',['e','d'],t8=1,mw=1); p.code='33c0 0fa4d010 8a5c0500 03d1 0adb 74 {jd:1} 8a03 88 {mr:1}'; p.mrm=0x07; p.un=(20,80,0,80); p.z8=1
+    A(p,'e','e','e','cx',1); A(p,'d','d','d','sd',1,t=3); S(p,'X','X','e','r16',1,shr=1); L(p,'T','T',0,x='X',k='bp'); L(p,'P','P',0,te='T',k='bxh')
+    W(p,'st','d','di','P',1,sz=0,m=1); W(p,'pr','d','di',None,1,sz=3)
+    p.k('cx',('g',CX)); p.k('bp',('g',BP)); p.k('bxh',('g0',BX)); p.k('di',('g',DI)); p.k('sd',('i',-80)); p.k('dk',('dd',))
+    p.Rsrc={'r16':('i',16)}; p.live=[('e',DX),('d','dk')]
+    p.epi=[(DX,'V','e'),(AX,'XT','X','P',None),(BX,'T','T','bxh')]; Q[p.name]=p
     p=P('df floor',['u','c','d','z'],mw=1); p.code='8a042b 0fa4f316 0fa4f306 8a00 23d9 03f7 88 {mr:1}'; p.mrm=0x02; p.un=(19,0x3e80,0xbb7f,110)
     A(p,'u','u','u','di',1); A(p,'c','c','d','m3e80',1,cw=1); A(p,'d','d','c','wr4',sel=1,after=['c']); A(p,'z','z','d','zero',1,t=2)
     S(p,'Xa','Xa','u','r26',1,k='m3f'); S(p,'X','X','u','r4',1,k='mm',acc='Xa')

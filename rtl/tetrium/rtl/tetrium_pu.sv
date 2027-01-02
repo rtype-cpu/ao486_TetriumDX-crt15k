@@ -504,6 +504,8 @@ module tetrium_pu (
   // (small memories, one for each reader; what was written in the last clock isn't there yet: the programs never ask for it)
   logic [31:0] va_q, vs_q, vl_q, vw_q, ka_q, ks_q, kl_q, kw_q, xm_q;
   logic [8:0]  bt_rq;
+  logic [7:0]  tc;                             // the clear pixel's value: FF, or 0 (Dark Forces)
+  always_ff @(posedge clk) tc <= {8{!(dsc.un ? dsc.z8 : dsc.tl[0])}};
   logic [7:0]  ba_q;
   logic [35:0] w_b;
   logic        v_we, x_we;
@@ -521,7 +523,7 @@ module tetrium_pu (
   tetrium_pum #(.DW(32)) u_ks  (.clk, .we(k_we), .waddr(kwa), .wdata(kwd), .raddr(x.s_k), .rdata(ks_q));      // (whole ones only)
   tetrium_pum #(.DW(32)) u_kl  (.clk, .we(k_we), .waddr(kwa), .wdata(kwd), .raddr(x.l_k), .rdata(kl_q));
   tetrium_pum #(.DW(32)) u_kw  (.clk, .we(k_we), .waddr(kwa), .wdata(kwd), .raddr(x.w_k), .rdata(kw_q));
-  tetrium_pum #(.DW(9))  u_bt  (.clk, .we(b_we && bbe[0]), .waddr(bwa), .wdata({mdat[7:0] != 8'hFF, bwd[7:0]}), .raddr(xl_t), .rdata(bt_rq));
+  tetrium_pum #(.DW(9))  u_bt  (.clk, .we(b_we && bbe[0]), .waddr(bwa), .wdata({mdat[7:0] != tc, bwd[7:0]}), .raddr(xl_t), .rdata(bt_rq));
   tetrium_pum #(.DW(8))  u_ba  (.clk, .we(b_we && bbe[0]), .waddr(bwa), .wdata(bwd[7:0]), .raddr(xa_b), .rdata(ba_q));
   tetrium_pum #(.DW(9))  u_bw0 (.clk, .we(b_we && bbe[0]), .waddr(bwa), .wdata({bas || lq3.ne, bwd[7:0]}),   .raddr(xw_b), .rdata(w_b[8:0]));
   tetrium_pum #(.DW(9))  u_bw1 (.clk, .we(b_we && bbe[1]), .waddr(bwa), .wdata({bas || lq3.ne, bwd[15:8]}),  .raddr(xw_b), .rdata(w_b[17:9]));
@@ -620,7 +622,7 @@ module tetrium_pu (
   logic [8:0]  l_t, mdq;
   wire  [3:0]  dr4 = {w_b[35], w_b[26], w_b[17], w_b[8]};
   logic [7:0]  lh [4];                          // the byte drawn last, after each turn (Witchaven: stays in AL, and not every turn draws)
-  always_ff @(posedge clk) if (en) mdq <= {mdat[7:0] != 8'hFF, mdat[7:0]};
+  always_ff @(posedge clk) if (en) mdq <= {mdat[7:0] != tc, mdat[7:0]};
   always_comb begin
     case (x.l_b)
       2'd0:    l_x = '0;
@@ -629,7 +631,7 @@ module tetrium_pu (
       default: l_x = hb;
     endcase
     l_t = (x.l_tf && !xlp) ? {1'b1, w_b[35], w_b[26], w_b[17], w_b[8], 4'd0} :   // (behind the loop: which pixels were drawn)
-          (x.l_tf && x.l_te) ? {mdat[7:0] != 8'hFF, mdat[7:0]} : x.l_tf ? mdq : bt_rq;      // (a byte just loaded, one a clock old)
+          (x.l_tf && x.l_te) ? {mdat[7:0] != tc, mdat[7:0]} : x.l_tf ? mdq : bt_rq;      // (a byte just loaded, one a clock old)
     if ((x.l_te || (x.l_tf && xlp)) && x.l_b != 2'd3 && !x.l_dk) l_x[7:0] = l_t[7:0];
 `ifdef PU_BIG
     if (!xlp && x.l_h) l_x[7:0] = lh[xl_tn[1:0]];
