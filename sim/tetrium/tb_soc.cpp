@@ -230,7 +230,8 @@ uint16_t mgmt_read(uint16_t a) {
 
 // ---------------------------------------------------------------- HPS init (x86_init)
 static std::string romdir = "releases";
-static std::string hdimg;
+static std::string hdimg, fdimg;
+static std::vector<uint8_t> fdd;     // -fd: a 1.44 MB floppy in A:
 static bool load_rom(const std::string &f, uint32_t at) {
     FILE *fp = fopen(f.c_str(), "rb");
     if (!fp) { printf("cannot open %s\n", f.c_str()); return false; }
@@ -252,12 +253,21 @@ static void hps_init() {
     load_rom(romdir + "/boot1.rom", 0xC0000);
     load_rom(romdir + "/boot0.rom", 0xF0000);
     ide_hps_reset();
-    // floppy A: / B: none
+    if (!fdimg.empty()) {
+        FILE *f = fopen(fdimg.c_str(), "rb"); fdd.assign(2880 * 512, 0);
+        if (!f || !fread(fdd.data(), 1, fdd.size(), f)) { printf("cannot read %s\n", fdimg.c_str()); fdd.clear(); }
+        if (f) fclose(f);
+    }
+    // floppy B: none
     for (int n = 0; n < 2; n++) {
         uint16_t b = 0xF200 + (n << 7);
         mgmt_write(b + 0, 0); mgmt_write(b + 0, 0); mgmt_write(b + 1, 1);
         mgmt_write(b + 2, 0); mgmt_write(b + 3, 0); mgmt_write(b + 4, 0);
         mgmt_write(b + 5, 0); mgmt_write(b + 6, 0); mgmt_write(b + 0xC, 0);
+        if (!n && !fdd.empty()) {
+            mgmt_write(b + 1, 0); mgmt_write(b + 2, 80); mgmt_write(b + 3, 18); mgmt_write(b + 4, 2880);
+            mgmt_write(b + 5, 2); mgmt_write(b + 0, 1);
+        }
     }
     bool hd = ide_hps_mount(0, hdimg);
     time_t t = time(nullptr);
@@ -268,11 +278,11 @@ static void hps_init() {
         bcd(tm.tm_sec), 0, bcd(tm.tm_min), 0, bcd(tm.tm_hour), 0x12, (uint8_t)(tm.tm_wday + 1),
         bcd(tm.tm_mday), bcd(tm.tm_mon + 1), bcd(tm.tm_year < 117 ? 17 : tm.tm_year - 100),
         0x26, 0x02, 0x00, 0x80, 0x00, 0x00,
-        0x11,                            // 0x10 floppy types (get_fdd_bios_type(none) = 1)
+        (uint8_t)(fdd.empty() ? 0x11 : 0x40),   // 0x10 floppy types (get_fdd_bios_type(none) = 1)
         0x00, (uint8_t)(hd ? 0xF0 : 0x00), 0x00, 0x4D, 0x80, 0x02, 0x00,
         (uint8_t)(memcfg ? 0x3C : 0xFC), (uint8_t)(hd ? 0x2F : 0x00), 0x00,
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-        0x00,                            // 0x2D boot sequence
+        (uint8_t)(fdd.empty() ? 0x00 : 0x20),   // 0x2D boot sequence (20h: A: first)
         0x00, 0x00, 0x00, (uint8_t)(memcfg ? 0x3C : 0xFC), 0x20, 0x00,
         (uint8_t)(memcfg ? 0x00 : 0x80), (uint8_t)(memcfg ? 0x00 : 0x0E), 0x00, 0x20, 0x00, tr, 0x00,
         0x00, 0x00, 0x02, 0x00, 0x00 };
@@ -283,6 +293,14 @@ static void hps_init() {
     for (int i = 0; i < 16; i++) tick();
     top->reset = 0;
     mchk_init();
+}
+
+static void fdd_poll(int req) {          // the HPS moves one sector per request (1: to the PC, 2: to the disk)
+    if (!req || fdd.empty()) return;
+    uint32_t at = (mgmt_read(0xF200) & 0x7FFF) * 512u;
+    if (at + 512 > fdd.size()) { printf("floppy: sector %u out of range\n", at / 512); return; }
+    for (int i = 0; i < 512; i++)
+        if (req & 1) mgmt_write(0xF20F, fdd[at + i]); else fdd[at + i] = mgmt_read(0xF20F);
 }
 
 static void save_ppm(const std::string &fn) {
@@ -526,6 +544,7 @@ int main(int argc, char **argv) {
         std::string a = argv[i];
         if (a == "-rom" && i + 1 < argc) romdir = argv[++i];
         else if (a == "-hd" && i + 1 < argc) hdimg = argv[++i];
+        else if (a == "-fd" && i + 1 < argc) fdimg = argv[++i];
         else if (a == "-mhz" && i + 1 < argc) mhz = atof(argv[++i]);
         else if (a == "-cdiv" && i + 1 < argc) cdiv = atoi(argv[++i]) & 3;
         else if (a == "-cdivsw" && i + 1 < argc) cdivsw = atoll(argv[++i]);
@@ -578,6 +597,7 @@ int main(int argc, char **argv) {
     while (!quit && !Verilated::gotFinish() && (!maxcyc || (long long)cyc < maxcyc)) {
         for (int k = 0; k < 4096; k++) {
             tick();
+            if ((cyc & 2047) == 1024) fdd_poll(top->fdd_request);
             if ((cyc & 2047) == 0) ide_hps_poll(top->ide0_request);   // the HPS polls every ~60 us
             if (!top->ps2_reset_n) { printf("keyboard controller reset\n"); hps_init(); }
         }
