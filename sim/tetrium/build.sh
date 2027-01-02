@@ -25,7 +25,7 @@ FROM=$(realpath $T/gen/fpu_rom.hex); FDISP=$(realpath $T/gen/fpu_disp.hex); FKON
 FPU=${FPU:-1}   # TetriumDX (0: TetriumSX)
 CORE="$T/gen/tetrium_pkg.sv $T/tetrium_prims.sv $T/tetrium_fetch.sv $T/tetrium_decode.sv
       $T/tetrium_agu.sv $T/tetrium_mem.sv $T/tetrium_exec.sv $T/tetrium_wb.sv
-      $T/tetrium_biu.sv $T/tetrium_fpu.sv $T/tetrium_core.sv $T/tetrium_mmu.sv $T/tetrium_top.sv"
+      $T/tetrium_biu.sv $T/tetrium_fpu.sv $T/tetrium_core.sv $T/tetrium_mmu.sv $T/tetrium_pu.sv $T/tetrium_top.sv"
 # sim copies of SoC sources (see simfix.py)
 python3 $S/simfix.py $A/system.v $O/system_sim.v > /dev/null
 python3 $S/simfix.py $A/soc/vga.v $O/vga_sim.v ce_video > /dev/null

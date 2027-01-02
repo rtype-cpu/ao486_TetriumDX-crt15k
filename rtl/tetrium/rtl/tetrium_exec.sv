@@ -56,9 +56,20 @@ module tetrium_exec #(
     input  logic [31:0] m_off,
     input  logic        m_spw, input logic [31:0] m_spv,
     input  logic        m_siw, input logic [31:0] m_siv,
+    input  logic        m_pu, m_puf,    // the drawing unit's uop (tetrium_agu): its store's bytes and data; its last one
+    input  logic [3:0]  m_pbe,
+    input  logic [31:0] m_pwd,
+    output logic        e_pu, e_puf,    // it ends in this cycle; it faulted (nothing is raised: the unit goes back a turn)
+    output logic        pu_ok, pu_irq,
     input  logic        m_diw, input logic [31:0] m_div,
     input  logic [5:0]  m_fzf,
+    input  logic [17:0] m_dk,           // piece of Build's loops (tetrium_dk.svh, dkw_t)
+    output logic        e_cf,
     output logic        e_fzok,
+    input  logic [52:0] m_rid,          // rider (tetrium_pair.svh)
+    output logic        e_prok,         // pairs allowed
+    output logic [31:12] e_clp,         // the page of the code segment limit
+    output logic        retire2,        // the instruction retired had a rider (testbench)
     input  logic        m_cxw, input logic [31:0] m_cxv,
     input  logic [31:0] m_tgt,
     input  logic        m_teq,          // m_tgt == m_ptgt (from A)
@@ -242,6 +253,7 @@ module tetrium_exec #(
     output logic        w_hhi,
     output logic [7:0]  w_wlo,
     output logic [7:0]  w_whi,
+    output logic [7:0]  w_wx,           // w_wlo | w_whi, registered
     output logic        w_nwlo,         // CR0.NW && w_hlo / w_hhi (E9: a W register, not cr0 -> W)
     output logic        w_nwhi,
     // to W stage
@@ -249,6 +261,7 @@ module tetrium_exec #(
     output logic [31:0] w_lin,
     output logic [31:2] w_lin4,
     output logic [1:0]  w_sz,
+    output logic [3:0]  w_bm,         // its bytes
     output logic [31:0] w_data,
     output logic        w_two,
     output logic        w_nowr,         // the W store writes nothing (accessed bit already set, ARPL no change)
@@ -343,7 +356,11 @@ module tetrium_exec #(
     output logic [31:0] f_fdp,
     output logic [15:0] f_fds
 );
+`include "tetrium_dk.svh"
   genvar i;
+`include "tetrium_pair.svh"
+  rider_t mr, er;                      // the rider in M / in E
+  assign  mr = m_rid;
   // ================================================================ architectural state
   logic [31:0] g [8];
   logic [15:0] s [6];
@@ -437,11 +454,14 @@ module tetrium_exec #(
   logic [7:0]  op, modrm;
   logic [31:0] ip_start, ip_next, ptgt, tgt;
   logic        tbad;
+  logic        rtbad;                  // a Jcc rider's target is (it does not run if taken: to itself)
   logic [31:0] imm;
   logic [31:0] spv, siv, divv, cxv;
   logic        fzq;             // second uop of a fused pixel (siw: EBX, diw: EDX)
   logic        foq, fodx;       // piece of the original Doom's loops (siw: EBP; fodx: cxv into EDX)
   logic [5:0]  fzf;
+  dkw_t        dk;              // piece of Build's loops: its registers and flags from A
+  assign       e_cf = cf;
   logic [31:0] mdat;
   logic        ld32, ld8;
   logic [1:0]  sz;             // operand size of the uop in E: 0 byte, 1 word, 2 dword
@@ -523,10 +543,26 @@ module tetrium_exec #(
   // operand-derived special values; the logic unit is one LUT of A, B, its code and x0r)
   logic [1:0]  c_rk;           // Rn: 0 logic unit, 1 adder, 2 shifter, 3 x0c
   logic [2:0]  c_lc;           // logic unit: 0 and, 1 or, 2 xor, 3 ~A, 4 A, 5 B, 6 zero, 7 x0r
-  logic [7:0]  c_xk;           // x0c one-hot: AAD, CBW, CWD, MOVX, BT, BTADR, BSF, BSWAP
+  logic [9:0]  c_xk;           // x0c one-hot: AAD, CBW, CWD, MOVX, BT, BTADR, BSF, BSWAP, DK, ADDSBB
   logic        c_rf6, c_rf9;   // R also: the flags image / the flag-dependent value
   logic        c_swo;          // the segment register write value is not Rn
   logic [9:0]  c_x0;           // x0r one-hot (registered at E entry; the eop / size / rfix case off the result path)
+
+  // the drawing unit's uop in E
+  logic        puq, pufq, pu_flt_n;
+  logic        plkq;           // ... its look at the code: between two instructions, not one (no interrupt, no trap behind it)
+  logic [3:0]  pbe;
+  logic [31:0] pwdq;
+  always_ff @(posedge clk) begin
+    if (rst) begin puq <= 1'b0; pufq <= 1'b0; plkq <= 1'b0; end
+    else if (!hold_e) begin puq <= m_pu; pufq <= m_pu && m_puf; plkq <= m_pu && m_last && m_uw[UW_MRD_L]; pbe <= m_pbe; pwdq <= m_pwd; end
+  end
+`ifdef SIM
+  always_ff @(posedge clk) if (!rst && puq && plkq != (pwdq == 32'h4649_4E44)) $fatal(1, "exec: the unit's look isn't marked");
+`endif
+  wire   pu_flt = puq && pu_flt_n;
+  assign e_puf  = pu_flt;
+  assign pu_ok  = !tf && !(|dr7[7:0]) && !cr0[18];
 
   // ---------------------------------------------------------------- M-stage operand fetch
   wire [6:0] m_eop  = m_uw[UW_EOP_L +: UW_EOP_W];
@@ -545,13 +581,19 @@ module tetrium_exec #(
   always_comb begin
     for (int i = 0; i < 8; i++) ge[i] = gm[i];
     if (v && spw) ge[4] = spv;
-    if (v && siw && !fzq && !foq) ge[6] = siv;
-    if (v && siw && foq) ge[5] = siv;
-    if (v && fodx) ge[2] = cxv;
-    if (v && diw && !fzq) ge[7] = divv;
-    if (v && siw && fzq) ge[3] = siv;
-    if (v && diw && fzq) ge[2] = divv;
+    if (v && ((siw && !fzq && !foq) || dk.s6)) ge[6] = siv;
+    if (v && ((siw && foq) || dk.s5)) ge[5] = siv;
+    if (v && (fodx || dk.c2)) ge[2] = cxv;
+    if (v && ((diw && !fzq) || dk.d7)) ge[7] = divv;
+    if (v && ((siw && fzq) || dk.s3)) ge[3] = siv;
+    if (v && ((diw && fzq) || dk.d2)) ge[2] = divv;
     if (v && cxw) ge[1] = cxv;
+    if (v && dk.c0) ge[0] = cxv;
+    if (v && dk.d6) ge[6] = divv;
+    if (v && dk.d5) ge[5] = divv;
+    if (v && dk.c5) ge[5] = cxv;
+    if (v && dk.hb) ge[3][15:8] = gm[2][15:8];
+    if (v && dk.hc) ge[1][15:8] = dk.hn ? divv[15:8] : gm[2][15:8];
   end
 
   // source descriptor: kind, register, width, lane
@@ -671,6 +713,20 @@ module tetrium_exec #(
     lb = lsel(db);
   end
 
+  // the rider's operands
+  sdesc_t      ra, rb;
+  logic [6:0]  rla, rlb;
+  always_comb begin
+    ra = '0; ra.k = 3'd1; ra.r = mr.d; ra.wd = 1'b1; ra.pv = ge[mr.d];
+    rb = '0;
+    if (mr.bi) rb.pv = mr.imm;
+    else begin rb.k = 3'd1; rb.r = mr.b; rb.wd = 1'b1; rb.pv = ge[mr.b]; end
+    rla = lsel(ra); rlb = lsel(rb);
+  end
+  logic [31:0] rpA, rpB;
+  logic [6:0]  rsA, rsB;
+  logic        rjf;            // a Jcc rider uses the flags of the instruction it goes with
+
   // static destination decode for the uop in M
   function automatic logic [2:0] dreg(input logic [4:0] d);
     case (d)
@@ -719,19 +775,22 @@ module tetrium_exec #(
       E_CBW: begin n_p0_en = 1'b1; n_p0_r = 3'd0; n_p0_be = (m_sz == 2'd2) ? 3'b100 : 3'b010; end
       // CWD: DX <- sign(AX);  CDQ: EDX <- sign(EAX)
       E_CWD: begin n_p0_en = 1'b1; n_p0_r = 3'd2; n_p0_be = m_wbe; end
+      E_ROR16, E_ADDSBB: begin n_p1_be = 3'b111; n_p1_sp = 1'b1; end
       E_IN:  if (m_d1 == D_ACC) begin n_p0_r = 3'd0; n_p0_be = m_w ? m_wbe : 3'b001; end
       E_JFAR, E_IRET, E_LDCS: begin n_sw_en = 1'b1; n_sw_r = 3'd1; end
       // XADD r, r with one register: the sum is written last
       E_XADD: if (m_modrm[7:6] == 2'd3 && m_modrm[5:3] == m_modrm[2:0]) n_p1_en = 1'b0;
       default: ;
     endcase
+    // a rider's result goes through port 1
+    if (mr.v) begin n_p1_en = mr.wr; n_p1_r = mr.d; n_p1_be = 3'b111; n_p1_hi = 1'b0; end
   end
 
   // ALU control decode for the uop in M
   logic       n_asub, n_acf, n_logic;
   logic [1:0] n_rk;
   logic [2:0] n_lc;
-  logic [7:0] n_xk;
+  logic [9:0] n_xk;
   logic       n_rf6, n_rf9;
   always_comb begin
     logic [2:0] mo3;
@@ -773,7 +832,9 @@ module tetrium_exec #(
       E_BT:    begin n_rk = 2'd3; n_xk = 8'h10; end
       E_BTADR: begin n_rk = 2'd3; n_xk = 8'h20; end
       E_BSF:   begin n_rk = 2'd3; n_xk = 8'h40; end
-      E_BSWAP: begin n_rk = 2'd3; n_xk = 8'h80; end
+      E_BSWAP: begin n_rk = 2'd3; n_xk = 9'h80; end
+      E_DK:    begin n_rk = 2'd3; n_xk = 9'h100; end
+      E_ADDSBB: begin n_rk = 2'd3; n_xk = 10'h200; end
       default: ;
     endcase
   end
@@ -791,7 +852,7 @@ module tetrium_exec #(
         E_FPQ, E_FPD, E_FPS: n_x0[4'd4 + 4'(m_rfix[1:0])] = 1'b1;
         E_FPP:  n_x0[8] = 1'b1;
         E_IN:   n_x0[9] = 1'b1;
-        E_AAD, E_CBW, E_CWD, E_MOVX, E_BT, E_BTADR, E_BSF, E_BSWAP: ;      // (x0c)
+        E_AAD, E_CBW, E_CWD, E_MOVX, E_BT, E_BTADR, E_BSF, E_BSWAP, E_DK, E_ADDSBB: ;      // (x0c)
         default: n_x0[3] = 1'b1;
       endcase
   end
@@ -819,6 +880,20 @@ module tetrium_exec #(
   //  do not matter: DOS/4G keeps four on the first 16 bytes of memory all the time under EMM386.  One
   //  that a pixel hits is reported after the pixel.)
   always_ff @(posedge clk) e_fzok <= !tf && !(|ib_en);
+  // (a limit in pages, and none in its page: no limit check for the rider)
+`ifdef SIM
+  logic nopair;
+  initial nopair = $test$plusargs("nopair");
+`else
+  wire  nopair = 1'b0;
+`endif
+  always_ff @(posedge clk) e_prok <= !tf && !(|ib_en) && cs_d && (cs_lim[11:0] == 12'hFFF) && !nopair;
+  assign e_clp = cs_lim[31:12];
+`ifdef SIM
+  always_ff @(posedge clk)
+    if (!rst && m_valid && m_rid[RIDER_W-2] && (m_ip_start[31:12] <= cs_lim[31:12]) && (m_ip_next - 32'd1 > cs_lim))
+      $fatal(1, "exec: a pair across the code segment limit (%08x)", m_ip_start);
+`endif
   // (M empty: the architectural EIP, for the breakpoint check of a fetch that faults, see ffbm)
   wire  [31:0] m_ilin = (m_valid ? m_ip_start : ip_arch) + cs_base;
   wire        n_rd   = m_uw[UW_MRD_L] && !m_noacc;
@@ -902,9 +977,11 @@ module tetrium_exec #(
       abr_e <= m_abr;
       srf <= m_rfix; os32 <= m_os32;
       spw <= m_spw; spv <= m_spv; siw <= m_siw; siv <= m_siv; diw <= m_diw;
-      divv <= m_div; cxw <= m_cxw; cxv <= m_cxv; tgt <= m_tgt; tbad <= m_tbad; brlin <= m_brlin;
-      tgteq <= m_teq;
-      fzq <= (m_eop == E_FZ) && !m_op[3]; fzf <= m_fzf;
+      divv <= m_div; cxw <= m_cxw; cxv <= m_cxv; tbad <= m_tbad && !(mr.v && mr.j); rtbad <= m_tbad && mr.v && mr.j;
+      // (a Jcc rider with a target beyond the limit: to the Jcc itself, tetrium_pair.svh)
+      tgt <= (m_tbad && mr.v && mr.j) ? m_ip_next - (mr.kc ? 32'd6 : 32'd2) : m_tgt; brlin <= m_brlin;
+      tgteq <= m_teq && !(m_tbad && mr.v && mr.j);
+      fzq <= (m_eop == E_FZ) && !m_op[3]; fzf <= m_fzf; dk <= m_dk;
       foq <= (m_eop == E_FZ) && m_op[3]; fodx <= (m_eop == E_FZ) && m_op[3] && m_op[1];
       cxnz <= m_cxnz; ataken <= m_ataken; dmask <= m_dmask; aex <= m_aex; xc <= m_xc; amis <= m_amis;
       ld32 <= m_ld32; ld8 <= m_ld8;
@@ -923,6 +1000,8 @@ module tetrium_exec #(
       st_lin  <= (m_wr == WR_SEC) ? m_slin  : m_lin;
       st_lin4 <= (m_wr == WR_SEC) ? m_slin4 : m_lin4;
       preA <= da.pv; preB <= db.pv;
+      er <= mr; rpA <= ra.pv; rpB <= rb.pv; rsA <= rla; rsB <= rlb;
+      rjf <= (m_eop == E_ALUOP) || (m_eop == E_ALUREG) || (m_eop == E_TEST) || (m_eop == E_NEG) || (m_eop == E_INC) || (m_eop == E_DEC);
       sA0 <= la[2:0]; sA1 <= la[4:3]; sA2 <= la[6:5];
       sB0 <= lb[2:0]; sB1 <= lb[4:3]; sB2 <= lb[6:5];
       for (int i = 0; i < 8; i++)
@@ -1124,7 +1203,7 @@ module tetrium_exec #(
   wire sup_d;
   logic       shb;
   logic       sh_z;
-  wire        st_will = wr_en && (!fault_x || st_keep) && ((eop == E_PROBE) ||
+  wire        st_will = wr_en && (!fault_x || st_keep) && !pu_flt && ((eop == E_PROBE) ||
                         (!st_sup && !sup_d && !((eop == E_SHIFT || eop == E_SHXD) && shb && sh_z)));
   // the store is translated: also the push of a CALL whose target is beyond the CS limit,
   // so that the push's #PF comes before that #GP (the 486 pushes, then transfers); it
@@ -1162,6 +1241,7 @@ module tetrium_exec #(
   wire complete;
   typedef enum logic [3:0] {L_IDLE, L_WAIT, L_RD, L_CHK, L_DEC, L_FW, L_FILL, L_UW, L_UNC, L_CHK2} ls_t;
   ls_t lst;
+  assign e_pu   = complete && puq;
   wire fault;
   always_ff @(posedge clk) begin
     if (rst) begin lk_hold <= 1'b0; lk_end <= 1'b0; end
@@ -1361,7 +1441,7 @@ module tetrium_exec #(
 `ifdef SIM
   // the D-cache's store hit check shares the late port's tag read port (x_tb cycles); nor does a
   // store complete in the cycle after one: the timing exceptions x_tb_q / ld_lin / ld_lin4 /
-  // ld_ppn -> w_hlo / w_hhi / w_wlo / w_whi (ao486.sdc) rely on both
+  // ld_ppn -> w_hlo / w_hhi / w_wlo / w_whi / w_wx (ao486.sdc) rely on both
   logic x_tb_p;
   always_ff @(posedge clk) begin
     x_tb_p <= x_tb;
@@ -1392,7 +1472,7 @@ module tetrium_exec #(
   assign e_st_fx = HAS_FPU && v && wr_en && !st_sup && st_tok && !fp_rdy;
   assign e_st_a0 = e_st_lin[31:2];
   assign e_st_a1 = e_st_lin4;
-  wire [3:0] st_bm  = (sz == 2'd0) ? 4'b0001 : (sz == 2'd1) ? 4'b0011 : 4'b1111;
+  wire [3:0] st_bm  = puq ? pbe : (sz == 2'd0) ? 4'b0001 : (sz == 2'd1) ? 4'b0011 : 4'b1111;
   wire [7:0] st_be8 = 8'({4'b0000, st_bm} << st_lin[1:0]);
   assign e_st_be0 = st_be8[3:0];
   assign e_st_be1 = st_be8[7:4];
@@ -1455,6 +1535,11 @@ module tetrium_exec #(
   // ALU (all controls predecoded in M)
   wire [34:0] ar = addsub(A, B, c_acf & cf, c_asub, sz);
   wire is_logic = c_logic;
+  // the rider's ALU (32 bit)
+  wire [31:0] rA  = omux(rsA[2:0], rsA[4:3], rsA[6:5], rpA);
+  wire [31:0] rB  = omux(rsB[2:0], rsB[4:3], rsB[6:5], rpB);
+  wire [34:0] rar = addsub(rA, rB, 1'b0, er.sub, 2'd2);
+  wire [31:0] RR  = er.add ? rar[34:3] : (er.lc == 2'd0) ? rA & rB : (er.lc == 2'd1) ? rA | rB : (er.lc == 2'd2) ? rA ^ rB : rB;
 
   // ---------------------------------------------------------------- shifter
   // count: 1 (D0 / D1), CL (D2 / D3) or imm8 (C0 / C1), masked to 5 bits.
@@ -1821,8 +1906,10 @@ module tetrium_exec #(
           ({32{c_xk[5]}} & (A + ((sz == 2'd2) ? {{3{B[31]}}, B[31:5], 2'b00} : {{19{B[15]}}, B[15:4], 1'b0})) &
                            (as32 ? 32'hFFFF_FFFF : 32'h0000_FFFF)) |
           ({32{c_xk[6]}} & (bs_zero ? A : {27'd0, bs_idx})) |
+          {32{c_xk[9] && ar[2]}} |                                                              // ADDSBB
+          ({32{c_xk[8]}} & (op[5] ? {24'h0, A[6:0], B[7:0] != 8'hFF} : op[4] ? {24'h0, A[3:0], 4'h0} : {A[15:0], 16'h0})) |   // DK
           ({32{c_xk[7]}} & {A[7:0], A[15:8], A[23:16], A[31:24]});                              // BSWAP
-    x1 = (eop == E_MUL) ? ((sz == 2'd2) ? mp[63:32] : {16'h0, mp[31:16]}) : drem[31:0];
+    x1 = (eop == E_ADDSBB) ? ar[34:3] : (eop == E_ROR16) ? {A[15:0], A[31:16]} : (eop == E_MUL) ? ((sz == 2'd2) ? mp[63:32] : {16'h0, mp[31:16]}) : drem[31:0];
   end
   // system register reads (SMSW SLDT STR SGDT SIDT, MOV r,CRn / DRn / TRn, CPUID): two E
   // cycles, the value registered in the first (keeps these sources off the result mux)
@@ -1878,7 +1965,7 @@ module tetrium_exec #(
       $fatal(1, "exec: BT operands changed in its second cycle");
 `endif
   assign p0_v = {R[31:16], p0_hi ? R[7:0]  : R[15:8],  R[7:0]};
-  wire [31:0] p1_v = p1_sp ? x1 : {R2[31:16], p1_hi ? R2[7:0] : R2[15:8], R2[7:0]};
+  wire [31:0] p1_v = er.v ? RR : p1_sp ? x1 : {R2[31:16], p1_hi ? R2[7:0] : R2[15:8], R2[7:0]};
 
   // new flag values (selected by eop; inputs are ALU outputs or registers).
   // f_we: direct writes.  sres: SF/ZF/PF derived from fsv (size fssz) next cycle.
@@ -1909,7 +1996,19 @@ module tetrium_exec #(
       E_ADD, E_SUB, E_NEG, E_XADD: begin {n_cf, n_af, n_of} = ar[2:0]; f_we = 9'b1_0000_0101; sres = 1'b1; end
       E_CMP: begin {n_cf, n_af, n_of} = ar[2:0]; f_we = 9'b1_0000_0101; sres = 1'b1; fsv = ar[34:3]; end
       E_BT:  begin n_cf = A[bt_iq]; f_we = 9'b0_0000_0001; end
-      E_FZ:  begin {n_of, n_sf, n_zf, n_af, n_pf, n_cf} = fzf; f_we = 9'b1_0001_1111; end
+      // (XCHG: only the store of a piece of Build's loops that also moves ESI into ECX)
+      E_FZ, E_XCHG: begin {n_of, n_sf, n_zf, n_af, n_pf, n_cf} = fzf; f_we = !dk.v ? {9{eop == E_FZ}} & 9'b1_0001_1111 : {dk.fwe[0], 3'b000, {2{dk.fwe[1]}}, dk.fwe[2], dk.fwe[1], dk.fwe[0]}; end
+      // ADC DL,DL with the carry of CMP x,FF; SHL r,16; SHL DL,4 (its flags are never the piece's last)
+      E_DK:
+        if (dk.fe) begin
+          n_cf = op[5] ? A[7] : A[16]; n_of = op[5] ? (A[7] ^ A[6]) : (A[16] ^ A[15]); n_af = A[3];
+          f_we = {8'b1_0000_000, 1'b1}; f_we[2] = op[5]; sres = 1'b1;
+        end else begin
+          {n_of, n_sf, n_zf, n_af, n_pf, n_cf} = fzf;
+          f_we = {dk.fwe[0], 3'b000, {2{dk.fwe[1]}}, dk.fwe[2], dk.fwe[1], dk.fwe[0]};
+        end
+      E_ADDSBB: begin n_cf = ar[2]; n_af = ar[2]; n_sf = ar[2]; n_zf = !ar[2]; n_pf = 1'b1; n_of = 1'b0; f_we = 9'b1_0001_1111; end
+      E_ROR16: begin {n_of, n_sf, n_zf, n_af, n_pf, n_cf} = fzf; n_cf = A[15]; n_of = A[15] ^ A[14]; f_we = 9'b1_0001_1111; end
       E_BSF: begin n_zf = bs_zero; f_we = 9'b0_0000_1000; end
       E_INC, E_DEC: begin {n_af, n_of} = ar[1:0]; f_we = 9'b1_0000_0100; sres = 1'b1; end
       E_SHIFT, E_SHXD: begin
@@ -1972,6 +2071,14 @@ module tetrium_exec #(
       E_AAD, E_AAM: begin sres = 1'b1; fssz = 2'd0; end
       default: ;
     endcase
+    if (pufq) begin {n_of, n_sf, n_zf, n_af, n_pf, n_cf} = fzf; f_we = 9'b1_0001_1111; end
+    // a rider's flags replace those of the instruction in front of it (INC / DEC: not its CF)
+    if (er.v && er.wf) begin
+      n_af = er.add && rar[1]; n_of = er.add && rar[0];
+      f_we[8] = 1'b1; f_we[2] = 1'b1;
+      if (!er.kc) begin n_cf = er.add && rar[2]; f_we[0] = 1'b1; end
+      sres = 1'b1; fsv = RR; fssz = 2'd2;
+    end
   end
 
   // POPF / IRET in protected mode: IOPL only at CPL 0, IF only at CPL <= IOPL
@@ -2129,9 +2236,27 @@ module tetrium_exec #(
 `endif
 
   // branches / transfers
-  wire        is_br    = (eop == E_JCC) || (eop == E_LOOPCC);
+  wire        rjq      = er.v && er.j;
+  wire        is_br    = (eop == E_JCC) || (eop == E_LOOPCC) || rjq;
+  // a Jcc rider: on the flags the instruction in front of it makes now, or on those there are
+  logic       rj_cond;
+  always_comb begin
+    logic nz, ns, np, r;
+    nz = zsz(Rn, sz); ns = ssz(Rn, sz); np = par(Rn[7:0]);
+    case (er.cc[3:1])
+      3'd0: r = n_of;
+      3'd1: r = n_cf;
+      3'd2: r = nz;
+      3'd3: r = n_cf | nz;
+      3'd4: r = ns;
+      3'd5: r = np;
+      3'd6: r = ns ^ n_of;
+      default: r = nz | (ns ^ n_of);
+    endcase
+    rj_cond = rjf ? r ^ er.cc[0] : jcc(er.cc);
+  end
   logic        br_cond;
-  always_comb br_cond  = (eop == E_JCC) ? jcc(op[3:0]) : (cxnz && (zf_e == op[0]));
+  always_comb br_cond  = rjq ? rj_cond : (eop == E_JCC) ? jcc(op[3:0]) : (cxnz && (zf_e == op[0]));
   // new EIP of an indirect / far transfer: 16 bits with a 16-bit operand size
   function automatic logic [31:0] ipz(input logic [31:0] x);
     return (sz == 2'd2) ? x : {16'h0, x[15:0]};
@@ -2213,6 +2338,7 @@ module tetrium_exec #(
     // string instruction, which A cannot check): continue at the next IP and
     // drop the BTB entry
     if (nbmisp) redir = 1'b1;
+    if (rjq) begin br_taken = br_cond; brtrain = 1'b1; redir = pt ? (!br_cond || !tgteq) : br_cond; end
   end
   wire         redir_nj = !is_br && redir;
   // uops that can redirect (Jcc / LOOPcc and the backstop end their instruction: boundary):
@@ -2680,7 +2806,8 @@ module tetrium_exec #(
       $fatal(1, "exec: registered x87 pending-error terms differ");
 `endif
   assign fp_nwe = fp_fst && fp_nwf && es_e;
-  assign fault_ni = ibf || gdflt || xc_nz || acp || acs || pf_q || ud_q || trflt || derr || brflt || nmflt || cpl0_flt || d_f ||
+  assign fault_ni = !puq && pu_flt_n;
+  assign pu_flt_n = ibf || gdflt || xc_nz || acp || acs || pf_q || ud_q || trflt || derr || brflt || nmflt || cpl0_flt || d_f ||
                   fp_mf || fp_fz;
   assign fault_x = fault_ni || ipflt_x;
   assign fault   = fault_x || ipflt_b || crflt;                          // restart at the instruction's first byte
@@ -2794,7 +2921,7 @@ module tetrium_exec #(
   wire boundary  = last || (bnd && cxnz);
   // the end of an instruction (REP iteration): not a micro-jump (the sequence's last uop
   // that continues the same instruction elsewhere in the ROM)
-  wire iend      = boundary && !uj_c;
+  wire iend      = boundary && !uj_c && !plkq;
   wire ret_here  = bnd && !last;           // REP iteration interrupted: restart insn
   // MOV / POP SS (not LSS) and STI hold off interrupts for one instruction, MOV / POP SS the
   // debug traps too
@@ -2809,6 +2936,7 @@ module tetrium_exec #(
   // (out of HLT; shutdown is left by NMI in any case)
   wire nmi_go    = nmi_pend && (!nmi_blk || shutdown);
   wire take_intr = intr && n_if;
+  assign pu_irq = (intr && ifl) || (nmi_pend && !nmi_blk) || stop_req || sstep;
   // data breakpoints: the matches of the instruction's accesses (a store that is really
   // made), collected up to its end (a REP iteration's end; held over the instruction after
   // MOV SS with its trap); DR6.B set for every match once any breakpoint is enabled,
@@ -2857,7 +2985,7 @@ module tetrium_exec #(
   // uop without the FPU.  An instruction that stores nothing (not a control one, SW.ES clear)
   // completes once the unit takes it, into the unit's one-entry buffer while it is busy (CW masking
   // all, or the running instruction safe; else it waits for the unit idle, fp_wt); any other
-  // waits for the unit idle and empty, then X_FPW until it is idle again, so the x87
+  // goes into the buffer (CW masking all) or waits for the unit idle, then X_FPW until it is idle again, so the x87
   // state is final when the instruction retires and its store data (f_st_d) is held for the
   // store uops (FPQ, FPD: dword srf[1:0]); the last one (srf[2]) acks it.
   // FNSTENV / FNSAVE / FLDENV / FRSTOR: the FPQ (srf 3) issues and ends; item uops (FPS) then
@@ -2874,11 +3002,12 @@ module tetrium_exec #(
       $fatal(1, "exec: registered x87 #UD / wait terms differ (op %02x modrm %02x)", op, modrm);
 `endif
   wire        fp_stop = pf_q || tstop || acs || fpud;
-  // (early completion: to a busy unit too, into its buffer; any other waits for the unit idle)
+  // (early completion: to a busy unit too, into its buffer; any other too with CW masking all (it ends
+  //  when it ran, X_FPW), but a stream, and any with CW unmasking exceptions, waits for the unit idle)
   wire        fp_ec   = fpec_q && f_ecok;   // (issued after a wait: ends next cycle)
-  wire        fp_go   = HAS_FPU && act && c_fp && (xs == X_IDLE) && !xflt && !ldwait && !fsel_any && !hold_w && !tblock &&
-                        !f_full && !fpblk && (!f_busy || (fp_ec && (fcwm || fsafe)));
   wire        fp_strm = (srf == 3'd3);                       // (FPQ of a stream: ends at the issue)
+  wire        fp_go   = HAS_FPU && act && c_fp && (xs == X_IDLE) && !xflt && !ldwait && !fsel_any && !hold_w && !tblock &&
+                        !f_full && !fpblk && (!f_busy || (fp_ec && (fcwm || fsafe)) || (fcwm && f_ecok && !fp_strm));
   assign      fp_rdy  = !(c_fp || c_fs) || (xs == X_FPD);
   // (an item uop: a store waits for the unit's item, a load hands its operand over)
   wire        fs_rdy  = mrd_q ? f_in_ack : f_st_v;
@@ -3055,7 +3184,7 @@ module tetrium_exec #(
       E_IRET:  nxt_ip = ip_t;
       E_LDCS:  nxt_ip = ipz(t2);
       E_LDV86: nxt_ip = {16'h0, t2[15:0]};
-      default: nxt_ip = ataken ? tgt : ip_next;
+      default: nxt_ip = (rjq ? br_cond : ataken) ? tgt : ip_next;
     endcase
   end
   wire [31:0] fin_ip = (fault || (ret_here && !repz_end)) ? ip_start : nxt_ip;
@@ -3077,12 +3206,17 @@ module tetrium_exec #(
     for (int i = 0; i < 8; i++) gn[i] = gm[i];
     // (a conditional branch writes only (E)CX: LOOPcc)
     if (wcommit_x && spw) gn[4] = spv;
-    if (wcommit_x && siw && !fzq && !foq) gn[6] = siv;
-    if (wcommit_x && siw && foq) gn[5] = siv;
-    if (wcommit_x && fodx) gn[2] = cxv;
-    if (wcommit_x && diw && !fzq) gn[7] = divv;
-    if (wcommit_x && siw && fzq) gn[3] = siv;
-    if (wcommit_x && diw && fzq) gn[2] = divv;
+    if (wcommit_x && ((siw && !fzq && !foq) || dk.s6)) gn[6] = siv;
+    if (wcommit_x && ((siw && foq) || dk.s5)) gn[5] = siv;
+    if (wcommit_x && (fodx || dk.c2)) gn[2] = cxv;
+    if (wcommit_x && ((diw && !fzq) || dk.d7)) gn[7] = divv;
+    if (wcommit_x && ((siw && fzq) || dk.s3)) gn[3] = siv;
+    if (wcommit_x && ((diw && fzq) || dk.d2)) gn[2] = divv;
+    if (wcommit_x && dk.c0) gn[0] = cxv;
+    if (wcommit_x && dk.d6) gn[6] = divv;
+    if (wcommit_x && dk.d5) gn[5] = divv;
+    if (wcommit_x && dk.c5) gn[5] = cxv;
+    if (wcommit_x && dk.hb) gn[3][15:8] = gm[2][15:8];
     // a fault undoes the stack pointer changes of the instruction's earlier uops
     if (complete && fault_x) begin
       gn[4] = first ? gm[4] : esp0;
@@ -3100,13 +3234,14 @@ module tetrium_exec #(
   logic [31:0] ecx0;
   wire        flt0 = fault_x || crflt;                       // fault without ipflt_b
   wire [31:0] cx_r = (first || popa) ? gm[1] : ecx0;        // restored at a fault
-  assign cx_a = (complete && flt0) ? cx_r : (complete && cxw) ? cxv : gm[1];
+  wire [31:0] cx_h = dk.hc ? {gm[1][31:16], dk.hn ? divv[15:8] : gm[2][15:8], gm[1][7:0]} : cxv;
+  assign cx_a = (complete && flt0) ? cx_r : (complete && (cxw || dk.hc)) ? cx_h : gm[1];
   assign cx_b = complete ? cx_r : gm[1];
 `ifdef SIM
   logic [31:0] r_gn1;
   always_comb begin
     r_gn1 = gm[1];
-    if (wcommit && cxw) r_gn1 = cxv;
+    if (wcommit && (cxw || dk.hc)) r_gn1 = cx_h;
     if (complete && fault) r_gn1 = (first || popa) ? gm[1] : ecx0;
   end
   always_ff @(posedge clk) if (!rst && gn[1] != r_gn1) $fatal(1, "exec: ECX next value differs");
@@ -3139,7 +3274,7 @@ module tetrium_exec #(
 
   // (the lanes from the early terms; the commit enters last)
   (* keep *) wire [23:0] ewh0_e = (!aex && !gpr_sup) ? wh0 : 24'h0;
-  (* keep *) wire [23:0] ewh1_e = (!aex && !gpr_sup) ? wh1 : 24'h0;
+  (* keep *) wire [23:0] ewh1_e = ((!aex || er.v) && !gpr_sup) ? wh1 : 24'h0;
   (* keep *) wire [23:0] pwh0_e = !gpr_sup ? wh0 : 24'h0;
   (* keep *) wire [23:0] pwh1_e = !gpr_sup ? wh1 : 24'h0;
   (* keep *) wire        pend_e = !gpr_sup && (|wh0 || |wh1);
@@ -3642,7 +3777,7 @@ module tetrium_exec #(
         X_IO: if (io_done) xs <= X_IOD;
         X_IOD: if (!hold_e) xs <= X_IDLE;
         X_INTA: if (io_done) xs <= X_IDLE;
-        X_FPW:  if (!f_busy || f_last) xs <= X_FPD;
+        X_FPW:  if ((!f_busy || f_last) && !f_full) xs <= X_FPD;     // (f_full: the unit still runs an older one)
         X_FPD:  if (!hold_e) xs <= X_IDLE;
         default: xs <= X_IDLE;
       endcase
@@ -3685,15 +3820,16 @@ module tetrium_exec #(
   always_ff @(posedge clk) begin
     if (rst) w_v <= 1'b0;
     // (a shift / rotate by a zero count stores nothing)
-    else if (!hold_w) w_v <= complete && wr_en && (!fault_x || st_keep) && !st_sup && !((eop == E_SHIFT || eop == E_SHXD) && shb && sh_z);
+    else if (!hold_w) w_v <= complete && wr_en && (!fault_x || st_keep) && !pu_flt && !st_sup && !((eop == E_SHIFT || eop == E_SHXD) && shb && sh_z);
   end
   always_ff @(posedge clk) begin
     if (!hold_w) begin
       w_lin  <= e_st_lin;
       w_lin4 <= e_st_lin4;
-      w_data <= R;
+      w_data <= puq ? pwdq : R;
       w_sz   <= sz;
-      w_two  <= st_be8[4];
+      w_bm   <= st_bm;
+      w_two  <= |st_be8[7:4];
       w_nowr <= sup_d;
       w_hlo  <= sxs ? sx_h : e_st_hlo;     // (M4: a line-crossing store's first line from its first check cycle)
       w_hhi  <= e_st_hhi;
@@ -3702,6 +3838,7 @@ module tetrium_exec #(
       w_nwhi <= cr0[29] && e_st_hhi;
       w_wlo  <= sxs ? sx_w : e_st_wlo;
       w_whi  <= e_st_whi;
+      w_wx   <= (sxs ? sx_w : e_st_wlo) | e_st_whi;
     end
   end
 
@@ -3757,8 +3894,13 @@ module tetrium_exec #(
       rd_inject <= 1'b0;
       rd_stop   <= 1'b0;
       be_we     <= complete && (brtrain || nbmisp);
-      retire    <= complete && (last || repz_end) && !do_inj && !uj_take && !triple;   // (shutdown: none)
+      retire    <= complete && (last || repz_end) && !do_inj && !uj_take && !triple && !(rtbad && er.h2 && br_cond)   // (shutdown: none)
+`ifdef PU
+                   && !plkq     // the drawing unit's look at the code is no instruction
+`endif
+                   ;
       retire_inj <= inj;
+      retire2    <= er.v && !er.h2 && !(rtbad && br_cond);
       retire_dbt <= retire_dbt_n;
       if (complete) begin
         // data registers: simple enables; control flags carry the conditions

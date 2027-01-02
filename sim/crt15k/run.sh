@@ -4,7 +4,8 @@
 #   sh sim/crt15k/run.sh text   mode 03h: 8x8 (Interlace selected, stays progressive), Squeezed and VGA 9x16 fonts; ASCII dumps
 set -e
 D=sim/crt15k
-TB=$D/tb.sv; [ "$1" = "text" ] && TB=$D/tb_text.sv
+TB=$D/tb.sv; [ "$1" = "text" ] && TB=$D/tb_text.sv; [ "$1" = "lines" ] && TB=$D/tb_lines.sv
+#   sh sim/crt15k/run.sh lines  every line of the analog output through mode changes, 640x480 and SVGA modes
 # Verilator re-runs initialisers of block-local regs every cycle; strip them for simulation.
 sed -E "s/^(\s+reg\s+(\[[^]]+\]\s*)?[a-z_0-9]+)\s*=\s*[0-9]+'d0(\s*,\s*[a-z_0-9]+)?;/\1\3;/" rtl/soc/vga.v > $D/vga_sim.v
 # ce_video is set with blocking assignments in a clocked block: a register in synthesis, a race in

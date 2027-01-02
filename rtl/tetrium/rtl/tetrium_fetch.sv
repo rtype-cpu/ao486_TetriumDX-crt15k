@@ -42,6 +42,10 @@ module tetrium_fetch #(
     output logic        q_push,
     output logic [63:0] q_data,
     output logic [95:0] q_pd,         // per-byte predecode (tetrium_pdec.svh, 12 bits / byte)
+    output logic [7:0]  q_np,         // pair hints (decode): byte k starts an instruction that does not pair
+    input  logic        np_we,
+    input  logic [9:0]  np_a,
+    input  logic [7:0]  np_d,
     output logic [2:0]  q_s,
     output logic [2:0]  q_e,
     output logic        q_pt,
@@ -657,8 +661,8 @@ module tetrium_fetch #(
   // ---------------------------------------------------------------- return address stack
   wire         p_ret    = pred_taken && (be_kind == 2'd2);
   wire         p_call   = pred_taken && (be_kind == 2'd1);
-  (* keep = "true" *) wire [31:0] cret0 = blk_ip + {28'd0, {1'b0, w_end[0]} + 4'd1};  // IP after the predicted CALL
-  (* keep = "true" *) wire [31:0] cret1 = blk_ip + {28'd0, {1'b0, w_end[1]} + 4'd1};
+  (* keep *) wire [31:0] cret0 = blk_ip + {28'd0, {1'b0, w_end[0]} + 4'd1};  // IP after the predicted CALL
+  (* keep *) wire [31:0] cret1 = blk_ip + {28'd0, {1'b0, w_end[1]} + 4'd1};
   wire  [31:0] call_ret = sel1 ? cret1 : cret0;
   // per-way final target (RAS for a return), then the way select
   wire  [31:0] wti0 = (bw[0][BW-1 -: 2] == 2'd2) ? ras_top : bw[0][31:0];
@@ -746,6 +750,18 @@ module tetrium_fetch #(
 
   assign q_data = {bram_hi, bram_lo};
   assign q_pd   = {bpd_hi, bpd_lo};
+  // The pair hints have no tags: other code in the same place would leave its marks for good, until
+  // nothing pairs.  So one entry is cleared every 64 clocks, all of them within 0.9 ms (a mark
+  // that is still needed comes back at the cost of one clock).
+  logic [15:0] np_age;
+  always_ff @(posedge clk) np_age <= rst ? '0 : np_age + 16'd1;
+`ifdef NO_PAIR
+  assign q_np = 8'd0;
+`else
+  tetrium_bram #(.AW(10), .DW(8)) u_np (
+      .clk(clk), .re(1'b1), .raddr(rd_addr[12:3]), .rdata(q_np), .we(np_we || (&np_age[5:0])),
+      .waddr(np_we ? np_a : np_age[15:6]), .wdata(np_we ? np_d : 8'd0));
+`endif
   assign q_s    = f_lin[2:0];
   assign q_e    = pred_taken ? be_end : 3'd7;
   assign q_pt   = pred_taken;

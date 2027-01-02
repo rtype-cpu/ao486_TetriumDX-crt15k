@@ -73,7 +73,9 @@ localparam CONF_STR =
 	"P1oDE,Scale,Normal,V-Integer,Narrower HV-Integer,Wider HV-Integer;",
 	"P1oN,Border,No,Yes;",
 	"P1-;",
+`ifndef MISTER_DEBUG_NOHDMI
 	"P1O[64],Analog output,TV 15kHz,VGA (scaler);",
+`endif
 	"H6P1O[65],TV frame rate,60Hz,Native;",
 	"H6P1O[66],TV hi-res modes,Line drop,Interlace;",
 	"H6P1O[69:67],TV H position,0,+0.5us,-0.5us,-1us,-1.5us,-2us,-2.5us,-3us;",
@@ -157,7 +159,11 @@ wire [127:0] status;
 
 // crt15k: OSD "Analog output". Status bits 64+ are zero in an AO486.CFG written by the
 // stock core (or shipped by the 0MHz collection), so zero means TV 15kHz in this build.
+`ifdef MISTER_DEBUG_NOHDMI
+wire tv15_en = 1'b1;           // no scaler in this build: the VGA setting would put 31 kHz on the analog port
+`else
 wire tv15_en = ~status[64];
+`endif
 wire tv_ilace;
 
 

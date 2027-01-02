@@ -7,7 +7,9 @@
 #             offered while the unit runs (-b) and with random gaps (-a)
 #   directed  tests/fpu/*.s in lockstep, fixed and random bus timing (-rb)
 #   forms     tests/fpu/genforms.py programs (every form, random operands), seeds 1-96, -rb
-# usage: tests/fpu.sh [unit | directed | forms ...]      (default: all three; SIM=..., JOBS=...)
+#   overlap   tests/fpu/genovl.py programs (dense random FADD / FSUB / FMUL / FXCH / loads / stores that
+#             depend on each other, cancellations, zeros), seeds 1-400, -rb
+# usage: tests/fpu.sh [unit | directed | forms | overlap ...]      (default: all four; SIM=..., JOBS=...)
 set -u
 cd "$(dirname "$0")/.."
 SIM=${SIM:-build/sim/Vtetrium_core}
@@ -71,6 +73,19 @@ directed() {
   [ "$ok" = "$n" ]
 }
 
+overlap() {
+  mkdir -p "$O/ovl"
+  ov1() { local b=$O/ovl/o$1
+    python3 tests/fpu/genovl.py $1 > $b.s && as --32 -o $b.o $b.s && objcopy -O binary $b.o $b.com &&
+    echo "$1 $($SIM -k -rb $b.com 2>&1 | tail -1)"; }
+  export -f ov1; export O SIM
+  seq 1 400 | xargs -P "$JOBS" -n 1 bash -c 'ov1 "$@"' _ > "$O/genovl.txt" 2>&1
+  local ok; ok=$(grep -c "LOCK OK" "$O/genovl.txt")
+  echo "overlap: $ok / 400 programs in lockstep"
+  grep -v "LOCK OK" "$O/genovl.txt" | head -5
+  [ "$ok" = 400 ]
+}
+
 forms() {
   mkdir -p "$O/gf"
   gf1() { local b=$O/gf/g$1$2
@@ -85,11 +100,11 @@ forms() {
 }
 
 make -s sim || exit 1
-for s in "${@:-unit directed forms}"; do
+for s in "${@:-unit directed forms overlap}"; do
   for t in $s; do
     case $t in
-      unit|directed|forms) $t || FAIL=1 ;;
-      *) echo "unknown: $t (unit, directed, forms)"; exit 2 ;;
+      unit|directed|forms|overlap) $t || FAIL=1 ;;
+      *) echo "unknown: $t (unit, directed, forms, overlap)"; exit 2 ;;
     esac
   done
 done
