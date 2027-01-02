@@ -1,6 +1,8 @@
 ; Boot floppy for the simulated PC: reads, writes and checks sectors through the BIOS (floppy, DMA), date and time, the RTC's
 ; and the timer's pace, the RTC's periodic interrupt, the game port. Results go to port E9h. nasm -f bin boot.asm -o boot.img
         org 7C00h
+; (Expected: 0000 dwords wrong twice, 0012 ticks. The BIOS wait says ERROR and the game port 0000, before and after the space
+; savings alike: the simulated PC has no joystick; sim/shrink/run.sh joy and rtc test those two parts.)
         bits 16
         xor ax, ax
         mov ss, ax
