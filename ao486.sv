@@ -75,6 +75,7 @@ localparam CONF_STR =
 	"P1-;",
 `ifndef MISTER_DEBUG_NOHDMI
 	"P1O[64],Analog output,TV 15kHz,VGA (scaler);",
+	"H6P1O[76],Scaler for SVGA,Off,Auto;",
 `endif
 	"H6P1O[65],TV frame rate,60Hz,Native;",
 	"H6P1O[66],TV hi-res modes,Line drop,Interlace;",
@@ -161,8 +162,13 @@ wire [127:0] status;
 // stock core (or shipped by the 0MHz collection), so zero means TV 15kHz in this build.
 `ifdef MISTER_DEBUG_NOHDMI
 wire tv15_en = 1'b1;           // no scaler in this build: the VGA setting would put 31 kHz on the analog port
+wire svga_scaler = 1'b0;
+wire tv_menu_off = 1'b0;
 `else
-wire tv15_en = ~status[64];
+// "Scaler for SVGA": Auto lends the analog port to the scaler in SVGA modes (rtl/soc/svga_switch.sv)
+wire svga_scaler, svga_tv_off;
+wire tv15_en = ~status[64] & ~svga_tv_off;
+wire tv_menu_off = status[64]; // (the TV settings stay in the menu while the scaler has the port)
 `endif
 wire tv_ilace;
 
@@ -196,7 +202,7 @@ hps_io #(.CONF_STR(CONF_STR), .CONF_STR_BRAM(1), .PS2DIV(2000), .PS2WE(1), .WIDE
 
 	.buttons(buttons),
 	.status(status),
-	.status_menumask({~tv15_en,1'b0,mt32_newmode,mt32_available,syscfg[7],1'b0,dbg_menu}),
+	.status_menumask({tv_menu_off,1'b0,mt32_newmode,mt32_available,syscfg[7],1'b0,dbg_menu}),
 	.info_req(mt32_info_req),
 	.info(mt32_info_disp),
 
@@ -363,7 +369,7 @@ wire uart2_dcd = ~user_io_mode | USER_IN[6];
 
 assign VGA_F1 = 0;
 assign VGA_SL = 0;
-assign VGA_SCALER = ~tv15_en;
+assign VGA_SCALER = ~tv15_en | svga_scaler;
 assign CLK_VIDEO = clk_vga;
 // The TV raster has its own pixels: with the VGA's pixel enable the scaler counted 1280 or 1281 dots
 // in a line of a 320-dot mode, 15 or 16 bursts of its memory, and the HDMI picture slipped by a burst.
@@ -499,6 +505,17 @@ always @(posedge clk_sys) begin
 	fb_fmt[4:3] <= {~status[8],~status[9]};
 	fb_off      <= vga_off;
 end
+
+`ifndef MISTER_DEBUG_NOHDMI
+svga_switch svga_switch
+(
+	.clk(clk_sys),
+	.auto(status[76] & ~status[64]),
+	.svga(fb_en),
+	.scaler(svga_scaler),
+	.tv_off(svga_tv_off)
+);
+`endif
 
 assign FB_PAL_CLK     = clk_sys;
 assign FB_PAL_ADDR    = vga_pal_a;

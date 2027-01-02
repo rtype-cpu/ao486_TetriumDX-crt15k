@@ -34,6 +34,7 @@ set_global_assignment -name VERILOG_FILE rtl/soc/ps2.v
 set_global_assignment -name VERILOG_FILE rtl/soc/rtc.v
 set_global_assignment -name VERILOG_FILE rtl/soc/vga.v
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/soc/vga_tv15.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/soc/svga_switch.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/soc/doom_draw.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/soc/draw_step.sv
 set_global_assignment -name VERILOG_FILE rtl/system.v

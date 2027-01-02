@@ -61,6 +61,7 @@ The emulated VGA chip itself is unchanged, apart from the optional 60 Hz padding
 | Option | Values | Notes |
 | --- | --- | --- |
 | Analog output | **TV 15kHz**, VGA (scaler) | TV 15kHz is the default (status bit 64 = 0) |
+| Scaler for SVGA | **Off**, Auto | Auto gives the analog output to the scaler while a game uses an SVGA mode, and takes it back afterwards. Only for setups whose `MiSTer.ini` makes the scaler send 15 kHz for ao486 (see [SVGA games](#svga-games)): otherwise the screen gets 31 kHz or more. The picture drops out briefly at each switch. 640x480 in 16 colours is not SVGA and stays on the 15 kHz output |
 | TV frame rate | **60Hz**, Native | 60Hz pads 70 Hz modes to 524 rows (262 lines, 60.05 Hz). Games that count frames run 60/70 speed. Native keeps 70 Hz for monitors that lock to it |
 | TV hi-res modes | **Line drop**, Interlace | Only affects 350/400/480-line modes |
 | TV H position | 0 ... -3us | Picture left edge |
@@ -81,10 +82,12 @@ there too.
 
 If an update of MiSTer's own files puts the official BIOS back, run the install script again.
 
-## Drawing unit (experimental)
+## Drawing unit
 
-The core contains a drawing unit for Doom and Build engine games (`rtl/soc/doom_draw.sv`, `rtl/soc/draw_step.sv`). It is
-off until a program switches it on at I/O port D0D0h, and no released game does, so you can ignore it.
+The CPU contains a small programmable drawing unit (`rtl/tetrium/rtl/tetrium_pu.sv`). It recognises the drawing loops of
+some games (Duke Nukem 3D, Blood, DOOM.EXE, Dark Forces, Quake's depth values) in the unmodified programs and runs them
+itself. There is nothing to switch on. It takes the place of the older unit at I/O port D0D0h, which only worked with
+patched games (`CPU_ONLY` in `ao486.qsf` leaves that one out).
 
 ## MiSTer.ini
 
@@ -114,13 +117,16 @@ scaler can show them instead, squeezed to 240 lines:
    to **VGA (scaler)** and **Aspect ratio** to **Full Screen**.
 3. Don't save the settings, so other games keep the sharper TV 15kHz output.
 
+Or let the core switch by itself: after step 1, leave **Analog output** on **TV 15kHz**, set **Scaler for SVGA**
+to **Auto** and save the settings. Don't do this without step 1: the scaler would send 31 kHz or more.
+
 With this mode set, HDMI also shows 240 lines while ao486 runs.
 
 ## 0MHz DOS collection
 
 The core keeps the name `AO486`, the same disk slots (VHD slot 2, CHD slot 4)
 and every existing setting bit, so 0MHz MGLs and its `AO486.CFG` work as is.
-New options live in status bits 64-75, where zero means 15 kHz on.
+New options live in status bits 64-76, where zero means 15 kHz on and no automatic switch.
 
 MiSTer loads the `_Computer/ao486*` file whose name sorts last, so install the
 build as `_Computer/ao486_tdx15k_YYYYMMDD.rbf`: it sorts after the official

@@ -2,7 +2,12 @@
 # Verilator checks of the 15 kHz TV stage. Needs verilator 5. Run from the repository root:
 #   sh sim/crt15k/run.sh        mode 13h / 400-line rasters: line rate, lines, frame rate
 #   sh sim/crt15k/run.sh text   mode 03h: 8x8 (Interlace selected, stays progressive), Squeezed and VGA 9x16 fonts; ASCII dumps
+#   sh sim/crt15k/run.sh svga   the automatic switch to the scaler in SVGA modes (rtl/soc/svga_switch.sv)
 set -e
+if [ "$1" = "svga" ]; then
+	verilator --binary --timing -Wno-fatal -Wno-lint -Wno-style --Mdir sim/crt15k/obj_dir --top-module tb -o tbsim sim/crt15k/tb_svga.sv rtl/soc/svga_switch.sv > /dev/null
+	exec sim/crt15k/obj_dir/tbsim
+fi
 D=sim/crt15k
 TB=$D/tb.sv; [ "$1" = "text" ] && TB=$D/tb_text.sv; [ "$1" = "lines" ] && TB=$D/tb_lines.sv
 #   sh sim/crt15k/run.sh lines  every line of the analog output through mode changes, 640x480 and SVGA modes
